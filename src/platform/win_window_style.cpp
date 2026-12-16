@@ -12,9 +12,14 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QGuiApplication>
 #include <QWidget>
 
 namespace {
+
+bool isWindowsQpa() {
+    return QGuiApplication::platformName() == QLatin1String("windows");
+}
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
@@ -29,7 +34,7 @@ constexpr wchar_t kLegacyRunValueName[] = L"SnapPin";
 }  // namespace
 
 void setClickThrough(QWidget* w, bool enabled) {
-    if (!w) return;
+    if (!w || !isWindowsQpa()) return;
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
 
@@ -54,7 +59,7 @@ void setClickThrough(QWidget* w, bool enabled) {
 }
 
 void setExcludeFromCapture(QWidget* w, bool exclude) {
-    if (!w) return;
+    if (!w || !isWindowsQpa()) return;
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
     constexpr DWORD kWdaNone = 0x00000000u;
@@ -63,7 +68,7 @@ void setExcludeFromCapture(QWidget* w, bool exclude) {
 }
 
 void applyWin11RoundedCorners(QWidget* w, bool smallRadius, const QColor& borderColor) {
-    if (!w) return;
+    if (!w || !isWindowsQpa()) return;
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
 
@@ -77,7 +82,7 @@ void applyWin11RoundedCorners(QWidget* w, bool smallRadius, const QColor& border
 }
 
 void applyWin11DarkWindowChrome(QWidget* w, const QColor& captionColor, const QColor& borderColor) {
-    if (!w) return;
+    if (!w || !isWindowsQpa()) return;
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
 
