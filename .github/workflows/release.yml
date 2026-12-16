@@ -112,7 +112,7 @@ jobs:
             echo "version=1.1.0" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build, Test & Package macOS DMG
+      - name: Build, Test & Package macOS DMG and PKG
         env:
           QT_PREFIX: ${{ env.Qt6_DIR }}
           VERSION: ${{ steps.ver.outputs.version }}
@@ -121,14 +121,14 @@ jobs:
         run: |
           chmod +x macos/build_macos.sh
           ./macos/build_macos.sh
-          shasum -a 256 "dist/WhitePin-v${VERSION}-macos.dmg" > "dist/WhitePin-v${VERSION}-macos.dmg.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
+          name: macos-release
           path: |
             dist/WhitePin-v*-macos.dmg
-            dist/WhitePin-v*-macos.dmg.sha256
+            dist/WhitePin-v*-macos.pkg
+            dist/SHA256SUMS.txt
 
   publish-release:
     needs: [build-windows, build-macos]
@@ -163,8 +163,9 @@ jobs:
               "### 下载与校验\n\n"
               "| 平台 | 安装包 | 说明 |\n"
               "| --- | --- | --- |\n"
-              f"| Windows 10/11 (x64) | `WhitePin-v{ver}-win64-portable.zip` | 解压即用，已内置 Qt 与 VC++ 运行库 |\n"
-              f"| macOS 14.0+ (Universal/Arm64) | `WhitePin-v{ver}-macos.dmg` | 拖入 Applications，首次运行授权屏幕录制 |\n"
+              f"| Windows 10/11 (x64) | `WhitePin-v{ver}-win64-portable.zip` | 免安装便携版，已内置 Qt 与 VC++ 运行库 |\n"
+              f"| macOS 14.0+ | `WhitePin-v{ver}-macos.dmg` | 拖入 Applications 或运行内附 PKG |\n"
+              f"| macOS 14.0+ | `WhitePin-v{ver}-macos.pkg` | 向导式安装到 `/Applications/WhitePin.app` |\n"
           )
           pathlib.Path("release_body.md").write_text(body, encoding="utf-8")
           PYEOF
@@ -179,4 +180,6 @@ jobs:
           files: |
             release_assets/*.zip
             release_assets/*.dmg
+            release_assets/*.pkg
             release_assets/*.sha256
+            release_assets/SHA256SUMS.txt

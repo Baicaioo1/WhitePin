@@ -1,0 +1,43 @@
+WhitePin v1.1.0 · macOS 原生版使用与构建说明
+
+适用系统
+- 要求 macOS 14.0 (Sonoma) 或更新版本（Apple Silicon M 系列 / Intel 均可原机编译运行）。
+- 采用原生 C++20 + Qt 6 Widgets + ScreenCaptureKit + Vision + AVFoundation + Accessibility 构建。
+
+安装与覆盖升级
+- 方式一（推荐）：双击 WhitePin-v1.1.0-macos.dmg，将 WhitePin.app 拖入右侧“应用程序”快捷方式（或直接双击镜像内的 WhitePin-v1.1.0-macos.pkg 按向导安装到 /Applications/WhitePin.app）。
+- 覆盖升级时保留用户已保存的偏好设置与快捷键（配置位于 ~/.config 或程序同目录 whitepin.ini）。
+
+内部签名提示（Gatekeeper）
+- 当前发布包使用本地临时签名（ad-hoc signing），尚未包含付费 Developer ID 证书与 Apple 公证。
+- 首次从下载包打开若提示“无法验证开发者”或“已损坏/无法打开”，可在访达中按住 Control 右键 WhitePin.app 点“打开”，或前往「系统设置 → 隐私与安全性」点击“仍要打开”。
+
+首次启动与系统权限配置（重要）
+1. 屏幕录制权限（必需）：
+   - 首次启动会自动弹出「WhitePin 系统权限授权」向导；也可在状态栏图标右键「偏好设置 → 通用与截图 → macOS 系统权限」随时打开。
+   - 点击“请求权限”并打开「系统设置 → 隐私与安全性 → 屏幕录制」，开启 **WhitePin** 开关。
+   - macOS 要求在勾选屏幕录制后重新启动一次 WhitePin 才能生效。
+2. 辅助功能权限（推荐）：
+   - 用于智能识别应用内部子控件边界（4×4 px 精细吸附）以及滚动长截图时向目标窗口发送自动滚轮事件。
+   - 在「系统设置 → 隐私与安全性 → 辅助功能」中开启 **WhitePin** 即可即时生效，无需重启。
+
+常用默认快捷键（可在偏好设置自由改键）
+- Option + 1        ：开始智能截图（支持窗口及控件吸附，滚轮 / Tab 切换层级）
+- Option + 3        ：剪贴板贴图 / 将当前选区贴到桌面最前
+- Option + Shift + 3：显示 / 隐藏全部桌面贴图
+- Option + Control + T：解除全部贴图的鼠标穿透
+- 截图中按 O        ：macOS Vision 离线 OCR 识别中英日韩文字
+- 截图中按 T        ：选区内原位覆盖翻译（按 Tab 切换原文/译文对照；Shift+T 可开弹窗）
+- 贴图上按 Space    ：打开二次标注；滚轮缩放；Control/Command+滚轮调透明度
+
+在 Mac mini 上从源码一键构建与安装
+- 若尚未安装 Xcode Command Line Tools，先执行：
+  xcode-select --install
+- 安装构建依赖并编译测试打包、直接安装到“应用程序”：
+  chmod +x macos/build_macos.sh
+  ./macos/build_macos.sh --install-deps --install
+- 仅重新编译打包（已有 CMake / Qt 6 时）：
+  ./macos/build_macos.sh
+
+卸载
+- 退出菜单栏右上角 WhitePin 托盘图标后，将 /Applications/WhitePin.app 移到废纸篓即可；若曾启用开机自启，可在设置关闭或删除 ~/Library/LaunchAgents/local.baicai.whitepin.plist。

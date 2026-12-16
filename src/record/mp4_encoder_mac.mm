@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <dispatch/dispatch.h>
 #include <thread>

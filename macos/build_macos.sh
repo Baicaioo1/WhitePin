@@ -7,6 +7,32 @@ DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 VERSION="${VERSION:-1.1.0}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PACKAGE_DMG="${PACKAGE_DMG:-1}"
+INSTALL_DEPS=0
+INSTALL_LOCAL=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --install-deps) INSTALL_DEPS=1 ;;
+        --install) INSTALL_LOCAL=1 ;;
+        --skip-tests) RUN_TESTS=0 ;;
+        --no-package) PACKAGE_DMG=0 ;;
+        *)
+            echo "Unknown option: $1" >&2
+            echo "Usage: $0 [--install-deps] [--install] [--skip-tests] [--no-package]" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [[ "$INSTALL_DEPS" == "1" ]]; then
+    if ! command -v brew >/dev/null 2>&1; then
+        echo "ERROR: Homebrew not found. Install Homebrew first (https://brew.sh) or set QT_PREFIX manually." >&2
+        exit 1
+    fi
+    echo "==> Installing CMake, Ninja and Qt via Homebrew..."
+    brew install cmake ninja qt
+fi
 
 # Auto-detect Qt 6 prefix if QT_PREFIX is not explicitly set
 if [[ -z "${QT_PREFIX:-}" ]]; then
@@ -24,7 +50,7 @@ if [[ -z "${QT_PREFIX:-}" ]]; then
 fi
 
 if [[ -z "${QT_PREFIX:-}" ]] || [[ ! -d "${QT_PREFIX}/lib/cmake/Qt6" ]]; then
-    echo "ERROR: Qt 6 SDK not found. Set QT_PREFIX or install Qt6 (e.g. brew install qt)." >&2
+    echo "ERROR: Qt 6 SDK not found. Run with --install-deps (brew install cmake ninja qt) or set QT_PREFIX." >&2
     exit 1
 fi
 
@@ -69,15 +95,10 @@ if [[ "$RUN_TESTS" == "1" ]]; then
     if [[ ! -x "$TEST_BIN" && -x "$BUILD_DIR/Release/whitepin_tests" ]]; then
         TEST_BIN="$BUILD_DIR/Release/whitepin_tests"
     fi
-    if [[ -z "${DISPLAY:-}" ]] && [[ "${FORCE_COCOA_TESTS:-0}" != "1" ]]; then
-        # Use offscreen only if no GUI session, or default Cocoa when logged into desktop
-        if pgrep -x WindowServer >/dev/null 2>&1; then
-            "$TEST_BIN"
-        else
-            QT_QPA_PLATFORM=offscreen "$TEST_BIN"
-        fi
-    else
+    if pgrep -x WindowServer >/dev/null 2>&1 && [[ -z "${CI:-}" ]]; then
         "$TEST_BIN"
+    else
+        QT_QPA_PLATFORM=offscreen "$TEST_BIN"
     fi
 fi
 
@@ -107,20 +128,58 @@ if [[ -n "$MACDEPLOYQT" && -x "$MACDEPLOYQT" ]]; then
 fi
 
 echo "==> Ad-hoc code signing WhitePin.app..."
-codesign --force --deep --sign - "$OUT_APP"
+codesign --force --deep --timestamp=none --sign - "$OUT_APP"
+codesign --verify --strict "$OUT_APP"
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
+    PKG_WORK="$BUILD_DIR/pkg_work"
+    PKG_PATH="$DIST_DIR/WhitePin-v${VERSION}-macos.pkg"
     DMG_STAGE="$BUILD_DIR/dmg_stage"
     DMG_PATH="$DIST_DIR/WhitePin-v${VERSION}-macos.dmg"
-    rm -rf "$DMG_STAGE" "$DMG_PATH"
-    mkdir -p "$DMG_STAGE"
+    rm -rf "$PKG_WORK" "$DMG_STAGE" "$PKG_PATH" "$DMG_PATH"
+    mkdir -p "$PKG_WORK" "$DMG_STAGE"
+
+    PAYLOAD_PKG="$PKG_WORK/WhitePinPayload.pkg"
+    pkgbuild \
+        --component "$OUT_APP" \
+        --install-location "/Applications" \
+        --identifier "local.baicai.whitepin.pkg" \
+        --version "$VERSION" \
+        "$PAYLOAD_PKG"
+    productbuild \
+        --package "$PAYLOAD_PKG" \
+        --identifier "local.baicai.whitepin.installer" \
+        --version "$VERSION" \
+        "$PKG_PATH"
+
     cp -R "$OUT_APP" "$DMG_STAGE/WhitePin.app"
     ln -s /Applications "$DMG_STAGE/Applications"
+    cp "$PKG_PATH" "$DMG_STAGE/$(basename "$PKG_PATH")"
+    if [[ -f "$ROOT_DIR/macos/使用说明.txt" ]]; then
+        cp "$ROOT_DIR/macos/使用说明.txt" "$DMG_STAGE/使用说明.txt"
+    fi
     hdiutil create -volname "WhitePin v${VERSION}" \
         -srcfolder "$DMG_STAGE" \
         -ov -format UDZO \
         "$DMG_PATH"
-    rm -rf "$DMG_STAGE"
-    shasum -a 256 "$DMG_PATH"
-    echo "==> Packaged $DMG_PATH"
+    hdiutil verify "$DMG_PATH"
+    rm -rf "$PKG_WORK" "$DMG_STAGE"
+
+    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$DMG_PATH")" "$(basename "$PKG_PATH")" > SHA256SUMS.txt)
+    echo "==> Packaged $PKG_PATH and $DMG_PATH"
+fi
+
+if [[ "$INSTALL_LOCAL" == "1" ]]; then
+    echo "==> Installing WhitePin.app into /Applications..."
+    pkill -x WhitePin >/dev/null 2>&1 || true
+    if [[ -d "/Applications/WhitePin.app" ]]; then
+        BACKUP_DIR="${HOME}/Library/Application Support/WhitePin/backup"
+        mkdir -p "$BACKUP_DIR"
+        BACKUP_PATH="$BACKUP_DIR/WhitePin-$(date +%Y%m%d_%H%M%S).app"
+        mv "/Applications/WhitePin.app" "$BACKUP_PATH"
+        echo "    Backed up previous WhitePin.app to $BACKUP_PATH"
+    fi
+    cp -R "$OUT_APP" "/Applications/WhitePin.app"
+    codesign --verify --strict "/Applications/WhitePin.app"
+    echo "==> Installed /Applications/WhitePin.app"
 fi
