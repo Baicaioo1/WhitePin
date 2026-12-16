@@ -1720,10 +1720,11 @@ void testUpdaterAndDialog() {
         "body": "<!-- WHITEPIN_CHANGELOG_START -->\n• 修复问题并优化性能\n<!-- WHITEPIN_CHANGELOG_END -->",
         "assets": [
             {"name": "WhitePin-v1.2.0-win64-portable.zip", "browser_download_url": "https://example.com/WhitePin.zip"},
+            {"name": "WhitePin-v1.2.0-win64-Setup.exe", "browser_download_url": "https://example.com/WhitePin-Setup.exe"},
             {"name": "WhitePin-v1.2.0-macos.dmg", "browser_download_url": "https://example.com/WhitePin.dmg"}
         ]
     })";
-    const UpdateInfo parsed = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.0"));
+    const UpdateInfo parsed = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.1"), false);
     CHECK(parsed.error.isEmpty());
     CHECK(parsed.latestVersion == QStringLiteral("1.2.0"));
     CHECK(parsed.hasUpdate);
@@ -1732,14 +1733,16 @@ void testUpdaterAndDialog() {
     CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-macos.dmg"));
 #else
     CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-win64-portable.zip"));
+    const UpdateInfo parsedSetup = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.1"), true);
+    CHECK(parsedSetup.assetName == QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe"));
 #endif
 
     // 4. UpdateDialog states + SettingsDialog Page 4 bidirectional toggle sync
     UpdateDialog updDlg(true, false);
     updDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
-    updDlg.setWhatsNewState(QStringLiteral("1.1.0"), updater_util::currentReleaseNotes());
+    updDlg.setWhatsNewState(QStringLiteral("1.1.1"), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
-    CHECK(updDlg.notesText().contains(QStringLiteral("WhiteSee")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("WhiteDesk")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 

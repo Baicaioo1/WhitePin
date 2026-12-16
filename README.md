@@ -1,10 +1,10 @@
-# WhitePin (v1.1.0)
+# WhitePin (v1.1.1)
 
 <p align="left">
   <img src="resources/app_icon.png" alt="WhitePin Icon" width="96" />
 </p>
 
-**WhitePin** 是一款追求极致轻量与稳定性的跨平台桌面截图、标注、桌面贴图、滚动长截图、区域录屏、离线 OCR 与翻译工具（基于 C++20 与 Qt 6 Widgets 原生构建，无 `QtWebEngine`/`QtQml`/`QtNetwork` 等重型运行时依赖），现已整合 **Windows**（Win32 + WinRT + Media Foundation）与 **macOS**（ScreenCaptureKit + Vision + AVFoundation + Accessibility）双端代码，并内置「WhiteSee 风格图钉」应用图标与应用内更新中心。
+**WhitePin** 是一款追求极致轻量与稳定性的跨平台桌面截图、标注、桌面贴图、滚动长截图、区域录屏、离线 OCR 与翻译工具（基于 C++20 与 Qt 6 Widgets 原生构建，无 `QtWebEngine`/`QtQml`/`QtNetwork` 等重型运行时依赖），现已整合 **Windows**（Win32 + WinRT + Media Foundation）与 **macOS**（ScreenCaptureKit + Vision + AVFoundation + Accessibility）双端代码，并与 `WhiteDesk` / `WhiteSee` 统一视觉语言与应用内更新中心。
 
 ## Download based on your OS
 
@@ -12,27 +12,28 @@
   <thead>
     <tr>
       <th align="left">OS</th>
-      <th align="left">Download（点击直接下载 v1.1.0）</th>
+      <th align="left">Download（点击直接下载 v1.1.1）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>Windows</td>
       <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-2B7DA3?style=flat" height="24" alt="Windows Portable x64"></a>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-win64-Setup.exe"><img src="https://img.shields.io/badge/Setup-x64-2B7DA3?style=flat" height="24" alt="Windows Setup x64"></a><br>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-559EC4?style=flat" height="24" alt="Windows Portable x64"></a>
       </td>
     </tr>
     <tr>
       <td>macOS</td>
       <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
       </td>
     </tr>
   </tbody>
 </table>
 
-> 更多历史版本见 [Releases](https://github.com/Baicaioo1/WhitePin/releases)。Windows 提供免安装便携包 `Portable.zip`；macOS 提供拖放即用的 `.dmg` 与向导式安装的 `.pkg`。
+> 更多历史版本见 [Releases](https://github.com/Baicaioo1/WhitePin/releases)。Windows 提供 **Setup x64（`.exe` 安装向导版）** 与 **Portable x64（免安装绿色便携版）**；macOS 提供拖放即用的 `.dmg` 与向导式安装的 `.pkg`。
 
 ## 核心特性（Windows & macOS 双端同步）
 
@@ -73,27 +74,27 @@
 ```bash
 chmod +x macos/build_macos.sh macos/upload_release.sh
 # 一键编译、跑单测、安装到 /Applications 并自动上传 macOS 的 .dmg / .pkg 到 GitHub Release：
-./macos/upload_release.sh v1.1.0
+./macos/upload_release.sh v1.1.1
 
 # 若仅需本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
 
-输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.1.0-macos.dmg`、`dist/WhitePin-v1.1.0-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.1.1-macos.dmg`、`dist/WhitePin-v1.1.1-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
-### Windows（Visual Studio 2022 + Qt 6.8 + Ninja）
+### Windows（Visual Studio 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
 
-输出位于 `dist/WhitePin` 与 `dist/WhitePin-v1.1.0-win64-portable.zip`。
+输出位于 `dist/WhitePin`、`dist/WhitePin-v1.1.1-win64-portable.zip`（若本机装有 Inno Setup 6 也会同步生成 `dist/WhitePin-v1.1.1-win64-Setup.exe`）。
 
 ## 自动发版工作流
 
 推送 `v*` 版本标签即可同时触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 完成 Windows（`Portable.zip`）与 macOS（`.dmg` / `.pkg`）双端构建测试，并自动发布到同一个 GitHub Release：
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.1.1
+git push origin v1.1.1
 ```

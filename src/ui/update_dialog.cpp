@@ -41,6 +41,10 @@ void openDownloadedTarget(const QString& filePath) {
     const QFileInfo fi(filePath);
 #ifdef Q_OS_WIN
     if (fi.exists()) {
+        if (fi.suffix().compare(QLatin1String("exe"), Qt::CaseInsensitive) == 0 &&
+            QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absoluteFilePath()))) {
+            return;
+        }
         if (QProcess::startDetached(
                 QStringLiteral("explorer.exe"),
                 {QStringLiteral("/select,") + QDir::toNativeSeparators(fi.absoluteFilePath())})) {
@@ -414,8 +418,14 @@ void UpdateDialog::refreshModeUi() {
         case Mode::ReadyToInstall:
             m_titleLabel->setText(QStringLiteral("更新包下载完成"));
             m_badgeLabel->setText(QStringLiteral("已就绪"));
-            m_subtitleLabel->setText(QStringLiteral("解压或打开下载目录中的安装包即可完成升级"));
-            m_primaryBtn->setText(QStringLiteral("打开安装包目录"));
+            m_subtitleLabel->setText(
+                m_downloadedFilePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)
+                    ? QStringLiteral("点击“运行安装向导”即可直接覆盖升级至新版本")
+                    : QStringLiteral("解压或打开下载目录中的安装包即可完成升级"));
+            m_primaryBtn->setText(
+                m_downloadedFilePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)
+                    ? QStringLiteral("运行安装向导")
+                    : QStringLiteral("打开安装包目录"));
             m_closeBtn->setText(QStringLiteral("关闭"));
             break;
         case Mode::Failed:

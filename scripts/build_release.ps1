@@ -123,7 +123,7 @@ foreach ($dll in $crtDlls) {
 }
 
 $usageText = @"
-WhitePin 便携版 - 使用与分发说明 (v1.1.0 Windows 64-bit)
+WhitePin 便携版 - 使用与分发说明 (v1.1.1 Windows 64-bit)
 ==========================================================
 
 1. 免安装直接使用
@@ -182,7 +182,7 @@ if ($Package) {
     Remove-Item (Join-Path $stageApp "whitepin.ini") -Force -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $stageApp "snappin.ini") -Force -ErrorAction SilentlyContinue
 
-    $zipPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.1.0-win64-portable.zip"
+    $zipPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.1.1-win64-portable.zip"
     if (Test-Path $zipPath) {
         Remove-Item -Force $zipPath
     }
@@ -194,4 +194,28 @@ if ($Package) {
     Write-Host "PACKAGE_ZIP=$zipPath"
     Write-Host "PACKAGE_MB=$zipSizeMB"
     Write-Host "PACKAGE_SHA256=$zipHash"
+
+    $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    if (-not $iscc) {
+        foreach ($cand in @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+            if (Test-Path $cand) { $iscc = $cand; break }
+        }
+    }
+    $issPath = Join-Path $Root "packaging\WhitePin.iss"
+    if ($iscc -and (Test-Path $issPath)) {
+        $relSrc = (Resolve-Path $DistDir).Path
+        if ($relSrc.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $relSrc = $relSrc.Substring($Root.Length).TrimStart('\')
+        }
+        & $iscc "/DMyAppVersion=1.1.1" "/DSourceDistDir=$relSrc" "/DOutputSetupDir=dist" $issPath
+        if ($LASTEXITCODE -ne 0) { throw "ISCC setup compilation failed with exit code $LASTEXITCODE" }
+        $setupPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.1.1-win64-Setup.exe"
+        if (Test-Path $setupPath) {
+            Write-Host "PACKAGE_SETUP=$setupPath"
+            Write-Host "PACKAGE_SETUP_MB=$([math]::Round((Get-Item $setupPath).Length / 1MB, 2))"
+            Write-Host "PACKAGE_SETUP_SHA256=$((Get-FileHash -Path $setupPath -Algorithm SHA256).Hash)"
+        }
+    } else {
+        Write-Host "==> Inno Setup (ISCC.exe) not found locally; skipping Setup.exe (built by GitHub Actions)."
+    }
 }

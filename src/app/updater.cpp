@@ -2,6 +2,7 @@
 
 #include "platform/win_http.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -104,14 +105,28 @@ QString extractCleanReleaseNotes(const QString& rawBody) {
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.1.0 更新内容：\n\n"
-        "• 品牌图标全新升级：与 WhiteSee 保持一致的纯白连续圆角矩形家族风格与钴蓝-青蓝立体视觉语言，打造独特图钉识别标志。\n"
-        "• 原生 macOS 完整支持：提供与 Windows 端一致的截图、4×4px 元素吸附、贴图、滚动长截图、H.264 录屏、Vision 离线 OCR 与原位覆盖翻译。\n"
-        "• macOS 系统权限引导：内置「屏幕录制」与「辅助功能」实时状态检测、一键申请授权与系统设置快捷跳转。\n"
-        "• 全新更新中心弹窗：展示本次更新内容、在线检查更新与断点安全下载，设置与弹窗双向同步「自动检查更新」与「不提示更新」开关。");
+        "WhitePin v1.1.1 更新内容：\n\n"
+        "• 品牌图标全新升级：与 WhiteDesk 保持一致的满幅蓝底渐变圆角底板（#42B4FF → #525CF0）配合磨砂浮卡与纯白极简图钉。\n"
+        "• 新增 Windows 安装版（Setup.exe）：提供桌面快捷方式、开机自启可选项及无损覆盖升级（保留原有配置与密钥），同时保留免安装便携版。\n"
+        "• 优化更新体验：安装版与便携版分别智能匹配对应的 .exe 安装程序或 .zip 便携包，并瘦身优化 macOS .dmg 镜像体积。");
+}
+
+bool isInstalledPackage() {
+#ifdef Q_OS_WIN
+    return QFileInfo::exists(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("unins000.exe")));
+#else
+    return false;
+#endif
 }
 
 UpdateInfo parseGitHubReleaseJson(const QByteArray& rawJson, const QString& currentVer) {
+    return parseGitHubReleaseJson(rawJson, currentVer, isInstalledPackage());
+}
+
+UpdateInfo parseGitHubReleaseJson(
+    const QByteArray& rawJson,
+    const QString& currentVer,
+    bool preferWindowsInstaller) {
     UpdateInfo info;
     info.currentVersion = currentVer;
     info.releaseUrl = QString::fromUtf8(kReleasesListUrl);
@@ -149,11 +164,12 @@ UpdateInfo parseGitHubReleaseJson(const QByteArray& rawJson, const QString& curr
 
     const QJsonArray assets = obj.value(QStringLiteral("assets")).toArray();
 #ifdef Q_OS_MACOS
+    (void)preferWindowsInstaller;
     const QString preferredExt = QStringLiteral(".dmg");
     const QString fallbackExt = QStringLiteral(".pkg");
 #else
-    const QString preferredExt = QStringLiteral(".zip");
-    const QString fallbackExt = QStringLiteral(".exe");
+    const QString preferredExt = preferWindowsInstaller ? QStringLiteral(".exe") : QStringLiteral(".zip");
+    const QString fallbackExt = preferWindowsInstaller ? QStringLiteral(".zip") : QStringLiteral(".exe");
 #endif
     QString fallbackUrl;
     QString fallbackName;

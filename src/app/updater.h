@@ -31,7 +31,12 @@ QVector<int> parseVersion(const QString& tag);
 bool isNewerVersion(const QString& candidate, const QString& current);
 QString extractCleanReleaseNotes(const QString& rawBody);
 QString currentReleaseNotes();
+bool isInstalledPackage();
 UpdateInfo parseGitHubReleaseJson(const QByteArray& rawJson, const QString& currentVer);
+UpdateInfo parseGitHubReleaseJson(
+    const QByteArray& rawJson,
+    const QString& currentVer,
+    bool preferWindowsInstaller);
 
 }  // namespace updater_util
 
