@@ -1,0 +1,65 @@
+#pragma once
+
+#include "ocr/ocr_worker.h"
+
+#include <QImage>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <QWidget>
+
+class QComboBox;
+class QLabel;
+class QPushButton;
+
+namespace overlay_translator {
+
+bool shouldTranslateLine(const QString& text, const QString& targetLang);
+bool isMeaningfullyTranslated(const QString& source, const QString& translated);
+QVector<OcrQtLine> filterTranslatableLines(const QVector<OcrQtLine>& lines, const QString& targetLang);
+QString suggestFallbackTargetLang(const QVector<OcrQtLine>& lines, const QString& currentTargetLang);
+
+QString packOcrLinesForTranslation(const QVector<OcrQtLine>& lines, bool useLineMarkers);
+QStringList unpackTranslatedLines(const QString& translatedText, int expectedCount);
+QImage renderTranslatedOverlayImage(
+    const QImage& baseImage,
+    const QVector<OcrQtLine>& lines,
+    const QStringList& translatedLines,
+    const QVector<OcrQtLine>& allContextLines = {});
+
+}  // namespace overlay_translator
+
+class SelectionTranslateBar : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit SelectionTranslateBar(QWidget* parent = nullptr);
+
+    void setTargetLanguage(const QString& langCode);
+    QString targetLanguage() const;
+    void setStatusText(const QString& text);
+    void setTranslating(bool busy);
+    void setHasTranslation(bool ready, bool showingTranslated = true);
+    void positionNear(const QRect& targetRect, const QRect& boundsRect);
+
+signals:
+    void targetLangChanged(const QString& langCode);
+    void toggleOriginalClicked();
+    void copyTextClicked();
+    void copyImageClicked();
+    void pinImageClicked();
+    void openPopupClicked();
+    void closeClicked();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    QLabel* m_statusLabel = nullptr;
+    QComboBox* m_langCombo = nullptr;
+    QPushButton* m_toggleBtn = nullptr;
+    QPushButton* m_copyTextBtn = nullptr;
+    QPushButton* m_copyImgBtn = nullptr;
+    QPushButton* m_pinBtn = nullptr;
+    QPushButton* m_popupBtn = nullptr;
+};

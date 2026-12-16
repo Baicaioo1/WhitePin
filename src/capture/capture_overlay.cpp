@@ -1,0 +1,1448 @@
+#include "capture/capture_overlay.h"
+
+#include "annotation/text_editor_overlay.h"
+#include "capture/capture_toolbar.h"
+#include "capture/color_utils.h"
+#include "capture/magnifier_widget.h"
+#include "ocr/ocr_worker.h"
+#include "pin/card_renderer.h"
+#include "translate/overlay_translator.h"
+#include "ui/theme.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QCursor>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+#include <QPointer>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr int kMinSelPx = 4;
+constexpr int kHandleRadius = 5;
+
+}  // namespace
+
+CaptureOverlay::CaptureOverlay(
+    const MonitorSnapshot& snapshot,
+    const std::vector<DetectedRect>* windows,
+    UiaElementCache* uiaCache,
+    OcrService* ocrService,
+    const QString& ocrLang,
+    Intent intent,
+    int initialCornerRadius,
+    const QString& translateDisplayMode,
+    TranslateService* translateService,
+    const TranslateConfig& translateConfig,
+    QWidget* parent)
+    : QWidget(parent),
+      m_snap(snapshot),
+      m_windows(windows),
+      m_uiaCache(uiaCache),
+      m_ocrService(ocrService),
+      m_translateService(translateService),
+      m_translateConfig(translateConfig),
+      m_ocrLang(ocrLang),
+      m_intent(intent),
+      m_cornerRadius(std::clamp(initialCornerRadius, 0, 48)),
+      m_translateDisplayMode(translateDisplayMode == QLatin1String("popup")
+                                 ? QStringLiteral("popup")
+                                 : QStringLiteral("overlay")) {
+    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
+    setAttribute(Qt::WA_DeleteOnClose, false);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::CrossCursor);
+    setGeometry(m_snap.logicalRect);
+
+    m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
+    m_toolbar->setCornerRadius(m_cornerRadius);
+    m_toolbar->hide();
+    m_style = m_toolbar->currentStyle();
+
+    m_textEditor = new TextEditorOverlay(this);
+
+    m_ocrBar = new OcrActionBar(this, false);
+    m_ocrBar->hide();
+
+    m_transBar = new SelectionTranslateBar(this);
+    m_transBar->setTargetLanguage(m_translateConfig.targetLang);
+    m_transBar->hide();
+
+    connect(m_toolbar, &CaptureToolbar::toolChanged, this, [this](ToolType tool) {
+        if (m_textEditor->isVisible()) {
+            m_textEditor->finishAndCommit();
+        }
+        m_activeTool = tool;
+        m_selectedAnnotationIdx = -1;
+        setFocus();
+        update();
+    });
+    connect(m_toolbar, &CaptureToolbar::styleChanged, this, [this](const AnnotationStyle& s) {
+        m_style = s;
+        setFocus();
+    });
+    connect(m_toolbar, &CaptureToolbar::strokeMosaicChanged, this, [this](bool on) {
+        m_strokeMosaic = on;
+        setFocus();
+    });
+    connect(m_toolbar, &CaptureToolbar::cornerRadiusChanged, this, [this](int r) {
+        m_cornerRadius = std::clamp(r, 0, 48);
+        emit cornerRadiusChanged(m_cornerRadius);
+        setFocus();
+        update();
+    });
+    connect(m_toolbar, &CaptureToolbar::undoClicked, this, [this]() {
+        if (m_annotations.undo()) {
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+        }
+        setFocus();
+    });
+    connect(m_toolbar, &CaptureToolbar::redoClicked, this, [this]() {
+        if (m_annotations.redo()) {
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+        }
+        setFocus();
+    });
+    connect(m_toolbar, &CaptureToolbar::ocrClicked, this, &CaptureOverlay::triggerOcr);
+    connect(m_toolbar, &CaptureToolbar::translateClicked, this, [this]() { triggerTranslate(false); });
+    connect(m_toolbar, &CaptureToolbar::translateAlternateClicked, this, [this]() { triggerTranslate(true); });
+    connect(m_toolbar, &CaptureToolbar::scrollCaptureClicked, this, &CaptureOverlay::triggerScrollCapture);
+    connect(m_toolbar, &CaptureToolbar::recordClicked, this, &CaptureOverlay::triggerRecord);
+    connect(m_toolbar, &CaptureToolbar::pinClicked, this, &CaptureOverlay::triggerPin);
+    connect(m_toolbar, &CaptureToolbar::saveClicked, this, &CaptureOverlay::triggerSave);
+    connect(m_toolbar, &CaptureToolbar::copyClicked, this, &CaptureOverlay::triggerCopy);
+    connect(m_toolbar, &CaptureToolbar::closeClicked, this, &CaptureOverlay::cancelRequested);
+
+    connect(m_textEditor, &TextEditorOverlay::committed, this,
+            [this](const QString& text, const QPointF& imgPos, const QRectF& hint) {
+                AnnotationItem item;
+                item.type = ToolType::Text;
+                item.style = m_style;
+                item.style.fontSize = qRound(m_style.fontSize * m_snap.dpr);
+                item.start = imgPos;
+                item.rect = QRectF(
+                    imgPos.x(),
+                    imgPos.y(),
+                    hint.width() * m_snap.dpr,
+                    hint.height() * m_snap.dpr);
+                item.text = text;
+                m_annotations.push(item);
+                syncToolbar();
+                setFocus();
+                update();
+            });
+    connect(m_textEditor, &TextEditorOverlay::canceled, this, [this]() {
+        setFocus();
+        update();
+    });
+
+    connect(m_ocrBar, &OcrActionBar::copySelectedClicked, this, [this]() {
+        const QString sel = m_ocrLayer.selectedText();
+        if (!sel.isEmpty()) {
+            QApplication::clipboard()->setText(sel);
+            showToast(QStringLiteral("已复制选中文字"));
+        }
+    });
+    connect(m_ocrBar, &OcrActionBar::copyAllClicked, this, [this]() {
+        const QString all = m_ocrLayer.fullText();
+        if (!all.isEmpty()) {
+            QApplication::clipboard()->setText(all);
+            showToast(QStringLiteral("已复制全部识别文字"));
+        }
+    });
+    connect(m_ocrBar, &OcrActionBar::translateOverlayClicked, this, [this]() {
+        const OcrQtResult pre = m_ocrLayer.result();
+        const bool hasLines = !pre.lines.isEmpty();
+        m_activeOcrReq = 0;
+        m_ocrLayer.clear();
+        m_ocrBar->hide();
+        startInSelectionOverlayTranslate(hasLines ? &pre : nullptr);
+    });
+    connect(m_ocrBar, &OcrActionBar::translateClicked, this, [this]() {
+        const QString txt = m_ocrLayer.selectedText().isEmpty() ? m_ocrLayer.fullText() : m_ocrLayer.selectedText();
+        if (!txt.isEmpty()) {
+            const QPoint anchor = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topRight());
+            emit translateTextRequested(txt, anchor);
+        }
+    });
+    connect(m_ocrBar, &OcrActionBar::closeClicked, this, &CaptureOverlay::exitOcrMode);
+
+    connect(m_transBar, &SelectionTranslateBar::targetLangChanged, this, [this](const QString& langCode) {
+        m_translateConfig.targetLang = langCode;
+        if (m_inSelectionTransMode && !m_transOcrLines.isEmpty()) {
+            runSelectionTranslationForLines();
+        }
+    });
+    connect(m_transBar, &SelectionTranslateBar::toggleOriginalClicked, this, &CaptureOverlay::toggleSelectionTranslationView);
+    connect(m_transBar, &SelectionTranslateBar::copyTextClicked, this, [this]() {
+        if (!m_translatedText.trimmed().isEmpty()) {
+            QApplication::clipboard()->setText(m_translatedText);
+            showToast(QStringLiteral("已复制选区译文"));
+        }
+    });
+    connect(m_transBar, &SelectionTranslateBar::copyImageClicked, this, &CaptureOverlay::triggerCopy);
+    connect(m_transBar, &SelectionTranslateBar::pinImageClicked, this, &CaptureOverlay::triggerPin);
+    connect(m_transBar, &SelectionTranslateBar::openPopupClicked, this, [this]() {
+        const QPoint anchor = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topRight());
+        if (!m_transSourceText.trimmed().isEmpty()) {
+            emit translateTextRequested(m_transSourceText, anchor);
+            return;
+        }
+        const QImage base = m_transBaseNoCorners.isNull() ? bakeSelection(true) : m_transBaseNoCorners;
+        if (!base.isNull()) {
+            emit translateImageRequested(base, anchor);
+        }
+    });
+    connect(m_transBar, &SelectionTranslateBar::closeClicked, this, &CaptureOverlay::exitSelectionTranslateMode);
+
+    if (m_ocrService) {
+        connect(m_ocrService, &OcrService::ocrFinished, this, [this](quint64 reqId, const OcrQtResult& res) {
+            if (reqId == m_activeTransOcrReq && m_inSelectionTransMode) {
+                m_activeTransOcrReq = 0;
+                if (!res.error.isEmpty()) {
+                    m_transBar->setTranslating(false);
+                    m_transBar->setStatusText(res.error);
+                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+                    return;
+                }
+                if (res.lines.isEmpty()) {
+                    m_transBar->setTranslating(false);
+                    m_transBar->setStatusText(QStringLiteral("选区内未识别到文字，可调整选区或点弹窗对照"));
+                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+                    return;
+                }
+                m_transOcrLines = res.lines;
+                m_transSourceText = res.fullText;
+                runSelectionTranslationForLines();
+                return;
+            }
+
+            if (reqId != m_activeOcrReq) return;
+            if (!m_ocrLayer.acceptResult(reqId, res)) return;
+
+            if (!res.error.isEmpty()) {
+                m_ocrBar->setStatusText(res.error);
+            } else if (res.lines.isEmpty()) {
+                m_ocrBar->setStatusText(QStringLiteral("未检测到可识别的文字"));
+            } else {
+                m_ocrBar->setStatusText(QStringLiteral("已识别 %1 行 · 点击或拖选复制").arg(res.lines.size()));
+            }
+            m_ocrBar->setHasSelection(false);
+            m_ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+            m_ocrBar->show();
+            update();
+        });
+    }
+
+    if (m_translateService) {
+        connect(m_translateService, &TranslateService::translateFinished, this,
+                [this](quint64 reqId, const TranslateResult& res) {
+                    if (reqId != m_activeTransReq || !m_inSelectionTransMode) return;
+                    m_activeTransReq = 0;
+                    m_transBar->setTranslating(false);
+                    if (!res.error.isEmpty()) {
+                        m_transBar->setStatusText(QStringLiteral("翻译失败：%1").arg(res.error));
+                        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+                        return;
+                    }
+                    const QStringList transLines = overlay_translator::unpackTranslatedLines(
+                        res.translatedText, m_transFilteredLines.size());
+                    m_translatedOverlayImg = overlay_translator::renderTranslatedOverlayImage(
+                        m_transBaseNoCorners, m_transFilteredLines, transLines, m_transOcrLines);
+                    m_translatedText = res.translatedText;
+                    m_showingTranslation = !m_translatedOverlayImg.isNull();
+                    m_transBar->setHasTranslation(m_showingTranslation, m_showingTranslation);
+                    m_transBar->setStatusText(QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
+                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+                    update();
+                });
+    }
+
+    m_toastTimer.setSingleShot(true);
+    connect(&m_toastTimer, &QTimer::timeout, this, [this]() {
+        m_toastText.clear();
+        update();
+    });
+
+    m_cursorLogical = mapFromGlobal(QCursor::pos());
+    if (rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+    }
+}
+
+QPointF CaptureOverlay::toLocalPhysical(const QPointF& logicalPt) const {
+    const qreal px = std::clamp(logicalPt.x() * m_snap.dpr, 0.0, static_cast<qreal>(m_snap.image.width()));
+    const qreal py = std::clamp(logicalPt.y() * m_snap.dpr, 0.0, static_cast<qreal>(m_snap.image.height()));
+    return QPointF(px, py);
+}
+
+QPoint CaptureOverlay::toLocalPhysicalInt(const QPoint& logicalPt) const {
+    const int px = std::clamp(qRound(logicalPt.x() * m_snap.dpr), 0, m_snap.image.width());
+    const int py = std::clamp(qRound(logicalPt.y() * m_snap.dpr), 0, m_snap.image.height());
+    return QPoint(px, py);
+}
+
+QRectF CaptureOverlay::toLocalLogical(const QRectF& physRect) const {
+    return QRectF(
+        physRect.x() / m_snap.dpr,
+        physRect.y() / m_snap.dpr,
+        physRect.width() / m_snap.dpr,
+        physRect.height() / m_snap.dpr);
+}
+
+QRect CaptureOverlay::toLocalLogicalInt(const QRect& physRect) const {
+    return toLocalLogical(QRectF(physRect)).toAlignedRect();
+}
+
+void CaptureOverlay::clearHoverState() {
+    m_suppressHover = true;
+    m_hoverStackPhys.clear();
+    m_hoverDepthIndex = 0;
+    m_hoverPhys = {};
+    if (m_state == State::Hovering) {
+        update();
+    }
+}
+
+void CaptureOverlay::detachExternalState() {
+    m_windows = nullptr;
+    m_uiaCache = nullptr;
+    m_suppressHover = true;
+    m_activeOcrReq = 0;
+    m_activeTransOcrReq = 0;
+    m_activeTransReq = 0;
+    if (m_toolbar) m_toolbar->hide();
+    if (m_ocrBar) m_ocrBar->hide();
+    if (m_transBar) m_transBar->hide();
+    if (m_textEditor) m_textEditor->hide();
+}
+
+void CaptureOverlay::refreshDetectedHighlight() {
+    if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+        update();
+    }
+}
+
+void CaptureOverlay::updateHoverHighlight(const QPoint& logicalPos) {
+    if (!m_windows) return;
+    const QPoint localPhys = toLocalPhysicalInt(logicalPos);
+    const QPoint globalPhys = m_snap.physicalRect.topLeft() + localPhys;
+
+    if ((globalPhys - m_lastHoverProbePhys).manhattanLength() > 4) {
+        m_lastHoverProbePhys = globalPhys;
+        m_hoverDepthIndex = 0;
+    }
+
+    if (m_uiaCache) {
+        const uintptr_t hwnd = topmostWindowAt(globalPhys, *m_windows);
+        if (hwnd != 0) {
+            QPointer<CaptureOverlay> guard(this);
+            m_uiaCache->requestAtPoint(hwnd, globalPhys, [guard]() {
+                if (auto* app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(
+                        app,
+                        [guard]() {
+                            if (guard) guard->refreshDetectedHighlight();
+                        },
+                        Qt::QueuedConnection);
+                }
+            });
+        }
+    }
+
+    const QRect imgBounds(0, 0, m_snap.image.width(), m_snap.image.height());
+    m_hoverStackPhys.clear();
+    if (m_uiaCache) {
+        const std::vector<QRect> globalStack = hitTestRectStack(globalPhys, *m_windows, *m_uiaCache);
+        m_hoverStackPhys.reserve(globalStack.size());
+        for (const QRect& gr : globalStack) {
+            const QRect lr = gr.translated(-m_snap.physicalRect.topLeft()).intersected(imgBounds);
+            if (lr.width() >= 4 && lr.height() >= 4) {
+                if (m_hoverStackPhys.empty() || m_hoverStackPhys.back() != lr) {
+                    m_hoverStackPhys.push_back(lr);
+                }
+            }
+        }
+    }
+
+    if (!m_hoverStackPhys.empty()) {
+        m_hoverDepthIndex = std::clamp(m_hoverDepthIndex, 0, static_cast<int>(m_hoverStackPhys.size()) - 1);
+        m_hoverPhys = m_hoverStackPhys[static_cast<size_t>(m_hoverDepthIndex)];
+    } else {
+        m_hoverDepthIndex = 0;
+        m_hoverPhys = imgBounds;
+    }
+}
+
+CaptureOverlay::Handle CaptureOverlay::hitTestHandle(const QPoint& logicalPos) const {
+    if (m_selectionPhys.isEmpty()) return Handle::None;
+    const QRect r = toLocalLogicalInt(m_selectionPhys);
+    constexpr int kHit = 8;
+
+    const bool nearL = std::abs(logicalPos.x() - r.left()) <= kHit;
+    const bool nearR = std::abs(logicalPos.x() - r.right()) <= kHit;
+    const bool nearT = std::abs(logicalPos.y() - r.top()) <= kHit;
+    const bool nearB = std::abs(logicalPos.y() - r.bottom()) <= kHit;
+
+    const bool inX = logicalPos.x() >= r.left() - kHit && logicalPos.x() <= r.right() + kHit;
+    const bool inY = logicalPos.y() >= r.top() - kHit && logicalPos.y() <= r.bottom() + kHit;
+
+    if (nearT && nearL) return Handle::TopLeft;
+    if (nearT && nearR) return Handle::TopRight;
+    if (nearB && nearL) return Handle::BottomLeft;
+    if (nearB && nearR) return Handle::BottomRight;
+    if (nearT && inX) return Handle::Top;
+    if (nearB && inX) return Handle::Bottom;
+    if (nearL && inY) return Handle::Left;
+    if (nearR && inY) return Handle::Right;
+
+    if (r.contains(logicalPos)) return Handle::Move;
+    return Handle::None;
+}
+
+Qt::CursorShape CaptureOverlay::cursorForHandle(Handle h) const {
+    switch (h) {
+        case Handle::TopLeft:
+        case Handle::BottomRight:
+            return Qt::SizeFDiagCursor;
+        case Handle::TopRight:
+        case Handle::BottomLeft:
+            return Qt::SizeBDiagCursor;
+        case Handle::Top:
+        case Handle::Bottom:
+            return Qt::SizeVerCursor;
+        case Handle::Left:
+        case Handle::Right:
+            return Qt::SizeHorCursor;
+        case Handle::Move:
+            return Qt::SizeAllCursor;
+        case Handle::None:
+            return Qt::CrossCursor;
+    }
+    return Qt::CrossCursor;
+}
+
+void CaptureOverlay::syncToolbar() {
+    m_toolbar->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+    if (m_state == State::Selected || m_state == State::DrawingAnnotation || m_state == State::MovingAnnotation) {
+        if (!m_ocrLayer.isActive() && !m_inSelectionTransMode) {
+            m_toolbar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+            m_toolbar->show();
+            m_toolbar->raise();
+        } else {
+            m_toolbar->hide();
+        }
+    } else {
+        m_toolbar->hide();
+    }
+}
+
+QImage CaptureOverlay::bakeSelection(bool applyCorners) const {
+    if (m_selectionPhys.isEmpty()) return {};
+    const QRect clamped = m_selectionPhys.intersected(QRect(0, 0, m_snap.image.width(), m_snap.image.height()));
+    if (clamped.isEmpty()) return {};
+
+    QImage cropped;
+    if (m_inSelectionTransMode && m_showingTranslation && !m_translatedOverlayImg.isNull() &&
+        m_translatedOverlayImg.size() == clamped.size()) {
+        cropped = m_translatedOverlayImg.copy().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    } else {
+        cropped = m_snap.image.copy(clamped).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        cropped.setDevicePixelRatio(1.0);
+
+        if (!m_annotations.isEmpty()) {
+            AnnotationModel shifted;
+            const QPointF offset(-clamped.x(), -clamped.y());
+            for (AnnotationItem item : m_annotations.items()) {
+                item.rect.translate(offset);
+                item.start += offset;
+                item.end += offset;
+                for (QPointF& pt : item.points) pt += offset;
+                shifted.push(item);
+            }
+            cropped = shifted.bake(cropped);
+        }
+    }
+
+    cropped.setDevicePixelRatio(m_snap.dpr);
+    if (applyCorners && m_cornerRadius > 0) {
+        cropped = card_renderer::applyRoundedCorners(cropped, m_cornerRadius);
+    }
+    return cropped;
+}
+
+void CaptureOverlay::triggerCopy() {
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const QImage baked = bakeSelection();
+    if (!baked.isNull()) {
+        emit copyAndCloseRequested(baked);
+    }
+}
+
+void CaptureOverlay::pinCurrentSelection() {
+    triggerPin();
+}
+
+void CaptureOverlay::triggerPin() {
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const QImage baked = bakeSelection();
+    if (!baked.isNull()) {
+        const QPoint globalTopLeft = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topLeft());
+        emit pinAndCloseRequested(baked, globalTopLeft, m_snap.dpr);
+    }
+}
+
+void CaptureOverlay::triggerSave() {
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const QImage baked = bakeSelection();
+    if (!baked.isNull()) {
+        emit saveRequested(this, baked);
+    }
+}
+
+void CaptureOverlay::triggerOcr() {
+    if (!m_ocrService || m_selectionPhys.isEmpty()) return;
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const QImage baked = bakeSelection(false);
+    if (baked.isNull()) return;
+
+    m_toolbar->hide();
+    m_activeOcrReq = m_ocrService->recognizeAsync(baked, m_ocrLang);
+    m_ocrLayer.beginLoading(m_activeOcrReq, baked.size());
+    m_ocrBar->setStatusText(QStringLiteral("正在离线识别文字..."));
+    m_ocrBar->setHasSelection(false);
+    m_ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    m_ocrBar->show();
+    update();
+}
+
+void CaptureOverlay::triggerTranslate(bool alternateMode) {
+    if (m_selectionPhys.isEmpty()) return;
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const bool useOverlay = (m_translateDisplayMode == QLatin1String("overlay")) != alternateMode;
+    if (useOverlay) {
+        startInSelectionOverlayTranslate(nullptr);
+        return;
+    }
+    const QImage baked = bakeSelection(true);
+    if (baked.isNull()) return;
+    const QRect localLog = toLocalLogicalInt(m_selectionPhys);
+    emit translateImageRequested(baked, mapToGlobal(localLog.topRight()));
+}
+
+void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr) {
+    if (m_selectionPhys.isEmpty()) return;
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    if (m_ocrLayer.isActive()) {
+        m_activeOcrReq = 0;
+        m_ocrLayer.clear();
+        m_ocrBar->hide();
+    }
+
+    m_inSelectionTransMode = false;
+    m_showingTranslation = false;
+    m_translatedOverlayImg = {};
+    m_transOcrLines.clear();
+    m_transFilteredLines.clear();
+    m_transSourceText.clear();
+    m_translatedText.clear();
+    m_activeTransOcrReq = 0;
+    m_activeTransReq = 0;
+
+    m_transBaseNoCorners = bakeSelection(false);
+    if (m_transBaseNoCorners.isNull()) return;
+
+    m_inSelectionTransMode = true;
+    m_toolbar->hide();
+    m_transBar->setTargetLanguage(m_translateConfig.targetLang);
+    m_transBar->setHasTranslation(false, false);
+
+    if (!m_ocrService || !m_translateService) {
+        m_transBar->setTranslating(false);
+        m_transBar->setStatusText(QStringLiteral("OCR 或翻译服务未就绪"));
+        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+        m_transBar->show();
+        m_transBar->raise();
+        update();
+        return;
+    }
+
+    if (precomputedOcr && !precomputedOcr->lines.isEmpty()) {
+        m_transOcrLines = precomputedOcr->lines;
+        m_transSourceText = precomputedOcr->fullText;
+        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+        m_transBar->show();
+        m_transBar->raise();
+        runSelectionTranslationForLines();
+        update();
+        return;
+    }
+
+    m_transBar->setTranslating(true);
+    m_transBar->setStatusText(QStringLiteral("正在识别选区文字..."));
+    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    m_transBar->show();
+    m_transBar->raise();
+    m_activeTransOcrReq = m_ocrService->recognizeAsync(m_transBaseNoCorners, m_ocrLang);
+    update();
+}
+
+void CaptureOverlay::runSelectionTranslationForLines() {
+    if (!m_translateService || m_transOcrLines.isEmpty()) return;
+    bool autoFlipped = false;
+    m_transFilteredLines = overlay_translator::filterTranslatableLines(
+        m_transOcrLines, m_translateConfig.targetLang);
+    if (m_transFilteredLines.isEmpty()) {
+        const QString altLang = overlay_translator::suggestFallbackTargetLang(
+            m_transOcrLines, m_translateConfig.targetLang);
+        if (!altLang.isEmpty()) {
+            m_translateConfig.targetLang = altLang;
+            m_transBar->setTargetLanguage(altLang);
+            m_transFilteredLines = overlay_translator::filterTranslatableLines(m_transOcrLines, altLang);
+            autoFlipped = !m_transFilteredLines.isEmpty();
+        }
+    }
+    if (m_transFilteredLines.isEmpty()) {
+        m_transBar->setTranslating(false);
+        m_transBar->setHasTranslation(false, false);
+        m_showingTranslation = false;
+        m_translatedOverlayImg = {};
+        m_transBar->setStatusText(QStringLiteral("选区内仅含数字或无需翻译的内容"));
+        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+        update();
+        return;
+    }
+    const bool useMarkers = translator_util::isLlmProvider(m_translateConfig.provider);
+    const QString packed = overlay_translator::packOcrLinesForTranslation(m_transFilteredLines, useMarkers);
+    m_transBar->setTranslating(true);
+    if (autoFlipped) {
+        const QString langName = m_translateConfig.targetLang.startsWith(QStringLiteral("en"))
+            ? QStringLiteral("英文") : QStringLiteral("中文");
+        m_transBar->setStatusText(QStringLiteral("已自动切换译为%1 (%2 行)...").arg(langName).arg(m_transFilteredLines.size()));
+    } else {
+        m_transBar->setStatusText(QStringLiteral("正在翻译 (%1 行)...").arg(m_transFilteredLines.size()));
+    }
+    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    m_activeTransReq = m_translateService->translateAsync(m_translateConfig, packed);
+}
+
+void CaptureOverlay::toggleSelectionTranslationView() {
+    if (!m_inSelectionTransMode || m_translatedOverlayImg.isNull()) return;
+    m_showingTranslation = !m_showingTranslation;
+    m_transBar->setHasTranslation(true, m_showingTranslation);
+    m_transBar->setStatusText(m_showingTranslation
+                                  ? QStringLiteral("显示选区译文 · Tab 切换")
+                                  : QStringLiteral("显示原始选区 · Tab 切换"));
+    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    update();
+}
+
+void CaptureOverlay::exitSelectionTranslateMode() {
+    m_activeTransOcrReq = 0;
+    m_activeTransReq = 0;
+    m_inSelectionTransMode = false;
+    m_showingTranslation = false;
+    m_transBaseNoCorners = {};
+    m_translatedOverlayImg = {};
+    m_transOcrLines.clear();
+    m_transFilteredLines.clear();
+    m_transSourceText.clear();
+    m_translatedText.clear();
+    if (m_transBar) m_transBar->hide();
+    syncToolbar();
+    setFocus();
+    update();
+}
+
+void CaptureOverlay::triggerScrollCapture() {
+    if (m_selectionPhys.isEmpty()) return;
+    if (m_selectionPhys.width() < 32 || m_selectionPhys.height() < 48) {
+        showToast(QStringLiteral("长截图区域至少需 32×48 像素"));
+        return;
+    }
+    const QRect globalPhys = m_selectionPhys.translated(m_snap.physicalRect.topLeft());
+    const QRect localLog = toLocalLogicalInt(m_selectionPhys);
+    const QRect globalLog(mapToGlobal(localLog.topLeft()), localLog.size());
+    emit scrollCaptureRequested(globalPhys, globalLog, m_snap.dpr);
+}
+
+void CaptureOverlay::triggerRecord() {
+    if (m_selectionPhys.isEmpty()) return;
+    if (m_selectionPhys.width() < 16 || m_selectionPhys.height() < 16) {
+        showToast(QStringLiteral("录屏区域至少需 16×16 像素"));
+        return;
+    }
+    const QRect globalPhys = m_selectionPhys.translated(m_snap.physicalRect.topLeft());
+    const QRect localLog = toLocalLogicalInt(m_selectionPhys);
+    const QRect globalLog(mapToGlobal(localLog.topLeft()), localLog.size());
+    emit recordRequested(globalPhys, globalLog, m_snap.dpr);
+}
+
+void CaptureOverlay::exitOcrMode() {
+    m_activeOcrReq = 0;
+    m_ocrLayer.clear();
+    m_ocrBar->hide();
+    syncToolbar();
+    setFocus();
+    update();
+}
+
+void CaptureOverlay::showToast(const QString& msg) {
+    m_toastText = msg;
+    m_toastTimer.start(1600);
+    update();
+}
+
+void CaptureOverlay::commitDragAnnotation() {
+    const ToolType t = m_draftItem.type;
+    bool valid = false;
+    if (t == ToolType::Rect || t == ToolType::Ellipse) {
+        m_draftItem.rect = m_draftItem.rect.normalized();
+        valid = (m_draftItem.rect.width() >= 3.0 || m_draftItem.rect.height() >= 3.0);
+    } else if (t == ToolType::Arrow) {
+        valid = std::hypot(m_draftItem.end.x() - m_draftItem.start.x(),
+                           m_draftItem.end.y() - m_draftItem.start.y()) >= 6.0;
+    } else if (t == ToolType::Brush || t == ToolType::Highlighter) {
+        valid = !m_draftItem.points.isEmpty();
+    } else if (t == ToolType::Mosaic || t == ToolType::Blur) {
+        if (m_draftItem.strokeMosaic) {
+            valid = !m_draftItem.points.isEmpty();
+        } else {
+            m_draftItem.rect = m_draftItem.rect.normalized();
+            valid = (m_draftItem.rect.width() >= 4.0 && m_draftItem.rect.height() >= 4.0);
+        }
+    }
+    if (valid) {
+        m_annotations.push(m_draftItem);
+    }
+    m_draftItem = {};
+    syncToolbar();
+}
+
+void CaptureOverlay::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    QPainter p(this);
+    p.drawImage(rect(), m_snap.image);
+
+    const QRect highlightPhys = (m_state == State::Hovering) ? m_hoverPhys : m_selectionPhys;
+    const QRectF highlightLog = highlightPhys.isEmpty() ? QRectF() : toLocalLogical(QRectF(highlightPhys));
+    const qreal rLog = (m_state != State::Hovering && m_cornerRadius > 0 && !highlightLog.isEmpty())
+        ? std::min<qreal>(m_cornerRadius, std::min(highlightLog.width(), highlightLog.height()) * 0.5)
+        : 0.0;
+
+    // Dim surround outside active region
+    QPainterPath dimPath;
+    dimPath.addRect(QRectF(rect()));
+    if (!highlightLog.isEmpty()) {
+        QPainterPath cut;
+        if (rLog > 0.0) {
+            cut.addRoundedRect(highlightLog, rLog, rLog);
+        } else {
+            cut.addRect(highlightLog);
+        }
+        dimPath = dimPath.subtracted(cut);
+    }
+    p.fillPath(dimPath, QColor(0, 0, 0, 128));
+
+    if (!highlightLog.isEmpty()) {
+        if (m_state != State::Hovering && m_inSelectionTransMode && m_showingTranslation && !m_translatedOverlayImg.isNull()) {
+            p.save();
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            if (rLog > 0.0) {
+                QPainterPath clipPath;
+                clipPath.addRoundedRect(highlightLog, rLog, rLog);
+                p.setClipPath(clipPath);
+            } else {
+                p.setClipRect(highlightLog);
+            }
+            p.drawImage(highlightLog, m_translatedOverlayImg);
+            p.restore();
+        } else if (!m_annotations.isEmpty() || m_state == State::DrawingAnnotation) {
+            // Render annotations clipped strictly inside selection
+            p.save();
+            if (rLog > 0.0) {
+                QPainterPath clipPath;
+                clipPath.addRoundedRect(highlightLog, rLog, rLog);
+                p.setClipPath(clipPath);
+            } else {
+                p.setClipRect(highlightLog);
+            }
+            p.scale(1.0 / m_snap.dpr, 1.0 / m_snap.dpr);
+            QImage rawBase = m_snap.image;
+            rawBase.setDevicePixelRatio(1.0);
+            m_annotations.render(p, rawBase, m_selectedAnnotationIdx);
+            if (m_state == State::DrawingAnnotation) {
+                AnnotationModel draftPreview;
+                draftPreview.push(m_draftItem);
+                draftPreview.render(p, rawBase, -1);
+            }
+            p.restore();
+        }
+
+        // Inline OCR selection boxes
+        if (m_ocrLayer.isActive()) {
+            m_ocrLayer.paint(p, highlightLog);
+        }
+
+        // Selection border + compact circular resize handles
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(theme::kAccent, (m_state == State::Hovering) ? 2.0 : 1.6));
+        p.setBrush(Qt::NoBrush);
+        if (rLog > 0.0) {
+            p.drawRoundedRect(highlightLog.adjusted(0, 0, -0.5, -0.5), rLog, rLog);
+        } else {
+            p.drawRect(highlightLog.adjusted(0, 0, -0.5, -0.5));
+        }
+
+        if (m_state != State::Hovering && !m_ocrLayer.isActive()) {
+            const QRect hr = highlightLog.toAlignedRect();
+            const QPoint pts[8] = {
+                hr.topLeft(),
+                QPoint(hr.center().x(), hr.top()),
+                hr.topRight(),
+                QPoint(hr.right(), hr.center().y()),
+                hr.bottomRight(),
+                QPoint(hr.center().x(), hr.bottom()),
+                hr.bottomLeft(),
+                QPoint(hr.left(), hr.center().y()),
+            };
+            p.setPen(QPen(theme::kAccent, 1.5));
+            p.setBrush(Qt::white);
+            for (const QPoint& pt : pts) {
+                p.drawEllipse(QPointF(pt), 3.5, 3.5);
+            }
+        }
+
+        // Dimension pill above selection
+        const QString dimBadge = QStringLiteral("%1 × %2")
+            .arg(highlightPhys.width())
+            .arg(highlightPhys.height());
+        QFont f(QStringLiteral("Consolas"));
+        f.setPixelSize(12);
+        p.setFont(f);
+        const QFontMetrics fm(f);
+        const int bw = fm.horizontalAdvance(dimBadge) + 18;
+        const int bh = 24;
+        int bx = qRound(highlightLog.left());
+        int by = qRound(highlightLog.top()) - bh - 7;
+        if (by < 4) by = qRound(highlightLog.top()) + 7;
+        bx = std::clamp(bx, 4, std::max(4, width() - bw - 4));
+        const QRect badgeRect(bx, by, bw, bh);
+        theme::paintMacGlassPanel(p, badgeRect, 5.0);
+        p.setPen(theme::kTextPrimary);
+        p.drawText(badgeRect, Qt::AlignCenter, dimBadge);
+        p.restore();
+    }
+
+    // Magnifier HUD during Hovering or DraggingNewSelection / ResizingSelection
+    const bool showMag =
+        (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) ||
+        m_state == State::DraggingNewSelection ||
+        m_state == State::ResizingSelection;
+    if (showMag && !m_ocrLayer.isActive()) {
+        const QPoint curPhys = toLocalPhysicalInt(m_cursorLogical);
+        const int sx = std::clamp(curPhys.x(), 0, std::max(0, m_snap.image.width() - 1));
+        const int sy = std::clamp(curPhys.y(), 0, std::max(0, m_snap.image.height() - 1));
+
+        MagnifierSample sample;
+        sample.cursorLogical = m_cursorLogical;
+        sample.cursorPhysical = curPhys;
+        sample.pixelColor = m_snap.image.pixelColor(sx, sy);
+        sample.selectionPhysical = (m_state == State::Hovering) ? m_hoverPhys : m_selectionPhys;
+        sample.hasSelection = (m_state != State::Hovering && !m_selectionPhys.isEmpty());
+        sample.showRgb = m_showRgb;
+        sample.hoverDepthIndex = m_hoverDepthIndex;
+        sample.hoverStackCount = (m_state == State::Hovering) ? static_cast<int>(m_hoverStackPhys.size()) : 0;
+        paintMagnifierHud(p, rect(), m_snap.image, sample);
+    }
+
+    // Transient toast pill or mode prompt
+    QString banner = m_toastText;
+    if (banner.isEmpty() && m_state == State::Hovering && m_intent != Intent::Normal) {
+        banner = (m_intent == Intent::Scroll)
+            ? QStringLiteral("请点击窗口或拖选要滚动长截图的区域 (Esc 取消)")
+            : QStringLiteral("请点击窗口或拖选要录屏的区域 (Esc 取消)");
+    }
+    if (!banner.isEmpty()) {
+        p.save();
+        QFont tf(QStringLiteral("Microsoft YaHei UI"));
+        tf.setPixelSize(13);
+        p.setFont(tf);
+        const QFontMetrics fm(tf);
+        const int tw = fm.horizontalAdvance(banner) + 32;
+        const QRect tr(width() / 2 - tw / 2, 26, tw, 32);
+        theme::paintMacGlassPanel(p, tr, 6.0);
+        p.setPen(theme::kTextPrimary);
+        p.drawText(tr, Qt::AlignCenter, banner);
+        p.restore();
+    }
+}
+
+void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
+    m_cursorLogical = event->pos();
+    emit activated(this);
+    m_suppressHover = false;
+
+    if (event->button() == Qt::RightButton) {
+        if (m_textEditor->isVisible()) {
+            m_textEditor->finishAndCommit();
+            return;
+        }
+        if (m_ocrLayer.isActive()) {
+            exitOcrMode();
+            return;
+        }
+        if (m_inSelectionTransMode) {
+            exitSelectionTranslateMode();
+            return;
+        }
+        if (m_state != State::Hovering) {
+            if (m_activeTool != ToolType::Select) {
+                m_activeTool = ToolType::Select;
+                m_toolbar->setActiveTool(ToolType::Select);
+                update();
+            } else {
+                m_state = State::Hovering;
+                m_selectionPhys = {};
+                m_annotations.clear();
+                m_selectedAnnotationIdx = -1;
+                syncToolbar();
+                updateHoverHighlight(event->pos());
+                update();
+            }
+            return;
+        }
+        emit cancelRequested();
+        return;
+    }
+
+    if (event->button() != Qt::LeftButton) return;
+
+    if (m_ocrLayer.isActive()) {
+        const QRectF disp = toLocalLogical(QRectF(m_selectionPhys));
+        if (m_ocrLayer.handleMousePress(event->position(), disp)) {
+            update();
+        }
+        return;
+    }
+
+    if (m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+        return;
+    }
+
+    if (m_inSelectionTransMode) {
+        if (!toLocalLogicalInt(m_selectionPhys).contains(event->pos())) {
+            exitSelectionTranslateMode();
+        } else {
+            return;
+        }
+    }
+
+    const QPoint physPt = toLocalPhysicalInt(event->pos());
+
+    if (m_state == State::Hovering) {
+        m_state = State::DraggingNewSelection;
+        m_dragOriginPhys = physPt;
+        m_dragMoved = false;
+        m_selectionPhys = QRect(physPt, physPt);
+        syncToolbar();
+        update();
+        return;
+    }
+
+    if (m_state == State::Selected) {
+        const QRect selLog = toLocalLogicalInt(m_selectionPhys);
+
+        if (m_activeTool != ToolType::Select && selLog.contains(event->pos())) {
+            const QPointF pPhys = toLocalPhysical(event->position());
+            AnnotationStyle effStyle = m_style;
+            effStyle.strokeWidth = std::max(1, qRound(m_style.strokeWidth * m_snap.dpr));
+            effStyle.fontSize = std::max(12, qRound(m_style.fontSize * m_snap.dpr));
+            effStyle.mosaicBlockSize = std::max(4, qRound(m_style.mosaicBlockSize * m_snap.dpr));
+
+            if (m_activeTool == ToolType::Text) {
+                m_textEditor->startAt(
+                    event->pos(),
+                    pPhys,
+                    m_style.color,
+                    m_style.fontSize,
+                    selLog);
+                return;
+            }
+            if (m_activeTool == ToolType::NumberBadge) {
+                AnnotationItem item;
+                item.type = ToolType::NumberBadge;
+                item.style = effStyle;
+                item.start = pPhys;
+                item.badgeNumber = m_annotations.nextBadgeNumber();
+                m_annotations.push(item);
+                syncToolbar();
+                update();
+                return;
+            }
+
+            m_state = State::DrawingAnnotation;
+            m_draftItem = {};
+            m_draftItem.type = m_activeTool;
+            m_draftItem.style = effStyle;
+            m_draftItem.strokeMosaic = m_strokeMosaic;
+            m_draftItem.start = pPhys;
+            m_draftItem.end = pPhys;
+            m_draftItem.rect = QRectF(pPhys, pPhys);
+            if (m_activeTool == ToolType::Brush || m_activeTool == ToolType::Highlighter ||
+                ((m_activeTool == ToolType::Mosaic || m_activeTool == ToolType::Blur) && m_strokeMosaic)) {
+                m_draftItem.points.push_back(pPhys);
+            }
+            m_toolbar->hide();
+            update();
+            return;
+        }
+
+        // In Select mode, check existing annotations first
+        if (m_activeTool == ToolType::Select && selLog.contains(event->pos())) {
+            const QPointF pPhys = toLocalPhysical(event->position());
+            const int hitIdx = m_annotations.hitTest(pPhys, 8.0 * m_snap.dpr);
+            if (hitIdx >= 0) {
+                m_selectedAnnotationIdx = hitIdx;
+                m_annotations.recordUndoState();
+                m_state = State::MovingAnnotation;
+                m_annDragLastPhys = pPhys;
+                update();
+                return;
+            }
+            m_selectedAnnotationIdx = -1;
+        }
+
+        // Check resize handles or move
+        const Handle h = hitTestHandle(event->pos());
+        if (h == Handle::Move) {
+            m_state = State::MovingSelection;
+            m_dragOriginPhys = physPt;
+            m_dragInitialSelectionPhys = m_selectionPhys;
+            m_toolbar->hide();
+            update();
+            return;
+        }
+        if (h != Handle::None) {
+            m_state = State::ResizingSelection;
+            m_activeHandle = h;
+            m_dragOriginPhys = physPt;
+            m_dragInitialSelectionPhys = m_selectionPhys;
+            m_toolbar->hide();
+            update();
+            return;
+        }
+
+        // Clicked outside selection when Select tool active: start fresh selection
+        m_state = State::DraggingNewSelection;
+        m_annotations.clear();
+        m_selectedAnnotationIdx = -1;
+        m_dragOriginPhys = physPt;
+        m_dragMoved = false;
+        m_selectionPhys = QRect(physPt, physPt);
+        syncToolbar();
+        update();
+    }
+}
+
+void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
+    m_cursorLogical = event->pos();
+    if (m_suppressHover) {
+        m_suppressHover = false;
+        emit activated(this);
+    }
+
+    if (m_ocrLayer.isActive()) {
+        const QRectF disp = toLocalLogical(QRectF(m_selectionPhys));
+        if (m_ocrLayer.handleMouseMove(event->position(), disp)) {
+            update();
+        }
+        setCursor(m_ocrLayer.containsPoint(event->position(), disp) ? Qt::IBeamCursor : Qt::ArrowCursor);
+        return;
+    }
+
+    const QPoint physPt = toLocalPhysicalInt(event->pos());
+
+    switch (m_state) {
+        case State::Hovering:
+            setCursor(Qt::CrossCursor);
+            updateHoverHighlight(event->pos());
+            update();
+            break;
+
+        case State::DraggingNewSelection: {
+            if ((physPt - m_dragOriginPhys).manhattanLength() >= 4) {
+                m_dragMoved = true;
+            }
+            m_selectionPhys = QRect(m_dragOriginPhys, physPt).normalized();
+            update();
+            break;
+        }
+
+        case State::MovingSelection: {
+            const QPoint delta = physPt - m_dragOriginPhys;
+            const QRect bounds(0, 0, m_snap.image.width(), m_snap.image.height());
+            QRect moved = m_dragInitialSelectionPhys.translated(delta);
+            if (moved.left() < 0) moved.moveLeft(0);
+            if (moved.top() < 0) moved.moveTop(0);
+            if (moved.right() > bounds.right()) moved.moveRight(bounds.right());
+            if (moved.bottom() > bounds.bottom()) moved.moveBottom(bounds.bottom());
+            m_selectionPhys = moved;
+            update();
+            break;
+        }
+
+        case State::ResizingSelection: {
+            QRect r = m_dragInitialSelectionPhys;
+            switch (m_activeHandle) {
+                case Handle::TopLeft:     r.setTopLeft(physPt); break;
+                case Handle::Top:         r.setTop(physPt.y()); break;
+                case Handle::TopRight:    r.setTopRight(physPt); break;
+                case Handle::Right:       r.setRight(physPt.x()); break;
+                case Handle::BottomRight: r.setBottomRight(physPt); break;
+                case Handle::Bottom:      r.setBottom(physPt.y()); break;
+                case Handle::BottomLeft:  r.setBottomLeft(physPt); break;
+                case Handle::Left:        r.setLeft(physPt.x()); break;
+                default: break;
+            }
+            m_selectionPhys = r.normalized();
+            update();
+            break;
+        }
+
+        case State::DrawingAnnotation: {
+            const QPointF pPhys = toLocalPhysical(event->position());
+            m_draftItem.end = pPhys;
+            m_draftItem.rect = QRectF(m_draftItem.start, pPhys);
+            if (m_draftItem.type == ToolType::Brush || m_draftItem.type == ToolType::Highlighter ||
+                ((m_draftItem.type == ToolType::Mosaic || m_draftItem.type == ToolType::Blur) && m_draftItem.strokeMosaic)) {
+                if (m_draftItem.points.isEmpty() ||
+                    std::hypot(pPhys.x() - m_draftItem.points.last().x(),
+                               pPhys.y() - m_draftItem.points.last().y()) >= 2.0) {
+                    m_draftItem.points.push_back(pPhys);
+                }
+            }
+            update();
+            break;
+        }
+
+        case State::MovingAnnotation: {
+            const QPointF pPhys = toLocalPhysical(event->position());
+            m_annotations.moveItem(m_selectedAnnotationIdx, pPhys - m_annDragLastPhys);
+            m_annDragLastPhys = pPhys;
+            update();
+            break;
+        }
+
+        case State::Selected: {
+            const QRect selLog = toLocalLogicalInt(m_selectionPhys);
+            if (m_activeTool != ToolType::Select && selLog.contains(event->pos())) {
+                setCursor(m_activeTool == ToolType::Text ? Qt::IBeamCursor : Qt::CrossCursor);
+            } else {
+                const Handle h = hitTestHandle(event->pos());
+                setCursor(cursorForHandle(h));
+            }
+            break;
+        }
+    }
+}
+
+void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) return;
+
+    if (m_ocrLayer.isActive()) {
+        const QRectF disp = toLocalLogical(QRectF(m_selectionPhys));
+        QString copied;
+        if (m_ocrLayer.handleMouseRelease(event->position(), disp, &copied)) {
+            if (!copied.isEmpty()) {
+                QApplication::clipboard()->setText(copied);
+                showToast(QStringLiteral("已复制识别文字"));
+            }
+            m_ocrBar->setHasSelection(!m_ocrLayer.selectedText().isEmpty());
+            update();
+        }
+        return;
+    }
+
+    if (m_state == State::DraggingNewSelection) {
+        if (!m_dragMoved && m_hoverPhys.width() >= kMinSelPx && m_hoverPhys.height() >= kMinSelPx) {
+            m_selectionPhys = m_hoverPhys;
+        } else {
+            m_selectionPhys = m_selectionPhys.normalized();
+        }
+        if (m_selectionPhys.width() >= kMinSelPx && m_selectionPhys.height() >= kMinSelPx) {
+            m_state = State::Selected;
+            if (m_intent == Intent::Scroll) {
+                if (m_selectionPhys.width() >= 32 && m_selectionPhys.height() >= 48) {
+                    triggerScrollCapture();
+                    return;
+                }
+                showToast(QStringLiteral("长截图区域至少需 32×48 像素"));
+            } else if (m_intent == Intent::Record) {
+                if (m_selectionPhys.width() >= 16 && m_selectionPhys.height() >= 16) {
+                    triggerRecord();
+                    return;
+                }
+                showToast(QStringLiteral("录屏区域至少需 16×16 像素"));
+            }
+        } else {
+            m_state = State::Hovering;
+            m_selectionPhys = {};
+        }
+        syncToolbar();
+        update();
+        return;
+    }
+
+    if (m_state == State::MovingSelection || m_state == State::ResizingSelection) {
+        if (m_selectionPhys.width() < kMinSelPx || m_selectionPhys.height() < kMinSelPx) {
+            m_selectionPhys.setSize(QSize(std::max(kMinSelPx, m_selectionPhys.width()),
+                                          std::max(kMinSelPx, m_selectionPhys.height())));
+        }
+        m_state = State::Selected;
+        m_activeHandle = Handle::None;
+        syncToolbar();
+        update();
+        return;
+    }
+
+    if (m_state == State::DrawingAnnotation) {
+        m_state = State::Selected;
+        commitDragAnnotation();
+        update();
+        return;
+    }
+
+    if (m_state == State::MovingAnnotation) {
+        m_state = State::Selected;
+        syncToolbar();
+        update();
+    }
+}
+
+void CaptureOverlay::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_state == State::Selected &&
+        m_activeTool == ToolType::Select && !m_ocrLayer.isActive()) {
+        if (toLocalLogicalInt(m_selectionPhys).contains(event->pos())) {
+            triggerCopy();
+        }
+    }
+}
+
+void CaptureOverlay::wheelEvent(QWheelEvent* event) {
+    if (m_state == State::Hovering && m_hoverStackPhys.size() > 1) {
+        const int delta = event->angleDelta().y();
+        if (delta != 0) {
+            const int maxIdx = static_cast<int>(m_hoverStackPhys.size()) - 1;
+            m_hoverDepthIndex = (delta > 0)
+                ? std::min(m_hoverDepthIndex + 1, maxIdx)
+                : std::max(m_hoverDepthIndex - 1, 0);
+            m_hoverPhys = m_hoverStackPhys[static_cast<size_t>(m_hoverDepthIndex)];
+            update();
+            event->accept();
+            return;
+        }
+    }
+    QWidget::wheelEvent(event);
+}
+
+void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Tab && m_state == State::Hovering && m_hoverStackPhys.size() > 1) {
+        m_hoverDepthIndex = (m_hoverDepthIndex + 1) % static_cast<int>(m_hoverStackPhys.size());
+        m_hoverPhys = m_hoverStackPhys[static_cast<size_t>(m_hoverDepthIndex)];
+        update();
+        return;
+    }
+
+    if (event->key() == Qt::Key_Shift) {
+        m_showRgb = !m_showRgb;
+        update();
+        return;
+    }
+
+    if (event->key() == Qt::Key_Escape) {
+        if (m_textEditor->isVisible()) {
+            m_textEditor->finishAndCommit();
+            return;
+        }
+        if (m_ocrLayer.isActive()) {
+            exitOcrMode();
+            return;
+        }
+        if (m_inSelectionTransMode) {
+            exitSelectionTranslateMode();
+            return;
+        }
+        if (m_activeTool != ToolType::Select) {
+            m_activeTool = ToolType::Select;
+            m_toolbar->setActiveTool(ToolType::Select);
+            update();
+            return;
+        }
+        if (m_state != State::Hovering) {
+            m_state = State::Hovering;
+            m_selectionPhys = {};
+            m_annotations.clear();
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+            return;
+        }
+        emit cancelRequested();
+        return;
+    }
+
+    if (event->key() == Qt::Key_C && !(event->modifiers() & Qt::ControlModifier)) {
+        const QPoint curPhys = toLocalPhysicalInt(m_cursorLogical);
+        const int sx = std::clamp(curPhys.x(), 0, std::max(0, m_snap.image.width() - 1));
+        const int sy = std::clamp(curPhys.y(), 0, std::max(0, m_snap.image.height() - 1));
+        const QColor col = m_snap.image.pixelColor(sx, sy);
+        const QString val = m_showRgb ? color_utils::formatRgb(col) : color_utils::formatHex(col);
+        QApplication::clipboard()->setText(val);
+        showToast(QStringLiteral("已复制色值：%1").arg(val));
+        return;
+    }
+
+    if (m_ocrLayer.isActive()) {
+        if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_C) {
+            const QString txt = m_ocrLayer.selectedText().isEmpty() ? m_ocrLayer.fullText() : m_ocrLayer.selectedText();
+            if (!txt.isEmpty()) {
+                QApplication::clipboard()->setText(txt);
+                showToast(QStringLiteral("已复制识别文字"));
+            }
+        }
+        return;
+    }
+
+    if (m_inSelectionTransMode) {
+        if (event->key() == Qt::Key_Tab) {
+            toggleSelectionTranslationView();
+            return;
+        }
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+            ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_C)) {
+            triggerCopy();
+            return;
+        }
+        if (((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_T) ||
+            event->key() == Qt::Key_F3) {
+            triggerPin();
+            return;
+        }
+        if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_S) {
+            triggerSave();
+            return;
+        }
+        return;
+    }
+
+    if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_Z) {
+        if (m_annotations.undo()) {
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+        }
+        return;
+    }
+    if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_Y) {
+        if (m_annotations.redo()) {
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+        }
+        return;
+    }
+
+    if (m_state == State::Selected) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+            ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_C)) {
+            triggerCopy();
+            return;
+        }
+        if (((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_T) ||
+            event->key() == Qt::Key_F3) {
+            triggerPin();
+            return;
+        }
+        if ((event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_S) {
+            triggerSave();
+            return;
+        }
+        if (event->key() == Qt::Key_O) {
+            triggerOcr();
+            return;
+        }
+        if (event->key() == Qt::Key_T && !(event->modifiers() & Qt::ControlModifier)) {
+            triggerTranslate((event->modifiers() & Qt::ShiftModifier) != 0);
+            return;
+        }
+        if (event->key() == Qt::Key_Delete && m_selectedAnnotationIdx >= 0) {
+            m_annotations.removeItem(m_selectedAnnotationIdx);
+            m_selectedAnnotationIdx = -1;
+            syncToolbar();
+            update();
+            return;
+        }
+
+        // Precision 1px / 10px nudge or resize
+        int dx = 0, dy = 0;
+        switch (event->key()) {
+            case Qt::Key_Left:  case Qt::Key_A: dx = -1; break;
+            case Qt::Key_Right: case Qt::Key_D: dx = 1; break;
+            case Qt::Key_Up:    case Qt::Key_W: dy = -1; break;
+            case Qt::Key_Down:  case Qt::Key_S:
+                if (!(event->modifiers() & Qt::ControlModifier)) dy = 1;
+                break;
+            default: break;
+        }
+        if (dx != 0 || dy != 0) {
+            const int step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+            const QRect bounds(0, 0, m_snap.image.width(), m_snap.image.height());
+            if (event->modifiers() & Qt::ControlModifier) {
+                QRect r = m_selectionPhys.adjusted(0, 0, dx * step, dy * step).intersected(bounds);
+                if (r.width() >= kMinSelPx && r.height() >= kMinSelPx) {
+                    m_selectionPhys = r;
+                }
+            } else {
+                QRect r = m_selectionPhys.translated(dx * step, dy * step);
+                if (r.left() >= 0 && r.top() >= 0 && r.right() <= bounds.right() && r.bottom() <= bounds.bottom()) {
+                    m_selectionPhys = r;
+                }
+            }
+            syncToolbar();
+            update();
+            return;
+        }
+    }
+}
+
+void CaptureOverlay::keyReleaseEvent(QKeyEvent* event) {
+    QWidget::keyReleaseEvent(event);
+}

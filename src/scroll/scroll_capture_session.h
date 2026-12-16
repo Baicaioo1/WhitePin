@@ -1,0 +1,68 @@
+#pragma once
+
+#include "scroll/scroll_stitcher.h"
+
+#include <QImage>
+#include <QObject>
+#include <QRect>
+#include <QTimer>
+
+class MacSwitch;
+class QLabel;
+class QPushButton;
+class QWidget;
+
+class ScrollCaptureSession : public QObject {
+    Q_OBJECT
+
+public:
+    ScrollCaptureSession(
+        const QRect& physicalRect,
+        const QRect& logicalRect,
+        double dpr,
+        int cornerRadius = 0,
+        QObject* parent = nullptr);
+    ~ScrollCaptureSession() override;
+
+    void start();
+    void stopAndCancel();
+
+signals:
+    void finishedCopy(const QImage& stitched);
+    void finishedPin(const QImage& stitched, const QPoint& logicalPos, double dpr);
+    void finishedSave(const QImage& stitched);
+    void canceled();
+
+private:
+    void captureTick();
+    void updateHud();
+    void toggleAutoMode();
+    void pauseAutoMode(const QString& reason);
+    void finishWithAction(int actionKind);  // 0=copy, 1=pin, 2=save
+
+    QRect m_physicalRect;
+    QRect m_logicalRect;
+    double m_dpr = 1.0;
+    int m_cornerRadius = 0;
+
+    ScrollStitcher m_stitcher;
+    bool m_autoMode = true;
+    int m_dupStreak = 0;
+    int m_missStreak = 0;
+    int m_noProgressStreak = 0;
+    bool m_scrollEnded = false;
+    bool m_autoCursorPlaced = false;
+    bool m_paneCursorAdjusted = false;
+    QPoint m_lastAutoCursorPhys;
+
+    QWidget* m_frameWin = nullptr;
+    QWidget* m_hudWin = nullptr;
+    QLabel* m_previewLabel = nullptr;
+    QLabel* m_statsLabel = nullptr;
+    QLabel* m_statusLabel = nullptr;
+    QPushButton* m_modeBtn = nullptr;
+    MacSwitch* m_cropSideSwitch = nullptr;
+    QWidget* m_cropSideRow = nullptr;
+
+    QTimer m_timer;
+};

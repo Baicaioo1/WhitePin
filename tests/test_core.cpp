@@ -1,0 +1,1833 @@
+#include <QApplication>
+#include <QColor>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFont>
+#include <QFrame>
+#include <QImage>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QEventLoop>
+#include <QFileDialog>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLayout>
+#include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStyleFactory>
+#include <QTimer>
+#include <QToolButton>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#include "annotation/annotation_model.h"
+#include "app/settings.h"
+#include "app/updater.h"
+#include "capture/capture_overlay.h"
+#include "capture/capture_toolbar.h"
+#include "capture/color_utils.h"
+#include "ocr/ocr_worker.h"
+#include "pin/card_renderer.h"
+#include "pin/pin_window.h"
+#include "platform/win_capture.h"
+#include "platform/win_hotkey.h"
+#include "platform/win_ocr.h"
+#include "platform/win_window_detector.h"
+#include "record/gif_encoder.h"
+#include "record/mp4_encoder.h"
+#include "scroll/scroll_stitcher.h"
+#include "translate/overlay_translator.h"
+#include "translate/translate_popup.h"
+#include "translate/translator.h"
+#include "ui/mac_controls.h"
+#include "ui/mac_permission_dialog.h"
+#include "ui/settings_dialog.h"
+#include "ui/theme.h"
+#include "ui/update_dialog.h"
+
+namespace {
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "ASSERTION FAILED (%s:%d): %s\n", __FILE__, __LINE__, #cond);     \
+            std::fflush(stderr);                                                                   \
+            std::exit(1);                                                                          \
+        }                                                                                          \
+    } while (false)
+
+double roiVariance(const QImage& img, const QRect& r) {
+    double sum = 0.0;
+    double sumSq = 0.0;
+    int n = 0;
+    for (int y = r.top(); y <= r.bottom(); ++y) {
+        for (int x = r.left(); x <= r.right(); ++x) {
+            const int g = qGray(img.pixel(x, y));
+            sum += g;
+            sumSq += g * g;
+            ++n;
+        }
+    }
+    if (n <= 0) return 0.0;
+    const double mean = sum / n;
+    return (sumSq / n) - (mean * mean);
+}
+
+void testAnnotationModel() {
+    AnnotationModel model;
+    CHECK(model.isEmpty());
+    CHECK(model.nextBadgeNumber() == 1);
+
+    AnnotationItem rectItem;
+    rectItem.type = ToolType::Rect;
+    rectItem.style.color = QColor(255, 0, 0);
+    rectItem.style.strokeWidth = 4;
+    rectItem.rect = QRectF(20, 20, 60, 40);
+    model.push(rectItem);
+
+    AnnotationItem arrowItem;
+    arrowItem.type = ToolType::Arrow;
+    arrowItem.style.color = QColor(0, 255, 0);
+    arrowItem.style.strokeWidth = 3;
+    arrowItem.start = QPointF(100, 100);
+    arrowItem.end = QPointF(180, 140);
+    model.push(arrowItem);
+
+    AnnotationItem b1;
+    b1.type = ToolType::NumberBadge;
+    b1.style.color = QColor(0, 122, 255);
+    b1.start = QPointF(210, 40);
+    b1.badgeNumber = model.nextBadgeNumber();
+    CHECK(b1.badgeNumber == 1);
+    model.push(b1);
+
+    AnnotationItem b2 = b1;
+    b2.start = QPointF(240, 40);
+    b2.badgeNumber = model.nextBadgeNumber();
+    CHECK(b2.badgeNumber == 2);
+    model.push(b2);
+    CHECK(model.nextBadgeNumber() == 3);
+
+    CHECK(model.canUndo());
+    CHECK(model.undo());
+    CHECK(model.nextBadgeNumber() == 2);
+    CHECK(model.redo());
+    CHECK(model.nextBadgeNumber() == 3);
+
+    // Hit-test verification
+    CHECK(model.hitTest(QPointF(20, 40), 6.0) == 0);    // rect left edge
+    CHECK(model.hitTest(QPointF(140, 120), 8.0) == 1);  // arrow midpoint
+    CHECK(model.hitTest(QPointF(210, 40), 6.0) == 2);   // badge #1
+    CHECK(model.hitTest(QPointF(5, 5), 4.0) == -1);     // miss
+
+    // Undoable move
+    model.recordUndoState();
+    model.moveItem(0, QPointF(15, 10));
+    CHECK(model.items()[0].rect == QRectF(35, 30, 60, 40));
+    CHECK(model.undo());
+    CHECK(model.items()[0].rect == QRectF(20, 20, 60, 40));
+
+    // Bake verification on synthetic checkerboard
+    QImage base(260, 200, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < base.height(); ++y) {
+        for (int x = 0; x < base.width(); ++x) {
+            const bool whiteCell = (((x / 4) + (y / 4)) % 2 == 0);
+            base.setPixelColor(x, y, whiteCell ? QColor(240, 240, 240) : QColor(20, 20, 20));
+        }
+    }
+
+    AnnotationModel bakeModel;
+    AnnotationItem solidRect;
+    solidRect.type = ToolType::Rect;
+    solidRect.style.color = QColor(255, 0, 0);
+    solidRect.style.strokeWidth = 4;
+    solidRect.style.filled = true;
+    solidRect.rect = QRectF(10, 10, 40, 40);
+    bakeModel.push(solidRect);
+
+    AnnotationItem mosaic;
+    mosaic.type = ToolType::Mosaic;
+    mosaic.style.mosaicBlockSize = 12;
+    mosaic.rect = QRectF(70, 20, 60, 60);
+    bakeModel.push(mosaic);
+
+    AnnotationItem blur;
+    blur.type = ToolType::Blur;
+    blur.style.mosaicBlockSize = 8;
+    blur.rect = QRectF(150, 20, 60, 60);
+    bakeModel.push(blur);
+
+    const QImage baked = bakeModel.bake(base);
+    CHECK(baked.size() == base.size());
+
+    // Exterior pixel untouched
+    CHECK(baked.pixelColor(250, 190) == base.pixelColor(250, 190));
+
+    // Solid rect border turns red
+    const QColor borderPx = baked.pixelColor(10, 30);
+    CHECK(borderPx.red() > 200 && borderPx.green() < 60 && borderPx.blue() < 60);
+
+    // Mosaic block inside (70..81, 20..31) has uniform pixels
+    const QColor m0 = baked.pixelColor(72, 22);
+    const QColor m1 = baked.pixelColor(76, 26);
+    CHECK(m0 == m1);
+
+    // Blur reduces checkerboard variance drastically
+    const double beforeVar = roiVariance(base, QRect(156, 26, 48, 48));
+    const double afterVar = roiVariance(baked, QRect(156, 26, 48, 48));
+    CHECK(beforeVar > 5000.0);
+    CHECK(afterVar < beforeVar * 0.25);
+
+    std::printf("[PASS] testAnnotationModel\n");
+}
+
+void testColorUtils() {
+    const QColor c(47, 128, 237);
+    CHECK(color_utils::formatHex(c) == QStringLiteral("#2F80ED"));
+    CHECK(color_utils::formatRgb(c) == QStringLiteral("rgb(47, 128, 237)"));
+
+    QColor out;
+    CHECK(color_utils::tryParseColorText(QStringLiteral("#FFF"), &out));
+    CHECK(out == QColor(255, 255, 255));
+
+    CHECK(color_utils::tryParseColorText(QStringLiteral(" #2F80ED "), &out));
+    CHECK(out == c);
+
+    CHECK(color_utils::tryParseColorText(QStringLiteral("rgb(10, 20, 30)"), &out));
+    CHECK(out == QColor(10, 20, 30));
+
+    CHECK(color_utils::tryParseColorText(QStringLiteral("rgba(10, 20, 30, 0.5)"), &out));
+    CHECK(out.red() == 10 && out.green() == 20 && out.blue() == 30 && out.alpha() == 128);
+
+    CHECK(color_utils::tryParseColorText(QStringLiteral("10, 20, 30"), &out));
+    CHECK(out == QColor(10, 20, 30));
+
+    CHECK(!color_utils::tryParseColorText(QStringLiteral(""), &out));
+    CHECK(!color_utils::tryParseColorText(QStringLiteral("hello"), &out));
+    CHECK(!color_utils::tryParseColorText(QStringLiteral("#12"), &out));
+    CHECK(!color_utils::tryParseColorText(QStringLiteral("rgb(300, 0, 0)"), &out));
+
+    std::printf("[PASS] testColorUtils\n");
+}
+
+void testOcrPostProcess() {
+    CHECK(win_ocr::cleanCjkSpaces(L"你 好 世 界") == L"你好世界");
+    CHECK(win_ocr::cleanCjkSpaces(L"测 试 Hello World 2026") == L"测试 Hello World 2026");
+    CHECK(win_ocr::cleanCjkSpaces(L"  Hello   World  ") == L"Hello World");
+    CHECK(win_ocr::cleanCjkSpaces(L"中 文 ， 标 点 。") == L"中文，标点。");
+
+    std::printf("[PASS] testOcrPostProcess\n");
+}
+
+void testCardRenderer() {
+    const QImage textCard = card_renderer::renderTextCard(QStringLiteral("Hello WhitePin\n第二行测试"));
+    CHECK(!textCard.isNull());
+    CHECK(textCard.width() > 0 && textCard.width() <= 620 * 2);
+    CHECK(textCard.height() > 0 && textCard.height() <= 740 * 2);
+
+    const QColor target(47, 128, 237);
+    const QImage colorCard = card_renderer::renderColorCard(target, QStringLiteral("#2F80ED"));
+    CHECK(!colorCard.isNull());
+    CHECK(colorCard.pixelColor(20, 10) == target);
+
+    std::printf("[PASS] testCardRenderer\n");
+}
+
+void testHotkeyParser() {
+    unsigned int mods = 0, vk = 0;
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("F1"), &mods, &vk));
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("F3"), &mods, &vk));
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("Shift+F3"), &mods, &vk));
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("Ctrl+Alt+T"), &mods, &vk));
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("PrintScreen"), &mods, &vk));
+
+    CHECK(!WinHotkeyManager::parseKeySequence(QStringLiteral(""), &mods, &vk));
+    CHECK(!WinHotkeyManager::parseKeySequence(QStringLiteral("Ctrl+"), &mods, &vk));
+
+    std::printf("[PASS] testHotkeyParser\n");
+}
+
+void testWinOcrSmoke() {
+    const auto langs = win_ocr::listAvailableLanguages();
+    CHECK(!langs.empty());
+
+    QImage img(420, 100, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    {
+        QPainter p(&img);
+        p.setPen(Qt::black);
+        QFont f(QStringLiteral("Segoe UI"), 28, QFont::Bold);
+        p.setFont(f);
+        p.drawText(img.rect(), Qt::AlignCenter, QStringLiteral("WhitePin OCR 2026"));
+    }
+
+    const win_ocr::OcrResult res = win_ocr::recognizeRgba(
+        img.constBits(), img.width(), img.height(), L"auto");
+
+    if (langs.size() > 1) {
+        CHECK(res.error.empty());
+        const QString text = QString::fromStdWString(res.fullText);
+        std::printf("  [OCR Smoke] lang=%s text=\"%s\"\n",
+                    QString::fromStdWString(res.language).toUtf8().constData(),
+                    text.toUtf8().constData());
+        CHECK(QString(text).remove(QLatin1Char(' ')).contains(QStringLiteral("WhitePin"), Qt::CaseInsensitive));
+    } else {
+        CHECK(!res.error.empty());
+        std::printf("  [OCR Smoke] no language pack installed, graceful error verified\n");
+    }
+
+    std::printf("[PASS] testWinOcrSmoke\n");
+}
+
+void testScrollStitcher() {
+    constexpr int kW = 360;
+    constexpr int kHeaderH = 40;
+    constexpr int kFooterH = 32;
+    constexpr int kBodyH = 1428;
+    constexpr int kViewH = 300;
+    constexpr int kScrollWinH = kViewH - kHeaderH - kFooterH;  // 228
+
+    // Synthetic rich page body with unique non-repeating numbered rows
+    QImage fullBody(kW, kBodyH, QImage::Format_ARGB32_Premultiplied);
+    fullBody.fill(QColor(246, 248, 252));
+    {
+        QPainter p(&fullBody);
+        QFont f(QStringLiteral("Consolas"), 14, QFont::Bold);
+        p.setFont(f);
+        for (int idx = 0; idx * 34 < kBodyH; ++idx) {
+            const int y = idx * 34;
+            const QColor accent((idx * 47) % 200 + 30, (idx * 91) % 180 + 40, (idx * 63) % 200 + 30);
+            p.fillRect(16, y + 4, 48, 24, accent);
+            p.setPen(QColor(25, 30, 42));
+            p.drawText(QRect(76, y + 2, 240, 28), Qt::AlignLeft | Qt::AlignVCenter,
+                       QStringLiteral("Row #%1 - Token %2").arg(idx, 3, 10, QLatin1Char('0')).arg((idx * 73) % 997));
+            p.setPen(QColor(210, 216, 228));
+            p.drawLine(12, y + 32, kW - 28, y + 32);
+        }
+    }
+
+    auto makeViewport = [&](int offsetY) {
+        QImage frame(kW, kViewH, QImage::Format_ARGB32_Premultiplied);
+        QPainter p(&frame);
+        // Sticky header with border & text
+        p.fillRect(0, 0, kW, kHeaderH, QColor(28, 34, 48));
+        p.setPen(QColor(76, 194, 255));
+        p.drawText(QRect(12, 0, kW - 24, kHeaderH), Qt::AlignVCenter | Qt::AlignLeft,
+                   QStringLiteral("STICKY HEADER BAR"));
+        p.drawLine(0, kHeaderH - 1, kW, kHeaderH - 1);
+
+        // Scrollable slice
+        p.drawImage(0, kHeaderH, fullBody, 0, offsetY, kW, kScrollWinH);
+
+        // Moving scrollbar thumb on far right (must be ignored by stitcher)
+        p.fillRect(kW - 14, kHeaderH, 14, kScrollWinH, QColor(232, 236, 242));
+        const int thumbY = kHeaderH + (offsetY * (kScrollWinH - 36)) / (kBodyH - kScrollWinH);
+        p.fillRect(kW - 11, thumbY, 8, 36, QColor(120, 130, 148));
+
+        // Sticky footer with border & text
+        p.fillRect(0, kViewH - kFooterH, kW, kFooterH, QColor(36, 40, 52));
+        p.setPen(QColor(220, 226, 238));
+        p.drawText(QRect(12, kViewH - kFooterH, kW - 24, kFooterH), Qt::AlignVCenter | Qt::AlignLeft,
+                   QStringLiteral("STICKY FOOTER BAR"));
+        return frame;
+    };
+
+    ScrollStitcher stitcher;
+    stitcher.reset(24000);
+
+    const std::vector<int> offsets = {0, 140, 280, 420, 560, 700, 840, 980, 1120, 1200};
+    for (size_t i = 0; i < offsets.size(); ++i) {
+        const StitchOutcome out = stitcher.appendFrame(makeViewport(offsets[i]));
+        CHECK(out.matched);
+        if (i == 1) {
+            const StitchOutcome dup = stitcher.appendFrame(makeViewport(offsets[i]));
+            CHECK(dup.duplicate);
+            CHECK(!dup.matched);
+        }
+    }
+
+    const QImage res = stitcher.resultImage();
+    CHECK(!res.isNull());
+    CHECK(res.width() == kW);
+    const int expectedH = kHeaderH + kBodyH + kFooterH;  // 1500
+    CHECK(std::abs(res.height() - expectedH) <= 3);
+
+    // Check sticky header & footer intact and body content matches
+    CHECK(res.pixelColor(5, 10) == QColor(28, 34, 48));
+    CHECK(res.pixelColor(5, res.height() - 10) == QColor(36, 40, 52));
+    CHECK(res.pixelColor(30, kHeaderH + 15) == fullBody.pixelColor(30, 15));
+    CHECK(res.pixelColor(30, kHeaderH + 900) == fullBody.pixelColor(30, 900));
+
+    std::printf("[PASS] testScrollStitcher (stitched=%dx%d)\n", res.width(), res.height());
+}
+
+void testGifEncoder() {
+    const QString path = QDir::temp().filePath(QStringLiteral("whitepin_test_anim.gif"));
+    QFile::remove(path);
+
+    GifEncoder gif;
+    CHECK(gif.open(path, 160, 120));
+    for (int i = 0; i < 5; ++i) {
+        QImage frame(160, 120, QImage::Format_ARGB32_Premultiplied);
+        frame.fill(QColor(24, 28, 40));
+        QPainter p(&frame);
+        p.fillRect(10 + i * 24, 20 + i * 10, 42, 42, QColor(50 + i * 40, 180, 240 - i * 30));
+        p.setPen(Qt::white);
+        p.drawText(10, 110, QStringLiteral("F%1").arg(i));
+        p.end();
+        CHECK(gif.writeFrame(frame, 8));
+    }
+    CHECK(gif.finish());
+
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray bytes = f.readAll();
+    f.close();
+    CHECK(bytes.size() > 200);
+    CHECK(bytes.startsWith("GIF89a"));
+    CHECK(static_cast<uint8_t>(bytes.at(bytes.size() - 1)) == 0x3B);
+
+    QImageReader reader(path);
+    CHECK(reader.canRead());
+    CHECK(reader.imageCount() == 5);
+    for (int i = 0; i < 5; ++i) {
+        const QImage decoded = reader.read();
+        CHECK(!decoded.isNull());
+        CHECK(decoded.size() == QSize(160, 120));
+    }
+    QFile::remove(path);
+
+    std::printf("[PASS] testGifEncoder (%lld bytes, 5 frames decoded)\n", static_cast<long long>(bytes.size()));
+}
+
+void testMp4Encoder() {
+    const QString path = QDir::temp().filePath(QStringLiteral("whitepin_test_vid.mp4"));
+    QFile::remove(path);
+
+    Mp4Encoder mp4;
+    QString err;
+    CHECK(mp4.open(path, 321, 241, 15, &err));
+    CHECK(mp4.encodedSize() == QSize(320, 240));
+
+    for (int i = 0; i < 10; ++i) {
+        QImage frame(321, 241, QImage::Format_RGB32);
+        frame.fill(QColor(20, 24, 34));
+        QPainter p(&frame);
+        p.fillRect(20 + i * 22, 40 + i * 8, 60, 50, QColor(76, 194, 255));
+        p.end();
+        CHECK(mp4.writeFrame(frame, static_cast<qint64>(i) * 66, 66));
+    }
+    CHECK(mp4.finish());
+
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray bytes = f.readAll();
+    f.close();
+    CHECK(bytes.size() > 2048);
+    CHECK(bytes.left(24).contains("ftyp"));
+    QFile::remove(path);
+
+    std::printf("[PASS] testMp4Encoder (%lld bytes, 320x240 H.264)\n", static_cast<long long>(bytes.size()));
+}
+
+void testTranslatorProviders() {
+    // 1. OpenAI-compatible
+    {
+        TranslateConfig cfg;
+        cfg.provider = QStringLiteral("openai_compat");
+        cfg.apiUrl = QStringLiteral("https://api.openai.com/v1/chat/completions");
+        cfg.apiKey = QStringLiteral("sk-test-123");
+        cfg.model = QStringLiteral("gpt-4o-mini");
+        cfg.targetLang = QStringLiteral("zh-CN");
+
+        const BuiltHttpRequest req = translator_util::buildTranslateRequest(cfg, QStringLiteral("Hello"));
+        CHECK(req.error.isEmpty());
+        CHECK(req.headers.size() == 1);
+        CHECK(req.headers[0].second == QStringLiteral("Bearer sk-test-123"));
+        const QJsonDocument reqDoc = QJsonDocument::fromJson(req.body);
+        CHECK(reqDoc.isObject());
+        CHECK(reqDoc.object().value(QStringLiteral("model")).toString() == QStringLiteral("gpt-4o-mini"));
+
+        const TranslateResult parsed = translator_util::parseTranslateResponse(
+            cfg, 200, R"({"choices":[{"message":{"content":"你好，世界"}}]})");
+        CHECK(parsed.error.isEmpty());
+        CHECK(parsed.translatedText == QStringLiteral("你好，世界"));
+    }
+
+    // 2. DeepL
+    {
+        TranslateConfig cfg;
+        cfg.provider = QStringLiteral("deepl");
+        cfg.apiUrl = QStringLiteral("https://api-free.deepl.com/v2/translate");
+        cfg.apiKey = QStringLiteral("dl-key-xyz");
+        cfg.targetLang = QStringLiteral("zh-CN");
+
+        const BuiltHttpRequest req = translator_util::buildTranslateRequest(cfg, QStringLiteral("Hello"));
+        CHECK(req.error.isEmpty());
+        CHECK(req.headers[0].second == QStringLiteral("DeepL-Auth-Key dl-key-xyz"));
+        const QJsonObject obj = QJsonDocument::fromJson(req.body).object();
+        CHECK(obj.value(QStringLiteral("target_lang")).toString() == QStringLiteral("ZH-HANS"));
+
+        const TranslateResult parsed = translator_util::parseTranslateResponse(
+            cfg, 200, R"({"translations":[{"text":"你好"}]})");
+        CHECK(parsed.error.isEmpty());
+        CHECK(parsed.translatedText == QStringLiteral("你好"));
+    }
+
+    // 3. Baidu MD5 sign + response
+    {
+        TranslateConfig cfg;
+        cfg.provider = QStringLiteral("baidu");
+        cfg.apiUrl = QStringLiteral("https://fanyi-api.baidu.com/api/trans/vip/translate");
+        cfg.appId = QStringLiteral("20200101");
+        cfg.apiKey = QStringLiteral("secret");
+        cfg.targetLang = QStringLiteral("zh-CN");
+
+        const BuiltHttpRequest req = translator_util::buildTranslateRequest(
+            cfg, QStringLiteral("hello"), QString(), QStringLiteral("12345"));
+        CHECK(req.error.isEmpty());
+        const QString expectedSign = QString::fromLatin1(
+            QCryptographicHash::hash("20200101hello12345secret", QCryptographicHash::Md5).toHex());
+        CHECK(QString::fromUtf8(req.body).contains(QStringLiteral("sign=") + expectedSign));
+
+        const TranslateResult parsed = translator_util::parseTranslateResponse(
+            cfg, 200, R"({"trans_result":[{"src":"a","dst":"你好"},{"src":"b","dst":"世界"}]})");
+        CHECK(parsed.error.isEmpty());
+        CHECK(parsed.translatedText == QStringLiteral("你好\n世界"));
+
+        const TranslateResult errParsed = translator_util::parseTranslateResponse(
+            cfg, 200, R"({"error_code":"54003","error_msg":"Invalid Access Limit"})");
+        CHECK(!errParsed.error.isEmpty());
+    }
+
+    // 4. Custom JSON escaping + nested array path extraction
+    {
+        TranslateConfig cfg;
+        cfg.provider = QStringLiteral("custom_json");
+        cfg.apiUrl = QStringLiteral("https://example.com/translate");
+        cfg.apiKey = QStringLiteral("my-key");
+        cfg.targetLang = QStringLiteral("ja");
+        cfg.customAuthHeader = QStringLiteral("X-Api-Key: {{key}}");
+        cfg.customBody = QStringLiteral(R"({"q": {{text_json}}, "to": "{{target}}"})");
+        cfg.customResultPath = QStringLiteral("data.items[1].text");
+
+        const QString tricky = QStringLiteral("Line \"1\"\nLine 2\\end");
+        const BuiltHttpRequest req = translator_util::buildTranslateRequest(cfg, tricky);
+        CHECK(req.error.isEmpty());
+        CHECK(req.headers[0].first == QStringLiteral("X-Api-Key"));
+        CHECK(req.headers[0].second == QStringLiteral("my-key"));
+        const QJsonDocument reqDoc = QJsonDocument::fromJson(req.body);
+        CHECK(reqDoc.isObject());
+        CHECK(reqDoc.object().value(QStringLiteral("q")).toString() == tricky);
+        CHECK(reqDoc.object().value(QStringLiteral("to")).toString() == QStringLiteral("ja"));
+
+        const TranslateResult parsed = translator_util::parseTranslateResponse(
+            cfg, 200, R"({"data":{"items":[{"text":"skip"},{"text":"テスト"}]}})");
+        CHECK(parsed.error.isEmpty());
+        CHECK(parsed.translatedText == QStringLiteral("テスト"));
+    }
+
+    std::printf("[PASS] testTranslatorProviders\n");
+}
+
+void testScrollStitcherSplitPane() {
+    constexpr int W = 640;
+    constexpr int H = 420;
+    constexpr int kTop = 48;
+    constexpr int kBot = 372;
+    constexpr int kPaneX = 166;
+    constexpr int kPaneW = 310;
+    constexpr int kViewH = kBot - kTop;  // 324
+
+    QImage scrollCanvas(kPaneW, 820, QImage::Format_ARGB32_Premultiplied);
+    scrollCanvas.fill(QColor(0x12, 0x14, 0x1A));
+    {
+        QPainter cp(&scrollCanvas);
+        for (int row = 0; row < 48; ++row) {
+            const int y = 6 + row * 17;
+            const QColor cardColor(
+                45 + ((row * 37) % 180),
+                60 + ((row * 73) % 165),
+                85 + ((row * 109) % 150));
+            cp.fillRect(14, y, kPaneW - 28, 13, cardColor);
+            // Unique horizontal bar position per row for unambiguous vertical matching
+            cp.fillRect(22 + ((row * 29) % 190), y + 3, 36, 7, QColor(0xEC, 0xF0, 0xF8));
+        }
+    }
+
+    auto makeSplitFrame = [&](int scrollY) {
+        QImage img(W, H, QImage::Format_ARGB32_Premultiplied);
+        img.fill(QColor(0x18, 0x1A, 0x21));
+        QPainter p(&img);
+
+        // Static sidebars with textured items
+        for (int i = 0; i < 10; ++i) {
+            const int y = kTop + 8 + i * 31;
+            p.fillRect(14, y, 132, 16, QColor(34 + (i * 17) % 80, 42 + (i * 23) % 80, 58));
+            p.fillRect(20, y + 4, 68, 8, QColor(0x9A, 0xA6, 0xBF));
+        }
+        for (int i = 0; i < 9; ++i) {
+            const int y = kTop + 10 + i * 34;
+            p.fillRect(494, y, 128, 18, QColor(36 + (i * 19) % 70, 40, 56 + (i * 29) % 80));
+            p.fillRect(502, y + 5, 76, 8, QColor(0x88, 0x96, 0xB2));
+        }
+
+        // Scrollable center pane
+        p.drawImage(kPaneX, kTop, scrollCanvas, 0, scrollY, kPaneW, kViewH);
+
+        // Split borders
+        p.fillRect(kPaneX - 1, kTop, 1, kViewH, QColor(0x2F, 0x35, 0x45));
+        p.fillRect(kPaneX + kPaneW, kTop, 1, kViewH, QColor(0x2F, 0x35, 0x45));
+
+        // Static top & bottom toolbars spanning entire width
+        p.fillRect(0, 0, W, kTop, QColor(0x20, 0x24, 0x2E));
+        p.fillRect(20, 14, 180, 20, QColor(0x3B, 0x43, 0x56));
+        p.fillRect(0, kBot, W, H - kBot, QColor(0x1B, 0x1E, 0x26));
+        p.fillRect(24, kBot + 14, 210, 18, QColor(0x2F, 0x36, 0x46));
+        return img;
+    };
+
+    ScrollStitcher stitcher;
+    stitcher.reset();
+    assert(stitcher.cropStaticSidebars());
+
+    const StitchOutcome o0 = stitcher.appendFrame(makeSplitFrame(0));
+    assert(o0.matched && o0.deltaY == 0);
+    for (int step : {120, 240, 360}) {
+        const StitchOutcome o = stitcher.appendFrame(makeSplitFrame(step));
+        assert(o.matched);
+        assert(o.deltaY == 120);
+    }
+
+    assert(stitcher.hasStaticSidebars());
+    const QRect active = stitcher.detectedActiveRect();
+    assert(active.left() >= 146 && active.left() <= 185);
+    assert(active.right() >= 456 && active.right() <= 495);
+
+    const QImage cropped = stitcher.resultImage();
+    assert(cropped.height() == H + 360);
+    assert(cropped.width() < 400);
+    assert(cropped.width() >= 270);
+    const int probeXInCrop = cropped.width() / 2;
+    const int probeXInCanvas = active.left() + probeXInCrop - kPaneX;
+    assert(cropped.pixelColor(probeXInCrop, kTop + 520) == scrollCanvas.pixelColor(probeXInCanvas, 520));
+
+    stitcher.setCropStaticSidebars(false);
+    const QImage full = stitcher.resultImage();
+    assert(full.width() == W);
+    assert(full.height() == H + 360);
+    assert(full.pixelColor(50, 420) == QColor(0x18, 0x1A, 0x21));
+    assert(full.pixelColor(321, kTop + 520) == scrollCanvas.pixelColor(321 - kPaneX, 520));
+    std::printf("[PASS] testScrollStitcherSplitPane\n");
+}
+
+void testGeminiAndGoogleFreeTranslator() {
+    // 1. Free Google Translate short text (GET) and long text (POST)
+    TranslateConfig gCfg;
+    gCfg.provider = QStringLiteral("google_free");
+    gCfg.apiUrl = QStringLiteral("https://translate.googleapis.com/translate_a/single");
+    gCfg.targetLang = QStringLiteral("zh-CN");
+
+    const BuiltHttpRequest gShort = translator_util::buildTranslateRequest(gCfg, QStringLiteral("Hello\nWorld"));
+    assert(gShort.error.isEmpty());
+    assert(gShort.method == QLatin1String("GET"));
+    assert(gShort.url.contains(QLatin1String("client=gtx")));
+    assert(gShort.url.contains(QLatin1String("tl=zh-CN")));
+
+    const BuiltHttpRequest gLong = translator_util::buildTranslateRequest(gCfg, QString(1600, QLatin1Char('A')));
+    assert(gLong.error.isEmpty());
+    assert(gLong.method == QLatin1String("POST"));
+    assert(gLong.body.startsWith("q="));
+
+    const QByteArray gSample = R"([[["你好\n","Hello\n",null,null,10],["世界","World",null,null,10]],null,"en"])";
+    const TranslateResult gRes = translator_util::parseTranslateResponse(gCfg, 200, gSample);
+    assert(gRes.error.isEmpty());
+    assert(gRes.translatedText == QStringLiteral("你好\n世界"));
+
+    // 2. Google Gemini (Google AI Studio API)
+    TranslateConfig gemCfg;
+    gemCfg.provider = QStringLiteral("gemini");
+    gemCfg.apiUrl = QStringLiteral("https://generativelanguage.googleapis.com/v1beta/models/{{model}}:generateContent");
+    gemCfg.model = QStringLiteral("gemini-2.5-flash");
+    gemCfg.targetLang = QStringLiteral("zh-CN");
+
+    const BuiltHttpRequest gemNoKey = translator_util::buildTranslateRequest(gemCfg, QStringLiteral("Clean screenshot"));
+    assert(!gemNoKey.error.isEmpty());
+
+    gemCfg.apiKey = QStringLiteral("AIzaTestKey123");
+    const BuiltHttpRequest gemReq = translator_util::buildTranslateRequest(gemCfg, QStringLiteral("Clean screenshot"));
+    assert(gemReq.error.isEmpty());
+    assert(gemReq.method == QLatin1String("POST"));
+    assert(gemReq.url == QStringLiteral("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
+    bool foundGoogHeader = false;
+    for (const auto& kv : gemReq.headers) {
+        if (kv.first == QLatin1String("x-goog-api-key") && kv.second == QLatin1String("AIzaTestKey123")) {
+            foundGoogHeader = true;
+        }
+    }
+    assert(foundGoogHeader);
+    const QJsonDocument gemReqDoc = QJsonDocument::fromJson(gemReq.body);
+    assert(gemReqDoc.object().value(QStringLiteral("contents")).toArray().at(0).toObject()
+               .value(QStringLiteral("parts")).toArray().at(0).toObject()
+               .value(QStringLiteral("text")).toString() == QLatin1String("Clean screenshot"));
+
+    const QByteArray gemResp = R"({
+      "candidates": [{
+        "content": {
+          "parts": [
+            {"thought": true, "text": "Internal reasoning"},
+            {"text": "干净的截图"}
+          ]
+        },
+        "finishReason": "STOP"
+      }]
+    })";
+    const TranslateResult gemParsed = translator_util::parseTranslateResponse(gemCfg, 200, gemResp);
+    assert(gemParsed.error.isEmpty());
+    assert(gemParsed.translatedText == QStringLiteral("干净的截图"));
+    std::printf("[PASS] testGeminiAndGoogleFreeTranslator\n");
+}
+
+void verifyCardRowsNoOverlap(QWidget* root, const QList<QFrame*>& cards) {
+    // 1. Verify visible scroll pages do not have overlapping cards / section headers.
+    for (QScrollArea* sa : root->findChildren<QScrollArea*>()) {
+        if (!sa->isVisibleTo(root) || !sa->widget()) continue;
+        QWidget* content = sa->widget();
+        QList<QRect> topRects;
+        for (QObject* child : content->children()) {
+            auto* w = qobject_cast<QWidget*>(child);
+            if (!w || !w->isVisibleTo(content) || w->width() <= 0 || w->height() <= 0) {
+                continue;
+            }
+            const QRect g = w->geometry();
+            assert(g.height() >= 14);
+            for (const QRect& prev : topRects) {
+                assert(prev.intersected(g).isEmpty());
+            }
+            topRects.push_back(g);
+        }
+    }
+
+    // 2. Verify SettingRow / SettingConditionalRow children inside every visible MacCard.
+    for (QFrame* card : cards) {
+        if (!card || card->objectName() != QLatin1String("MacCard") || !card->isVisibleTo(root)) {
+            continue;
+        }
+        QList<QRect> rects;
+        for (QObject* child : card->children()) {
+            auto* w = qobject_cast<QWidget*>(child);
+            if (!w || !w->isVisibleTo(card)) continue;
+            const QString name = w->objectName();
+            if (name != QLatin1String("SettingRow") && name != QLatin1String("SettingConditionalRow")) {
+                continue;
+            }
+            const QPoint topLeft = w->mapTo(root, QPoint(0, 0));
+            const QRect g(topLeft, w->size());
+            assert(g.height() >= 28);
+            assert(g.width() >= 200);
+            assert(card->rect().contains(w->geometry()));
+            for (const QRect& prev : rects) {
+                assert(prev.intersected(g).isEmpty());
+            }
+            rects.push_back(g);
+        }
+    }
+
+    // 3. Verify widgets inside each visible SettingRow (label vs control) never overlap.
+    for (QWidget* w : root->findChildren<QWidget*>()) {
+        if (!w || w->objectName() != QLatin1String("SettingRow") || !w->isVisibleTo(root)) {
+            continue;
+        }
+        QList<QRect> inner;
+        for (QObject* child : w->children()) {
+            auto* cw = qobject_cast<QWidget*>(child);
+            if (!cw || !cw->isVisibleTo(w) || cw->width() <= 0 || cw->height() <= 0) continue;
+            const QRect g = cw->geometry();
+            for (const QRect& prev : inner) {
+                assert(prev.intersected(g).isEmpty());
+            }
+            inner.push_back(g);
+        }
+    }
+}
+
+void testRoundedCornersAndUiSmoke() {
+    // 1. Image rounded corners & opaque flattening
+    QImage src(160, 100, QImage::Format_ARGB32_Premultiplied);
+    src.fill(QColor(40, 120, 220));
+    src.setDevicePixelRatio(2.0);
+
+    const QImage r0 = card_renderer::applyRoundedCorners(src, 0);
+    assert(r0.size() == src.size());
+    assert(qAlpha(r0.pixel(0, 0)) == 255);
+
+    const QImage r12 = card_renderer::applyRoundedCorners(src, 12);
+    assert(r12.size() == src.size());
+    assert(qAlpha(r12.pixel(0, 0)) == 0);
+    assert(qAlpha(r12.pixel(80, 50)) == 255);
+
+    const QImage flat = card_renderer::flattenOpaqueBackground(r12, Qt::white);
+    assert(flat.pixelColor(0, 0) == QColor(Qt::white));
+    assert(flat.pixelColor(80, 50) == QColor(40, 120, 220));
+
+    // 2. SettingsDialog layout geometry check across all pages & all 16 providers
+    AppSettings s = defaultAppSettings();
+    s.captureCornerRadius = 14;
+    SettingsDialog dlg(s);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    dlg.show();
+    QCoreApplication::processEvents();
+    assert(dlg.currentSettings().captureCornerRadius == 14);
+
+    auto* sidebar = dlg.findChild<QListWidget*>(QStringLiteral("MacSidebar"));
+    assert(sidebar != nullptr && sidebar->count() == 4);
+    const QList<QFrame*> cards = dlg.findChildren<QFrame*>();
+    const int expectedProviders = translator_util::providerPresets().size();
+    const int expectedPrompts = translator_util::promptPresets().size();
+    assert(expectedProviders == 16);
+
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    auto saveUiDump = [&](const QString& filename) {
+        if (dumpDir.isEmpty()) return;
+        QDir().mkpath(dumpDir);
+        QCoreApplication::processEvents();
+        dlg.grab().save(QDir(dumpDir).filePath(filename));
+    };
+
+    for (int page = 0; page < 4; ++page) {
+        sidebar->setCurrentRow(page);
+        QCoreApplication::processEvents();
+        verifyCardRowsNoOverlap(&dlg, cards);
+        if (page == 0) {
+            saveUiDump(QStringLiteral("settings_page_0.png"));
+        } else if (page == 1) {
+            auto* provCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransProviderCombo"));
+            auto* promptCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransPromptCombo"));
+            assert(provCombo != nullptr && provCombo->count() == expectedProviders);
+            assert(promptCombo != nullptr && promptCombo->count() == expectedPrompts);
+
+            QWidget* provPopup = provCombo->view() ? provCombo->view()->window() : nullptr;
+            CHECK(provPopup != nullptr && provPopup != &dlg);
+            CHECK(provPopup->objectName() == QLatin1String("WhitePinComboPopup"));
+            CHECK(provPopup->windowFlags() & Qt::FramelessWindowHint);
+
+            for (int pi = 0; pi < provCombo->count(); ++pi) {
+                provCombo->setCurrentIndex(pi);
+                QCoreApplication::processEvents();
+                verifyCardRowsNoOverlap(&dlg, cards);
+                if (promptCombo->isVisibleTo(&dlg)) {
+                    for (int pr = 0; pr < promptCombo->count(); ++pr) {
+                        promptCombo->setCurrentIndex(pr);
+                        QCoreApplication::processEvents();
+                        verifyCardRowsNoOverlap(&dlg, cards);
+                    }
+                }
+            }
+
+            const int gemIdx = provCombo->findData(QStringLiteral("gemini"));
+            if (gemIdx >= 0) provCombo->setCurrentIndex(gemIdx);
+            const int genPromptIdx = promptCombo->findData(QStringLiteral("general"));
+            if (genPromptIdx >= 0) promptCombo->setCurrentIndex(genPromptIdx);
+            QCoreApplication::processEvents();
+
+            QScrollArea* visibleScroll = nullptr;
+            for (QScrollArea* sa : dlg.findChildren<QScrollArea*>()) {
+                if (sa->isVisibleTo(&dlg)) visibleScroll = sa;
+            }
+            if (!dumpDir.isEmpty()) {
+                if (visibleScroll) visibleScroll->verticalScrollBar()->setValue(0);
+                saveUiDump(QStringLiteral("settings_page_1_top.png"));
+            }
+
+            provPopup->setAttribute(Qt::WA_DontShowOnScreen, true);
+            provCombo->showPopup();
+            QCoreApplication::processEvents();
+            const QImage popImg = provPopup->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            CHECK(!popImg.isNull() && popImg.width() > 40 && popImg.height() > 60);
+            // All 4 outer perimeter edges must be opaque dark (no bright/white border or transparent fringe)
+            auto checkDarkEdgePx = [](const QColor& c) {
+                return c.alpha() == 255 && c.red() < 110 && c.green() < 115 && c.blue() < 130;
+            };
+            for (int x = 0; x < popImg.width(); x += std::max(1, popImg.width() / 16)) {
+                CHECK(checkDarkEdgePx(popImg.pixelColor(x, 0)));
+                CHECK(checkDarkEdgePx(popImg.pixelColor(x, popImg.height() - 1)));
+            }
+            for (int y = 0; y < popImg.height(); y += std::max(1, popImg.height() / 16)) {
+                CHECK(checkDarkEdgePx(popImg.pixelColor(0, y)));
+                CHECK(checkDarkEdgePx(popImg.pixelColor(popImg.width() - 1, y)));
+            }
+            // Interior unselected row area must be 100% opaque dark #1E2028
+            const QColor insideBg = popImg.pixelColor(popImg.width() - 22, popImg.height() - 18);
+            CHECK(insideBg.alpha() == 255 && insideBg.red() < 55 && insideBg.green() < 55 && insideBg.blue() < 70);
+
+            if (!dumpDir.isEmpty()) {
+                QImage comboShot = dlg.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                QPainter cp(&comboShot);
+                cp.drawImage(provCombo->mapTo(&dlg, QPoint(0, provCombo->height())), popImg);
+                cp.end();
+                comboShot.save(QDir(dumpDir).filePath(QStringLiteral("settings_combo_open.png")));
+            }
+            provCombo->hidePopup();
+            QCoreApplication::processEvents();
+
+            if (!dumpDir.isEmpty()) {
+
+                if (visibleScroll) {
+                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum() / 2);
+                }
+                saveUiDump(QStringLiteral("settings_page_1_ai_mid.png"));
+
+                if (visibleScroll) {
+                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum());
+                }
+                saveUiDump(QStringLiteral("settings_page_1_ai_bot.png"));
+
+                const int custIdx = provCombo->findData(QStringLiteral("custom_json"));
+                if (custIdx >= 0) provCombo->setCurrentIndex(custIdx);
+                QCoreApplication::processEvents();
+                if (visibleScroll) {
+                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum());
+                }
+                saveUiDump(QStringLiteral("settings_page_1_custom.png"));
+            }
+        } else if (page == 2) {
+            saveUiDump(QStringLiteral("settings_page_2.png"));
+        }
+    }
+    dlg.close();
+
+    // 3. CaptureToolbar corner cycling + PinWindow transparent corner handling
+    CaptureToolbar tb(CaptureToolbar::Mode::Capture);
+    assert(tb.cornerRadius() == 0);
+    QToolButton* cornerBtn = nullptr;
+    for (QToolButton* b : tb.findChildren<QToolButton*>()) {
+        if (b->toolTip().contains(QStringLiteral("圆角"))) {
+            cornerBtn = b;
+            break;
+        }
+    }
+    assert(cornerBtn != nullptr);
+    for (int expected : {8, 12, 16, 24, 0}) {
+        cornerBtn->click();
+        assert(tb.cornerRadius() == expected);
+    }
+
+    if (!dumpDir.isEmpty()) {
+        CaptureToolbar tbPreview(CaptureToolbar::Mode::Capture);
+        tbPreview.setAttribute(Qt::WA_DontShowOnScreen, true);
+        tbPreview.setActiveTool(ToolType::Brush);
+        tbPreview.show();
+        tbPreview.adjustSize();
+        QCoreApplication::processEvents();
+        tbPreview.grab().save(QDir(dumpDir).filePath(QStringLiteral("capture_toolbar_preview.png")));
+        tbPreview.close();
+    }
+
+    auto* pin = new PinWindow(r12, nullptr, QStringLiteral("auto"), QStringLiteral("close"));
+    assert(pin->testAttribute(Qt::WA_TranslucentBackground));
+    pin->setAttribute(Qt::WA_DontShowOnScreen, true);
+    pin->show();
+    pin->repaint();
+    QCoreApplication::processEvents();
+    pin->close();
+    QCoreApplication::processEvents();
+    std::printf("[PASS] testRoundedCornersAndUiSmoke\n");
+}
+
+void testTranslatorPresetsAndPrompts() {
+    const auto presets = translator_util::providerPresets();
+    CHECK(presets.size() == 16);
+
+    const TranslateProviderPreset* azure = translator_util::findProviderPreset(QStringLiteral("azure_translator"));
+    CHECK(azure != nullptr);
+    CHECK(azure->needsKey);
+    CHECK(azure->needsAppId);
+    CHECK(!azure->supportsModel);
+    CHECK(!azure->supportsPrompt);
+    CHECK(translator_util::isOpenAiStyleProvider(QStringLiteral("deepseek")));
+    CHECK(translator_util::isOpenAiStyleProvider(QStringLiteral("qwen")));
+    CHECK(translator_util::isOpenAiStyleProvider(QStringLiteral("siliconflow")));
+    CHECK(translator_util::isLlmProvider(QStringLiteral("claude")));
+
+    // 1. Azure AI Translator request & response
+    TranslateConfig azCfg;
+    azCfg.provider = QStringLiteral("azure_translator");
+    azCfg.targetLang = QStringLiteral("zh-CN");
+    CHECK(!translator_util::buildTranslateRequest(azCfg, QStringLiteral("Hello")).error.isEmpty());
+    azCfg.apiKey = QStringLiteral("az-key-123");
+    azCfg.appId = QStringLiteral("eastus");
+    const BuiltHttpRequest azReq = translator_util::buildTranslateRequest(azCfg, QStringLiteral("Hello\nWorld"));
+    CHECK(azReq.error.isEmpty());
+    CHECK(azReq.method == QLatin1String("POST"));
+    CHECK(azReq.url.contains(QLatin1String("api.cognitive.microsofttranslator.com/translate")));
+    CHECK(azReq.url.contains(QLatin1String("to=zh-Hans")));
+    bool hasSubKey = false;
+    bool hasRegion = false;
+    for (const auto& kv : azReq.headers) {
+        if (kv.first == QLatin1String("Ocp-Apim-Subscription-Key") && kv.second == QLatin1String("az-key-123")) {
+            hasSubKey = true;
+        }
+        if (kv.first == QLatin1String("Ocp-Apim-Subscription-Region") && kv.second == QLatin1String("eastus")) {
+            hasRegion = true;
+        }
+    }
+    CHECK(hasSubKey && hasRegion);
+    const QJsonDocument azDoc = QJsonDocument::fromJson(azReq.body);
+    CHECK(azDoc.isArray() && azDoc.array().at(0).toObject().value(QStringLiteral("Text")).toString() ==
+                               QLatin1String("Hello\nWorld"));
+    const TranslateResult azRes = translator_util::parseTranslateResponse(
+        azCfg, 200, R"([{"translations":[{"text":"你好\n世界","to":"zh-Hans"}]}])");
+    CHECK(azRes.error.isEmpty());
+    CHECK(azRes.translatedText == QStringLiteral("你好\n世界"));
+
+    // 2. Claude Messages API + system prompt + single sampling param guard (no temperature+top_p together)
+    TranslateConfig claudeCfg;
+    claudeCfg.provider = QStringLiteral("claude");
+    claudeCfg.apiKey = QStringLiteral("sk-ant-test");
+    claudeCfg.model = QStringLiteral("claude-sonnet-4-6");
+    claudeCfg.targetLang = QStringLiteral("zh-CN");
+    claudeCfg.temperature = 0.4;
+    claudeCfg.promptPreset = QStringLiteral("academic");
+    const BuiltHttpRequest claudeReq = translator_util::buildTranslateRequest(claudeCfg, QStringLiteral("Quantum circuit"));
+    CHECK(claudeReq.error.isEmpty());
+    bool hasAntKey = false;
+    bool hasAntVer = false;
+    for (const auto& kv : claudeReq.headers) {
+        if (kv.first == QLatin1String("x-api-key") && kv.second == QLatin1String("sk-ant-test")) hasAntKey = true;
+        if (kv.first == QLatin1String("anthropic-version") && kv.second == QLatin1String("2023-06-01")) hasAntVer = true;
+    }
+    CHECK(hasAntKey && hasAntVer);
+    const QJsonObject claudeBody = QJsonDocument::fromJson(claudeReq.body).object();
+    CHECK(claudeBody.value(QStringLiteral("system")).toString().contains(QLatin1String("academic")));
+    CHECK(std::abs(claudeBody.value(QStringLiteral("temperature")).toDouble() - 0.4) < 1e-6);
+    CHECK(!claudeBody.contains(QLatin1String("top_p")));
+
+    // When non-default topP is specified, Claude uses top_p alone and omits temperature
+    TranslateConfig claudeTopPCfg = claudeCfg;
+    claudeTopPCfg.topP = 0.9;
+    const BuiltHttpRequest claudeTopPReq = translator_util::buildTranslateRequest(claudeTopPCfg, QStringLiteral("Quantum circuit"));
+    CHECK(claudeTopPReq.error.isEmpty());
+    const QJsonObject claudeTopPBody = QJsonDocument::fromJson(claudeTopPReq.body).object();
+    CHECK(std::abs(claudeTopPBody.value(QStringLiteral("top_p")).toDouble() - 0.9) < 1e-6);
+    CHECK(!claudeTopPBody.contains(QLatin1String("temperature")));
+    const TranslateResult claudeRes = translator_util::parseTranslateResponse(
+        claudeCfg, 200, R"({"content":[{"type":"text","text":"量子电路"}]})");
+    CHECK(claudeRes.error.isEmpty());
+    CHECK(claudeRes.translatedText == QStringLiteral("量子电路"));
+
+    // 3. DashScope qwen-mt-turbo protocol + OpenAI gpt-5-mini max_completion_tokens
+    TranslateConfig qwenMtCfg;
+    qwenMtCfg.provider = QStringLiteral("qwen");
+    qwenMtCfg.apiKey = QStringLiteral("sk-qw-test");
+    qwenMtCfg.model = QStringLiteral("qwen-mt-turbo");
+    qwenMtCfg.targetLang = QStringLiteral("zh-CN");
+    const BuiltHttpRequest qwenMtReq = translator_util::buildTranslateRequest(qwenMtCfg, QStringLiteral("Snap screen"));
+    CHECK(qwenMtReq.error.isEmpty());
+    const QJsonObject qwenMtBody = QJsonDocument::fromJson(qwenMtReq.body).object();
+    const QJsonArray qwenMsgs = qwenMtBody.value(QStringLiteral("messages")).toArray();
+    CHECK(qwenMsgs.size() == 1);
+    CHECK(qwenMsgs.at(0).toObject().value(QStringLiteral("role")).toString() == QLatin1String("user"));
+    CHECK(qwenMsgs.at(0).toObject().value(QStringLiteral("content")).toString() == QLatin1String("Snap screen"));
+    const QJsonObject qwenOpts = qwenMtBody.value(QStringLiteral("translation_options")).toObject();
+    CHECK(qwenOpts.value(QStringLiteral("source_lang")).toString() == QLatin1String("auto"));
+    CHECK(!qwenOpts.value(QStringLiteral("target_lang")).toString().isEmpty());
+
+    TranslateConfig gpt5Cfg;
+    gpt5Cfg.provider = QStringLiteral("openai");
+    gpt5Cfg.apiKey = QStringLiteral("sk-oa-test");
+    gpt5Cfg.model = QStringLiteral("gpt-5-mini");
+    gpt5Cfg.targetLang = QStringLiteral("zh-CN");
+    gpt5Cfg.temperature = 0.2;
+    gpt5Cfg.topP = 0.9;
+    gpt5Cfg.maxTokens = 2048;
+    const BuiltHttpRequest gpt5Req = translator_util::buildTranslateRequest(gpt5Cfg, QStringLiteral("Pin window"));
+    CHECK(gpt5Req.error.isEmpty());
+    const QJsonObject gpt5Body = QJsonDocument::fromJson(gpt5Req.body).object();
+    CHECK(gpt5Body.value(QStringLiteral("max_completion_tokens")).toInt() == 2048);
+    CHECK(!gpt5Body.contains(QLatin1String("max_tokens")));
+    CHECK(!gpt5Body.contains(QLatin1String("temperature")));
+    CHECK(!gpt5Body.contains(QLatin1String("top_p")));
+
+    // 4. DeepLX + OpenAI-style preset with custom prompt template & temperature
+    TranslateConfig lxCfg;
+    lxCfg.provider = QStringLiteral("deeplx");
+    lxCfg.targetLang = QStringLiteral("zh-CN");
+    const BuiltHttpRequest lxReq = translator_util::buildTranslateRequest(lxCfg, QStringLiteral("Snapshot"));
+    CHECK(lxReq.error.isEmpty());
+    const QJsonObject lxBody = QJsonDocument::fromJson(lxReq.body).object();
+    CHECK(lxBody.value(QStringLiteral("source_lang")).toString() == QLatin1String("AUTO"));
+    const TranslateResult lxRes = translator_util::parseTranslateResponse(
+        lxCfg, 200, R"({"code":200,"data":"快照"})");
+    CHECK(lxRes.error.isEmpty());
+    CHECK(lxRes.translatedText == QStringLiteral("快照"));
+
+    TranslateConfig dsCfg;
+    dsCfg.provider = QStringLiteral("deepseek");
+    dsCfg.apiKey = QStringLiteral("sk-ds-test");
+    dsCfg.targetLang = QStringLiteral("en");
+    dsCfg.temperature = 0.7;
+    dsCfg.promptPreset = QStringLiteral("custom");
+    dsCfg.customPrompt = QStringLiteral("Strictly render into {{target_name}} ({{target}}).");
+    const BuiltHttpRequest dsReq = translator_util::buildTranslateRequest(dsCfg, QStringLiteral("截图工具"));
+    CHECK(dsReq.error.isEmpty());
+    const QJsonObject dsBody = QJsonDocument::fromJson(dsReq.body).object();
+    CHECK(std::abs(dsBody.value(QStringLiteral("temperature")).toDouble() - 0.7) < 1e-6);
+    const QString sysText = dsBody.value(QStringLiteral("messages")).toArray().at(0).toObject()
+                                .value(QStringLiteral("content")).toString();
+    CHECK(sysText.contains(QLatin1String("English")) && sysText.contains(QLatin1String("(en)")));
+
+    std::printf("[PASS] testTranslatorPresetsAndPrompts\n");
+}
+
+void testOverlayTranslator() {
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("12:34"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("100%"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("https://example.com/docs"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("x"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("偏好设置"), QStringLiteral("zh-CN")));
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("Capture screen"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::isMeaningfullyTranslated(QStringLiteral("GitHub"), QStringLiteral("GitHub")));
+    CHECK(overlay_translator::isMeaningfullyTranslated(QStringLiteral("Capture screen"), QStringLiteral("截取屏幕")));
+
+    QVector<OcrQtLine> allLines(5);
+    allLines[0].text = QStringLiteral("Capture screen");
+    allLines[0].rect = QRectF(36, 36, 260, 44);
+    allLines[1].text = QStringLiteral("92%");
+    allLines[1].rect = QRectF(360, 36, 90, 44);
+    allLines[2].text = QStringLiteral("Pin to desktop");
+    allLines[2].rect = QRectF(36, 108, 250, 44);
+    allLines[3].text = QStringLiteral("GitHub");
+    allLines[3].rect = QRectF(36, 180, 140, 44);
+    allLines[4].text = QStringLiteral("偏好设置");
+    allLines[4].rect = QRectF(360, 180, 180, 44);
+
+    const QVector<OcrQtLine> filtered = overlay_translator::filterTranslatableLines(allLines, QStringLiteral("zh-CN"));
+    CHECK(filtered.size() == 3);
+    CHECK(filtered[0].text == QStringLiteral("Capture screen"));
+    CHECK(filtered[1].text == QStringLiteral("Pin to desktop"));
+    CHECK(filtered[2].text == QStringLiteral("GitHub"));
+
+    const QString packed = overlay_translator::packOcrLinesForTranslation(filtered, true);
+    CHECK(packed.contains(QLatin1String("[[[0]]]")));
+    CHECK(packed.contains(QLatin1String("[[[1]]]")));
+    CHECK(packed.contains(QLatin1String("[[[2]]]")));
+
+    const QStringList unpackedMarked = overlay_translator::unpackTranslatedLines(
+        QStringLiteral("[[[0]]] 截取屏幕\n[[[1]]] 贴图到桌面\n[[[2]]] GitHub"), filtered.size());
+    CHECK(unpackedMarked.size() == 3);
+    CHECK(unpackedMarked[0] == QStringLiteral("截取屏幕"));
+    CHECK(unpackedMarked[1] == QStringLiteral("贴图到桌面"));
+    CHECK(unpackedMarked[2] == QStringLiteral("GitHub"));
+
+    const QStringList unpackedPlain = overlay_translator::unpackTranslatedLines(
+        QStringLiteral("Line A\nLine B"), 2);
+    CHECK(unpackedPlain.size() == 2 && unpackedPlain[0] == QLatin1String("Line A") &&
+          unpackedPlain[1] == QLatin1String("Line B"));
+
+    QImage base(760, 320, QImage::Format_ARGB32_Premultiplied);
+    base.fill(QColor(246, 247, 250));
+    {
+        QPainter p(&base);
+        p.setPen(QColor(20, 20, 24));
+        QFont f(QStringLiteral("Microsoft YaHei UI"));
+        f.setPixelSize(30);
+        p.setFont(f);
+        for (const OcrQtLine& ln : allLines) {
+            p.drawText(ln.rect, Qt::AlignLeft | Qt::AlignVCenter, ln.text);
+        }
+    }
+    base.setDevicePixelRatio(2.0);
+
+    auto measureInkHeight = [](const QImage& img, const QRect& box) -> int {
+        int minY = box.bottom() + 1;
+        int maxY = box.top() - 1;
+        for (int y = box.top(); y <= box.bottom(); ++y) {
+            for (int x = box.left(); x <= box.right(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.red() < 150 && c.green() < 150 && c.blue() < 150) {
+                    minY = qMin(minY, y);
+                    maxY = qMax(maxY, y);
+                }
+            }
+        }
+        return maxY >= minY ? (maxY - minY + 1) : 0;
+    };
+    auto rectsIdentical = [](const QImage& a, const QImage& b, const QRect& box) -> bool {
+        for (int y = box.top(); y <= box.bottom(); ++y) {
+            for (int x = box.left(); x <= box.right(); ++x) {
+                if (a.pixel(x, y) != b.pixel(x, y)) return false;
+            }
+        }
+        return true;
+    };
+
+    const QImage overlaid = overlay_translator::renderTranslatedOverlayImage(
+        base, filtered, unpackedMarked, allLines);
+    CHECK(overlaid.size() == base.size());
+    CHECK(std::abs(overlaid.devicePixelRatio() - 2.0) < 1e-6);
+    CHECK(overlaid.pixelColor(2, 2) == QColor(246, 247, 250));
+
+    // Unrecognized/filtered/unchanged tokens stay pixel-identical to original screenshot
+    CHECK(rectsIdentical(base, overlaid, QRect(356, 32, 98, 52)));   // "92%"
+    CHECK(rectsIdentical(base, overlaid, QRect(32, 176, 148, 52)));  // "GitHub" unchanged
+    CHECK(rectsIdentical(base, overlaid, QRect(356, 176, 188, 52))); // "偏好设置" already target
+
+    // Translated Chinese text height closely matches original English text height at 2x HiDPI (neither tiny nor oversized)
+    const int origInkH = measureInkHeight(base, QRect(32, 32, 268, 52));
+    const int transInkH = measureInkHeight(overlaid, QRect(32, 32, 268, 52));
+    CHECK(origInkH > 12);
+    CHECK(transInkH >= static_cast<int>(origInkH * 0.78));
+    CHECK(transInkH <= static_cast<int>(origInkH * 1.25));
+
+    // Opaque patch wipeout: no trailing English glyph bleed-through to the right of shorter Chinese text
+    for (int y = 44; y <= 72; ++y) {
+        for (int x = 215; x <= 250; ++x) {
+            CHECK(overlaid.pixelColor(x, y) == QColor(246, 247, 250));
+        }
+    }
+
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    if (!dumpDir.isEmpty()) {
+        QDir().mkpath(dumpDir);
+        QImage preview(base.width() * 2 + 24, base.height(), QImage::Format_ARGB32_Premultiplied);
+        preview.fill(QColor(224, 228, 236));
+        QImage base1x = base;
+        base1x.setDevicePixelRatio(1.0);
+        QImage over1x = overlaid;
+        over1x.setDevicePixelRatio(1.0);
+        QPainter pv(&preview);
+        pv.drawImage(0, 0, base1x);
+        pv.drawImage(base.width() + 24, 0, over1x);
+        pv.end();
+        CHECK(preview.save(QDir(dumpDir).filePath(QStringLiteral("overlay_translate_preview.png"))));
+    }
+
+    std::printf("[PASS] testOverlayTranslator\n");
+}
+
+void testHighDpiAnnotationAndPinBrush() {
+    // 1. AnnotationModel::bake() at dpr=2.0 must paint in physical image pixel coordinates without double-scaling
+    QImage base(200, 120, QImage::Format_ARGB32_Premultiplied);
+    base.fill(Qt::white);
+    base.setDevicePixelRatio(2.0);
+
+    AnnotationModel model;
+    AnnotationItem brushItem;
+    brushItem.type = ToolType::Brush;
+    brushItem.style.color = QColor(255, 0, 0);
+    brushItem.style.strokeWidth = 6;
+    brushItem.points = {QPointF(20, 30), QPointF(60, 30)};
+    model.push(brushItem);
+
+    const QImage baked = model.bake(base);
+    CHECK(baked.size() == base.size());
+    CHECK(std::abs(baked.devicePixelRatio() - 2.0) < 1e-6);
+    CHECK(baked.pixelColor(40, 30) == QColor(255, 0, 0));
+    CHECK(baked.pixelColor(40, 60) == QColor(Qt::white));
+    CHECK(baked.pixelColor(80, 60) == QColor(Qt::white));
+
+    // 2. PinWindow click on "二次标注" enters Brush mode and maps widget logical coords accurately onto 2.0x DPR image
+    QImage pinImg(600, 320, QImage::Format_ARGB32_Premultiplied);
+    pinImg.fill(Qt::white);
+    pinImg.setDevicePixelRatio(2.0);
+
+    auto* pin = new PinWindow(pinImg, nullptr, QStringLiteral("auto"), QStringLiteral("close"));
+    pin->setAttribute(Qt::WA_DontShowOnScreen, true);
+    if (pin->hoverBar()) {
+        pin->hoverBar()->setAttribute(Qt::WA_DontShowOnScreen, true);
+    }
+    pin->show();
+    QCoreApplication::processEvents();
+    CHECK(pin->width() == 300 && pin->height() == 160);
+    CHECK(pin->hoverBar() != nullptr && pin->hoverBar()->isWindow());
+
+    // Hover bar must position strictly outside the pin image geometry when hovered
+    QEnterEvent enterEv(QPointF(10.0, 10.0), QPointF(10.0, 10.0), pin->mapToGlobal(QPoint(10, 10)));
+    QCoreApplication::sendEvent(pin, &enterEv);
+    QCoreApplication::processEvents();
+    CHECK(pin->hoverBar()->isVisible());
+    CHECK(!pin->hoverBar()->geometry().intersects(pin->geometry()));
+
+    QToolButton* brushToggleBtn = nullptr;
+    for (QToolButton* b : pin->hoverBar()->findChildren<QToolButton*>()) {
+        if (b->toolTip().contains(QStringLiteral("二次标注"))) {
+            brushToggleBtn = b;
+            break;
+        }
+    }
+    CHECK(brushToggleBtn != nullptr);
+    brushToggleBtn->click();
+    QCoreApplication::processEvents();
+
+    const QPointF pStart(20.0, 80.0);
+    const QPointF pEnd(80.0, 80.0);
+    QMouseEvent press(QEvent::MouseButtonPress, pStart, pin->mapToGlobal(pStart.toPoint()),
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent move(QEvent::MouseMove, pEnd, pin->mapToGlobal(pEnd.toPoint()),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, pEnd, pin->mapToGlobal(pEnd.toPoint()),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(pin, &press);
+    QCoreApplication::sendEvent(pin, &move);
+    QCoreApplication::sendEvent(pin, &release);
+    QCoreApplication::processEvents();
+
+    const QImage drawn = pin->bakedOrientedImage();
+    int hitOnTargetY = 0;
+    int hitOnWrong1xY = 0;
+    for (int x = 50; x <= 150; ++x) {
+        for (int y = 152; y <= 168; ++y) {
+            const QColor c = drawn.pixelColor(x, y);
+            if (c.red() > 180 && c.green() < 120) ++hitOnTargetY;
+        }
+        for (int y = 74; y <= 86; ++y) {
+            const QColor c = drawn.pixelColor(x, y);
+            if (c.red() > 180 && c.green() < 120) ++hitOnWrong1xY;
+        }
+    }
+    CHECK(hitOnTargetY > 20);
+    CHECK(hitOnWrong1xY == 0);
+
+    // 3. Overlay translation toggle view on PinWindow
+    QImage trImg(pinImg.size(), QImage::Format_ARGB32_Premultiplied);
+    trImg.fill(QColor(220, 235, 255));
+    trImg.setDevicePixelRatio(2.0);
+    pin->setOverlayTranslationResult(trImg, QStringLiteral("测试译文"));
+    CHECK(pin->bakedOrientedImage().pixelColor(10, 10) == QColor(220, 235, 255));
+    pin->toggleOverlayTranslationView();
+    CHECK(pin->bakedOrientedImage().pixelColor(10, 10) == QColor(Qt::white));
+
+    pin->close();
+    QCoreApplication::processEvents();
+    std::printf("[PASS] testHighDpiAnnotationAndPinBrush\n");
+}
+
+void testToolbarContentSizedStyleBar() {
+    CaptureToolbar tb(CaptureToolbar::Mode::Capture);
+    QWidget* mainPanel = tb.mainPanel();
+    QWidget* stylePanel = tb.stylePanel();
+    CHECK(mainPanel != nullptr && stylePanel != nullptr && mainPanel != stylePanel);
+    CHECK(stylePanel->isHidden());
+
+    tb.setActiveTool(ToolType::Mosaic);
+    QCoreApplication::processEvents();
+    CHECK(!stylePanel->isHidden());
+    CHECK(stylePanel->sizeHint().width() < mainPanel->sizeHint().width());
+
+    tb.setActiveTool(ToolType::Rect);
+    QCoreApplication::processEvents();
+    CHECK(!stylePanel->isHidden());
+    CHECK(stylePanel->sizeHint().width() < mainPanel->sizeHint().width());
+
+    tb.setActiveTool(ToolType::Select);
+    QCoreApplication::processEvents();
+    CHECK(stylePanel->isHidden());
+    std::printf("[PASS] testToolbarContentSizedStyleBar\n");
+}
+
+void testWindowDetectorRectStack() {
+    UiaElementCache emptyUia;
+    std::vector<DetectedRect> wins;
+    wins.push_back({QRect(0, 0, 1920, 1080), 100, 0, false});
+    wins.push_back({QRect(100, 100, 600, 400), 101, 0, true});
+    wins.push_back({QRect(110, 110, 400, 36), 102, 0, true});
+    wins.push_back({QRect(111, 111, 399, 35), 103, 0, true});  // Near-identical duplicate within <= 1px
+    wins.push_back({QRect(120, 118, 18, 18), 104, 0, true});
+    wins.push_back({QRect(126, 124, 4, 4), 105, 0, true});     // Tiny 4x4 Snipaste-level element
+
+    const QPoint pt(127, 125);
+    const std::vector<QRect> stack = hitTestRectStack(pt, wins, emptyUia);
+    CHECK(stack.size() == 5);
+    CHECK(stack[0] == QRect(126, 124, 4, 4));
+    CHECK(stack[1] == QRect(120, 118, 18, 18));
+    CHECK(stack[2].width() >= 399 && stack[2].height() >= 35);
+    CHECK(stack[3] == QRect(100, 100, 600, 400));
+    CHECK(stack[4] == QRect(0, 0, 1920, 1080));
+    CHECK(hitTestBestRect(pt, wins, emptyUia) == QRect(126, 124, 4, 4));
+    std::printf("[PASS] testWindowDetectorRectStack\n");
+}
+
+void testTranslatorAdvancedParams() {
+    // 1. Gemini 3.8 Flash: Base URL completion, thinkingLevel, topP, maxTokens, systemPrompt, userPrompt, deep-merged extraBody, extraHeaders
+    TranslateConfig gemCfg;
+    gemCfg.provider = QStringLiteral("gemini");
+    gemCfg.apiUrl = QStringLiteral("https://generativelanguage.googleapis.com/v1beta");
+    gemCfg.apiKey = QStringLiteral("AIzaGem3Test");
+    gemCfg.model = QStringLiteral("gemini-3.8-flash");
+    gemCfg.targetLang = QStringLiteral("en");
+    gemCfg.temperature = 0.0;
+    gemCfg.topP = 0.85;
+    gemCfg.maxTokens = 2048;
+    gemCfg.thinkingLevel = QStringLiteral("low");
+    gemCfg.systemPrompt = QStringLiteral("You are a native {{to}} translator.");
+    gemCfg.userPrompt = QStringLiteral("Translate to {{to}}:\n\n{{text}}");
+    gemCfg.extraBody = QStringLiteral(R"({
+      "generationConfig": {
+        "maxOutputTokens": 4096,
+        "thinkingConfig": {
+          "thinkingLevel": "medium"
+        }
+      }
+    })");
+    gemCfg.extraHeaders = QStringLiteral("X-Custom-Trace: trace-001");
+
+    const BuiltHttpRequest gemReq = translator_util::buildTranslateRequest(gemCfg, QStringLiteral("你好"));
+    CHECK(gemReq.error.isEmpty());
+    CHECK(gemReq.url == QStringLiteral("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"));
+    bool hasCustomHdr = false;
+    for (const auto& kv : gemReq.headers) {
+        if (kv.first == QLatin1String("X-Custom-Trace") && kv.second == QLatin1String("trace-001")) {
+            hasCustomHdr = true;
+        }
+    }
+    CHECK(hasCustomHdr);
+    const QJsonObject gemObj = QJsonDocument::fromJson(gemReq.body).object();
+    const QString sysText = gemObj.value(QStringLiteral("system_instruction")).toObject()
+                                .value(QStringLiteral("parts")).toArray().at(0).toObject()
+                                .value(QStringLiteral("text")).toString();
+    CHECK(sysText == QLatin1String("You are a native English translator."));
+    const QString usrText = gemObj.value(QStringLiteral("contents")).toArray().at(0).toObject()
+                                .value(QStringLiteral("parts")).toArray().at(0).toObject()
+                                .value(QStringLiteral("text")).toString();
+    CHECK(usrText == QStringLiteral("Translate to English:\n\n你好"));
+    const QJsonObject genCfg = gemObj.value(QStringLiteral("generationConfig")).toObject();
+    CHECK(std::abs(genCfg.value(QStringLiteral("temperature")).toDouble() - 0.0) < 1e-6);
+    CHECK(std::abs(genCfg.value(QStringLiteral("topP")).toDouble() - 0.85) < 1e-6);
+    CHECK(genCfg.value(QStringLiteral("maxOutputTokens")).toInt() == 4096);
+    CHECK(genCfg.value(QStringLiteral("thinkingConfig")).toObject().value(QStringLiteral("thinkingLevel")).toString() ==
+          QLatin1String("medium"));
+
+    // 2. Invalid extraBody JSON produces clear error
+    gemCfg.extraBody = QStringLiteral("{invalid-json");
+    const BuiltHttpRequest badBody = translator_util::buildTranslateRequest(gemCfg, QStringLiteral("你好"));
+    CHECK(!badBody.error.isEmpty());
+
+    // 3. OpenRouter Base URL auto-completion + reasoning_effort
+    TranslateConfig orCfg;
+    orCfg.provider = QStringLiteral("openrouter");
+    orCfg.apiUrl = QStringLiteral("https://openrouter.ai/api/v1");
+    orCfg.apiKey = QStringLiteral("sk-or-test");
+    orCfg.thinkingLevel = QStringLiteral("medium");
+    orCfg.maxTokens = 1024;
+    const BuiltHttpRequest orReq = translator_util::buildTranslateRequest(orCfg, QStringLiteral("Hello"));
+    CHECK(orReq.error.isEmpty());
+    CHECK(orReq.url == QStringLiteral("https://openrouter.ai/api/v1/chat/completions"));
+    const QJsonObject orBody = QJsonDocument::fromJson(orReq.body).object();
+    CHECK(orBody.value(QStringLiteral("reasoning_effort")).toString() == QLatin1String("medium"));
+    CHECK(orBody.value(QStringLiteral("max_tokens")).toInt() == 1024);
+
+    // 4. Claude Base URL auto-completion + thinking budget & max_tokens > budget_tokens guard
+    TranslateConfig clCfg;
+    clCfg.provider = QStringLiteral("claude");
+    clCfg.apiUrl = QStringLiteral("https://api.anthropic.com");
+    clCfg.apiKey = QStringLiteral("sk-ant-test");
+    clCfg.thinkingLevel = QStringLiteral("high");
+    clCfg.temperature = 0.3;
+    clCfg.topP = 0.9;
+    clCfg.maxTokens = 2048;
+    const BuiltHttpRequest clReq = translator_util::buildTranslateRequest(clCfg, QStringLiteral("Hello"));
+    CHECK(clReq.error.isEmpty());
+    CHECK(clReq.url == QStringLiteral("https://api.anthropic.com/v1/messages"));
+    const QJsonObject clBody = QJsonDocument::fromJson(clReq.body).object();
+    const int clBudget = clBody.value(QStringLiteral("thinking")).toObject().value(QStringLiteral("budget_tokens")).toInt();
+    CHECK(clBudget == 8192);
+    CHECK(clBody.value(QStringLiteral("max_tokens")).toInt() >= clBudget + 2048);
+    CHECK(!clBody.contains(QStringLiteral("temperature")));
+    CHECK(!clBody.contains(QStringLiteral("top_p")));
+
+    std::printf("[PASS] testTranslatorAdvancedParams\n");
+}
+
+void testInSelectionTranslateAndExternalPinHoverBar() {
+    MonitorSnapshot snap;
+    snap.image = QImage(600, 400, QImage::Format_ARGB32_Premultiplied);
+    snap.image.fill(QColor(245, 246, 250));
+    snap.physicalRect = QRect(0, 0, 600, 400);
+    snap.logicalRect = QRect(0, 0, 600, 400);
+    snap.dpr = 1.0;
+
+    std::vector<DetectedRect> wins;
+    UiaElementCache uiaCache;
+    TranslateConfig tCfg;
+    tCfg.provider = QStringLiteral("google_free");
+    tCfg.targetLang = QStringLiteral("zh-CN");
+
+    CaptureOverlay ov(
+        snap, &wins, &uiaCache, nullptr, QStringLiteral("auto"),
+        CaptureOverlay::Intent::Normal, 0, QStringLiteral("overlay"), nullptr, tCfg);
+    ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+    ov.show();
+    QCoreApplication::processEvents();
+
+    // Drag selection (40, 40) -> (340, 220)
+    const QPointF p1(40.0, 40.0);
+    const QPointF p2(340.0, 220.0);
+    QMouseEvent mPress(QEvent::MouseButtonPress, p1, ov.mapToGlobal(p1.toPoint()),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mMove(QEvent::MouseMove, p2, ov.mapToGlobal(p2.toPoint()),
+                      Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mRel(QEvent::MouseButtonRelease, p2, ov.mapToGlobal(p2.toPoint()),
+                     Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &mPress);
+    QCoreApplication::sendEvent(&ov, &mMove);
+    QCoreApplication::sendEvent(&ov, &mRel);
+    QCoreApplication::processEvents();
+    CHECK(ov.hasSelection());
+
+    // Pressing T keeps CaptureOverlay open and positions SelectionTranslateBar outside the selection
+    QKeyEvent pressT(QEvent::KeyPress, Qt::Key_T, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &pressT);
+    QCoreApplication::processEvents();
+    CHECK(ov.isVisible());
+    CHECK(ov.isSelectionTranslateActive());
+    CHECK(ov.translateBar() != nullptr && ov.translateBar()->isVisible());
+    const QRect selRect(40, 40, 300, 180);
+    CHECK(!ov.translateBar()->geometry().intersects(selRect));
+
+    // Pressing Esc exits translation mode back to selection toolbar without closing overlay
+    QKeyEvent pressEsc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &pressEsc);
+    QCoreApplication::processEvents();
+    CHECK(!ov.isSelectionTranslateActive());
+    CHECK(ov.isVisible());
+    CHECK(ov.toolbar() != nullptr && ov.toolbar()->isVisible());
+
+    ov.close();
+    QCoreApplication::processEvents();
+    std::printf("[PASS] testInSelectionTranslateAndExternalPinHoverBar\n");
+}
+
+void testNumberBadgeAndVisualPreview() {
+    AnnotationModel model;
+    auto pushBadge = [&](const QPointF& pt, int num, const QColor& col) {
+        AnnotationItem item;
+        item.type = ToolType::NumberBadge;
+        item.style.color = col;
+        item.style.strokeWidth = 4;
+        item.start = pt;
+        item.badgeNumber = num;
+        model.push(item);
+    };
+    pushBadge(QPointF(68, 60), 1, QColor(255, 59, 48));
+    pushBadge(QPointF(128, 130), 10, QColor(48, 209, 88));
+    pushBadge(QPointF(255, 60), 2, QColor(10, 132, 255));
+    pushBadge(QPointF(315, 130), 25, QColor(255, 214, 10));
+
+    const QRectF rSingle = boundingRectOf(model.items()[0]);
+    const QRectF rDouble = boundingRectOf(model.items()[1]);
+    CHECK(std::abs(rSingle.width() - rSingle.height()) < 1e-3);
+    CHECK(rDouble.width() > rDouble.height());
+    CHECK(model.hitTest(QPointF(rDouble.left() + 3.0, rDouble.center().y()), 2.0) == 1);
+
+    QImage canvas(400, 190, QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter bg(&canvas);
+        bg.fillRect(0, 0, 200, 190, QColor(242, 244, 248));
+        bg.fillRect(200, 0, 200, 190, QColor(22, 24, 32));
+    }
+    const QImage baked = model.bake(canvas);
+    CHECK(baked.size() == canvas.size());
+    CHECK(baked.pixelColor(68, 60) != QColor(242, 244, 248));
+
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    if (!dumpDir.isEmpty()) {
+        QDir().mkpath(dumpDir);
+        CHECK(baked.save(QDir(dumpDir).filePath(QStringLiteral("number_badge_preview.png"))));
+    }
+    std::printf("[PASS] testNumberBadgeAndVisualPreview\n");
+}
+
+void testOcrSmallDarkAndMultilingual() {
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("口 Settings"), QStringLiteral("zh-CN")));
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("Download 下载"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("偏好设置"), QStringLiteral("zh-CN")));
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("偏好设置"), QStringLiteral("en")));
+
+    QVector<OcrQtLine> zhLines(1);
+    zhLines[0].text = QStringLiteral("屏幕截图偏好设置");
+    zhLines[0].rect = QRectF(10, 10, 180, 28);
+    CHECK(overlay_translator::suggestFallbackTargetLang(zhLines, QStringLiteral("zh-CN")) == QLatin1String("en"));
+
+    QVector<OcrQtLine> numLines(1);
+    numLines[0].text = QStringLiteral("2026-12-03");
+    numLines[0].rect = QRectF(10, 10, 120, 24);
+    CHECK(overlay_translator::suggestFallbackTargetLang(numLines, QStringLiteral("zh-CN")).isEmpty());
+
+    const auto langs = win_ocr::listAvailableLanguages();
+    if (langs.size() > 1) {
+        OcrService ocr;
+        auto runSync = [&](const QImage& img) -> OcrQtResult {
+            OcrQtResult captured;
+            QEventLoop loop;
+            const quint64 wantId = ocr.recognizeAsync(img, QStringLiteral("auto"));
+            const QMetaObject::Connection conn = QObject::connect(
+                &ocr, &OcrService::ocrFinished, &loop,
+                [&](quint64 id, const OcrQtResult& res) {
+                    if (id == wantId) {
+                        captured = res;
+                        loop.quit();
+                    }
+                });
+            QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+            loop.exec();
+            QObject::disconnect(conn);
+            return captured;
+        };
+
+        // 1. Small tight light crop (tests adaptive upscaling + edge padding)
+        QImage smallLight(156, 30, QImage::Format_ARGB32_Premultiplied);
+        smallLight.fill(QColor(246, 247, 250));
+        {
+            QPainter p(&smallLight);
+            p.setPen(QColor(24, 26, 32));
+            QFont f(QStringLiteral("Segoe UI"));
+            f.setPixelSize(14);
+            f.setWeight(QFont::DemiBold);
+            p.setFont(f);
+            p.drawText(smallLight.rect(), Qt::AlignCenter, QStringLiteral("Save Capture"));
+        }
+        const OcrQtResult smallRes = runSync(smallLight);
+        CHECK(smallRes.error.isEmpty());
+        CHECK(smallRes.fullText.contains(QStringLiteral("Save"), Qt::CaseInsensitive) ||
+              smallRes.fullText.contains(QStringLiteral("Capture"), Qt::CaseInsensitive));
+
+        // 2. Dark-mode crop (tests dark-background auto inversion + English/multi-lang scoring)
+        QImage darkImg(280, 48, QImage::Format_ARGB32_Premultiplied);
+        darkImg.fill(QColor(30, 32, 40));
+        {
+            QPainter p(&darkImg);
+            p.setPen(QColor(235, 240, 248));
+            QFont f(QStringLiteral("Microsoft YaHei UI"));
+            f.setPixelSize(16);
+            p.setFont(f);
+            p.drawText(darkImg.rect(), Qt::AlignCenter, QStringLiteral("Capture Tool"));
+        }
+        const OcrQtResult darkRes = runSync(darkImg);
+        CHECK(darkRes.error.isEmpty());
+        CHECK(darkRes.fullText.contains(QStringLiteral("Capture"), Qt::CaseInsensitive) ||
+              darkRes.fullText.contains(QStringLiteral("Tool"), Qt::CaseInsensitive));
+    }
+
+    std::printf("[PASS] testOcrSmallDarkAndMultilingual\n");
+}
+
+void testTranslatePopupAndSaveDirDialog() {
+    TranslatePopup popup(nullptr);
+    CHECK(popup.width() >= 580 && popup.height() >= 480);
+    CHECK(popup.minimumWidth() >= 420 && popup.minimumHeight() >= 340);
+    const QList<QPlainTextEdit*> edits = popup.findChildren<QPlainTextEdit*>();
+    CHECK(edits.size() == 2);
+    CHECK(edits[0]->maximumHeight() > 1000);
+    auto* combo = popup.findChild<QComboBox*>();
+    CHECK(combo != nullptr && combo->view() != nullptr);
+    CHECK(combo->view()->window()->objectName() == QLatin1String("WhitePinComboPopup"));
+    CHECK(combo->view()->window()->windowFlags() & Qt::FramelessWindowHint);
+
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    if (!dumpDir.isEmpty()) {
+        QDir().mkpath(dumpDir);
+        popup.setAttribute(Qt::WA_DontShowOnScreen, true);
+        edits[0]->setPlainText(QStringLiteral("Clean screenshots & scroll capture for Windows."));
+        edits[1]->setPlainText(QStringLiteral("面向 Windows 的轻量截图与滚动长截图工具。"));
+        popup.show();
+        QCoreApplication::processEvents();
+        QImage bg(popup.size(), QImage::Format_ARGB32_Premultiplied);
+        bg.fill(QColor(16, 18, 24));
+        QPainter pv(&bg);
+        pv.drawPixmap(0, 0, popup.grab());
+        pv.end();
+        CHECK(bg.save(QDir(dumpDir).filePath(QStringLiteral("translate_popup_preview.png"))));
+        popup.hide();
+    }
+
+    QFileDialog* dirDlg = SettingsDialog::createSaveDirDialog(nullptr, QDir::tempPath());
+    CHECK(dirDlg != nullptr);
+    CHECK(dirDlg->fileMode() == QFileDialog::Directory);
+    CHECK(!dirDlg->testOption(QFileDialog::ShowDirsOnly));
+    const QString filtersJoined = dirDlg->nameFilters().join(QLatin1Char('|'));
+    CHECK(filtersJoined.contains(QStringLiteral("*.mp4")) && filtersJoined.contains(QStringLiteral("*.gif")));
+    delete dirDlg;
+
+    std::printf("[PASS] testTranslatePopupAndSaveDirDialog\n");
+}
+
+void testUpdaterAndDialog() {
+    // 1. Semantic version comparison
+    CHECK(!updater_util::currentVersion().isEmpty());
+    CHECK(updater_util::isNewerVersion(QStringLiteral("1.1.0"), QStringLiteral("1.0.0")));
+    CHECK(updater_util::isNewerVersion(QStringLiteral("v1.2.0"), QStringLiteral("1.1.0")));
+    CHECK(updater_util::isNewerVersion(QStringLiteral("1.10.0"), QStringLiteral("1.2.0")));
+    CHECK(!updater_util::isNewerVersion(QStringLiteral("v1.1.0"), QStringLiteral("1.1.0")));
+    CHECK(!updater_util::isNewerVersion(QStringLiteral("1.0.9"), QStringLiteral("1.1.0")));
+    CHECK(updater_util::isNewerVersion(QStringLiteral("2.0.0-beta.1"), QStringLiteral("1.9.9")));
+
+    // 2. Clean release-notes extraction (marker & raw markdown fallback)
+    const QString markedBody = QStringLiteral(
+        "Header noise\n"
+        "<!-- WHITEPIN_CHANGELOG_START -->\n"
+        "### 本次更新内容\n"
+        "- **图标重绘**：匹配 WhiteSee 风格\n"
+        "- 支持 macOS 原生录屏与 OCR\n"
+        "<!-- WHITEPIN_CHANGELOG_END -->\n\n"
+        "### 下载地址\n| 平台 | 文件 |\n| --- | --- |\n| Windows | WhitePin.zip |\n");
+    const QString extractedMarked = updater_util::extractCleanReleaseNotes(markedBody);
+    CHECK(extractedMarked.contains(QStringLiteral("图标重绘：匹配 WhiteSee 风格")));
+    CHECK(!extractedMarked.contains(QStringLiteral("WHITEPIN_CHANGELOG")));
+    CHECK(!extractedMarked.contains(QStringLiteral("| Windows |")));
+
+    const QString rawFallbackBody = QStringLiteral(
+        "## WhitePin v1.2.0\n"
+        "<p>修复若干问题。</p>\n"
+        "• 新增自定义快捷方式\n\n"
+        "## Downloads\n"
+        "| OS | Asset |\n"
+        "| --- | --- |\n"
+        "| macOS | WhitePin.dmg |\n");
+    const QString extractedFallback = updater_util::extractCleanReleaseNotes(rawFallbackBody);
+    CHECK(extractedFallback.contains(QStringLiteral("修复若干问题。")));
+    CHECK(extractedFallback.contains(QStringLiteral("新增自定义快捷方式")));
+    CHECK(!extractedFallback.contains(QStringLiteral("<p>")));
+    CHECK(!extractedFallback.contains(QStringLiteral("| macOS |")));
+
+    // 3. GitHub Releases JSON parser
+    const QByteArray sampleJson = R"({
+        "tag_name": "v1.2.0",
+        "html_url": "https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.0",
+        "body": "<!-- WHITEPIN_CHANGELOG_START -->\n• 修复问题并优化性能\n<!-- WHITEPIN_CHANGELOG_END -->",
+        "assets": [
+            {"name": "WhitePin-v1.2.0-win64-portable.zip", "browser_download_url": "https://example.com/WhitePin.zip"},
+            {"name": "WhitePin-v1.2.0-macos.dmg", "browser_download_url": "https://example.com/WhitePin.dmg"}
+        ]
+    })";
+    const UpdateInfo parsed = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.0"));
+    CHECK(parsed.error.isEmpty());
+    CHECK(parsed.latestVersion == QStringLiteral("1.2.0"));
+    CHECK(parsed.hasUpdate);
+    CHECK(parsed.releaseNotes.contains(QStringLiteral("修复问题并优化性能")));
+#ifdef Q_OS_MACOS
+    CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-macos.dmg"));
+#else
+    CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-win64-portable.zip"));
+#endif
+
+    // 4. UpdateDialog states + SettingsDialog Page 4 bidirectional toggle sync
+    UpdateDialog updDlg(true, false);
+    updDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    updDlg.setWhatsNewState(QStringLiteral("1.1.0"), updater_util::currentReleaseNotes());
+    CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
+    CHECK(updDlg.notesText().contains(QStringLiteral("WhiteSee")));
+    CHECK(updDlg.autoCheckChecked());
+    CHECK(!updDlg.suppressPromptsChecked());
+
+    int autoSignals = 0;
+    int muteSignals = 0;
+    QString ignoredVer;
+    QObject::connect(&updDlg, &UpdateDialog::autoCheckChanged, &updDlg, [&](bool) { ++autoSignals; });
+    QObject::connect(&updDlg, &UpdateDialog::suppressPromptsChanged, &updDlg, [&](bool) { ++muteSignals; });
+    QObject::connect(&updDlg, &UpdateDialog::ignoreVersionRequested, &updDlg, [&](const QString& v) { ignoredVer = v; });
+
+    updDlg.syncUpdatePreferences(false, true);
+    CHECK(autoSignals == 0 && muteSignals == 0);  // QSignalBlocker prevents loop
+    CHECK(!updDlg.autoCheckChecked());
+    CHECK(updDlg.suppressPromptsChecked());
+
+    updDlg.syncUpdatePreferences(true, false);
+    updDlg.setCheckResult(parsed);
+    CHECK(updDlg.mode() == UpdateDialog::Mode::UpdateAvailable);
+    CHECK(updDlg.titleText().contains(QStringLiteral("1.2.0")));
+    CHECK(updDlg.primaryButtonText() == QStringLiteral("下载更新"));
+    const QList<MacSwitch*> updSwitches = updDlg.findChildren<MacSwitch*>();
+    CHECK(updSwitches.size() == 2);
+    updSwitches[1]->setChecked(true);
+    CHECK(muteSignals == 1);
+    updSwitches[1]->setChecked(false);
+
+    AppSettings st = defaultAppSettings();
+    st.autoCheckUpdates = true;
+    st.suppressUpdatePrompts = false;
+    st.ignoredUpdateVersion = QStringLiteral("1.1.9");
+    st.lastSeenVersion = QStringLiteral("1.1.0");
+    SettingsDialog sd(st);
+    sd.setAttribute(Qt::WA_DontShowOnScreen, true);
+    sd.show();
+    auto* side = sd.findChild<QListWidget*>(QStringLiteral("MacSidebar"));
+    CHECK(side != nullptr && side->count() == 4);
+    side->setCurrentRow(3);
+    QCoreApplication::processEvents();
+    const AppSettings outSt = sd.currentSettings();
+    CHECK(outSt.autoCheckUpdates);
+    CHECK(!outSt.suppressUpdatePrompts);
+    CHECK(outSt.ignoredUpdateVersion == QStringLiteral("1.1.9"));
+    CHECK(outSt.lastSeenVersion == QStringLiteral("1.1.0"));
+
+    // Verify no overlap on Settings Page 4 & MacPermissionDialog smoke
+    verifyCardRowsNoOverlap(&sd, sd.findChildren<QFrame*>());
+    MacPermissionDialog permDlg;
+    permDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    permDlg.refreshStatus();
+
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    if (!dumpDir.isEmpty()) {
+        QDir().mkpath(dumpDir);
+        updDlg.show();
+        QCoreApplication::processEvents();
+        CHECK(updDlg.grab().save(QDir(dumpDir).filePath(QStringLiteral("update_dialog_preview.png"))));
+        updDlg.hide();
+
+        QCoreApplication::processEvents();
+        CHECK(sd.grab().save(QDir(dumpDir).filePath(QStringLiteral("settings_page_3.png"))));
+    }
+    sd.hide();
+
+    std::printf("[PASS] testUpdaterAndDialog\n");
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+    if (auto* st = QStyleFactory::create(QStringLiteral("Fusion"))) {
+        app.setStyle(st);
+    }
+    theme::applyDarkFusionPalette(app);
+
+    testAnnotationModel();
+    testColorUtils();
+    testOcrPostProcess();
+    testCardRenderer();
+    testHotkeyParser();
+    testWinOcrSmoke();
+    testScrollStitcher();
+    testGifEncoder();
+    testMp4Encoder();
+    testTranslatorProviders();
+    testScrollStitcherSplitPane();
+    testGeminiAndGoogleFreeTranslator();
+    testRoundedCornersAndUiSmoke();
+    testTranslatorPresetsAndPrompts();
+    testOverlayTranslator();
+    testHighDpiAnnotationAndPinBrush();
+    testToolbarContentSizedStyleBar();
+    testWindowDetectorRectStack();
+    testTranslatorAdvancedParams();
+    testInSelectionTranslateAndExternalPinHoverBar();
+    testNumberBadgeAndVisualPreview();
+    testOcrSmallDarkAndMultilingual();
+    testTranslatePopupAndSaveDirDialog();
+    testUpdaterAndDialog();
+
+    std::printf("ALL 24 WHITEPIN TEST SUITES PASSED.\n");
+    std::fflush(stdout);
+    return 0;
+}

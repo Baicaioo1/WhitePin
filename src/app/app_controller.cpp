@@ -1,0 +1,632 @@
+#include "app/app_controller.h"
+
+#include "app/tray_manager.h"
+#include "app/updater.h"
+#include "capture/capture_controller.h"
+#include "ocr/ocr_worker.h"
+#include "pin/card_renderer.h"
+#include "pin/pin_manager.h"
+#include "pin/pin_window.h"
+#include "platform/platform_permissions.h"
+#include "platform/win_hotkey.h"
+#include "record/record_session.h"
+#include "scroll/scroll_capture_session.h"
+#include "translate/overlay_translator.h"
+#include "translate/translate_popup.h"
+#include "translate/translator.h"
+#include "ui/mac_permission_dialog.h"
+#include "ui/settings_dialog.h"
+#include "ui/update_dialog.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QCursor>
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMimeData>
+#include <QTimer>
+#include <algorithm>
+
+AppController::AppController(QObject* parent) : QObject(parent) {
+    m_ocrService = new OcrService(this);
+    m_translateService = new TranslateService(this);
+    m_updateService = new UpdateService(this);
+    m_hotkeyMgr = new WinHotkeyManager(this);
+    m_captureMgr = new CaptureController(m_ocrService, m_translateService, this);
+    m_pinMgr = new PinManager(m_ocrService, this);
+    m_trayMgr = new TrayManager(this);
+
+    connect(m_captureMgr, &CaptureController::captureCopied, this, [this](const QImage& img) {
+        m_lastCapturedImage = img;
+    });
+    connect(m_captureMgr, &CaptureController::capturePinned, this,
+            [this](const QImage& img, const QPoint& pos, double dpr) {
+                m_lastCapturedImage = img;
+                m_pinMgr->pinImage(img, pos, dpr);
+            });
+    connect(m_captureMgr, &CaptureController::captureSaved, this, [this](const QString&, const QImage& img) {
+        m_lastCapturedImage = img;
+    });
+    connect(m_captureMgr, &CaptureController::scrollCaptureRequested, this, &AppController::startScrollSession);
+    connect(m_captureMgr, &CaptureController::recordRequested, this,
+            [this](const QRect& phys, const QRect& log, double) {
+                startRecordSession(phys, log);
+            });
+    connect(m_captureMgr, &CaptureController::cornerRadiusChanged, this, [this](int r) {
+        m_settings.captureCornerRadius = std::clamp(r, 0, 48);
+        saveAppSettings(m_settings);
+        if (m_settingsDlg) {
+            m_settingsDlg->setSettings(m_settings);
+        }
+    });
+    connect(m_captureMgr, &CaptureController::translateImageRequested, this, &AppController::handleTranslateImage);
+    connect(m_captureMgr, &CaptureController::translateTextRequested, this, &AppController::handleTranslateText);
+
+    connect(m_pinMgr, &PinManager::translateTextRequested, this, &AppController::handleTranslateText);
+    connect(m_pinMgr, &PinManager::translateImageRequested, this, &AppController::handleTranslateImage);
+    connect(m_pinMgr, &PinManager::translateOverlayRequested, this,
+            [this](PinWindow* pin, const QImage& img) {
+                handleTranslateOverlay(img, QPoint(), img.devicePixelRatio(), pin);
+            });
+
+    connect(m_ocrService, &OcrService::ocrFinished, this, [this](quint64 reqId, const OcrQtResult& res) {
+        if (m_pendingOverlayOcr.contains(reqId)) {
+            PendingOverlayTransJob job = m_pendingOverlayOcr.take(reqId);
+            if (!job.pin) return;
+            if (!res.error.isEmpty()) {
+                job.pin->setOverlayTranslating(false, res.error);
+                return;
+            }
+            if (res.lines.isEmpty()) {
+                job.pin->setOverlayTranslating(false, QStringLiteral("未检测到可翻译的文字"));
+                return;
+            }
+            job.allLines = res.lines;
+            TranslateConfig effectiveCfg = TranslateConfig::fromSettings(m_settings);
+            job.lines = overlay_translator::filterTranslatableLines(res.lines, effectiveCfg.targetLang);
+            if (job.lines.isEmpty()) {
+                const QString altLang = overlay_translator::suggestFallbackTargetLang(
+                    res.lines, effectiveCfg.targetLang);
+                if (!altLang.isEmpty()) {
+                    effectiveCfg.targetLang = altLang;
+                    job.lines = overlay_translator::filterTranslatableLines(res.lines, altLang);
+                }
+            }
+            if (job.lines.isEmpty()) {
+                job.pin->setOverlayTranslating(false, QStringLiteral("未检测到需要翻译的文字"));
+                return;
+            }
+            const bool useMarkers = translator_util::isLlmProvider(effectiveCfg.provider);
+            const QString packed = overlay_translator::packOcrLinesForTranslation(job.lines, useMarkers);
+            job.pin->setOverlayTranslating(true, QStringLiteral("正在覆盖翻译 (%1 行)...").arg(job.lines.size()));
+            const quint64 transId = m_translateService->translateAsync(effectiveCfg, packed);
+            m_pendingOverlayTrans.insert(transId, std::move(job));
+            return;
+        }
+
+        if (reqId != m_pendingTransOcrReq || m_pendingTransOcrReq == 0) return;
+        m_pendingTransOcrReq = 0;
+
+        TranslatePopup* popup = ensureTranslatePopup();
+        if (!res.error.isEmpty()) {
+            popup->setOcrError(res.error);
+            return;
+        }
+        if (res.fullText.trimmed().isEmpty()) {
+            popup->setOcrError(QStringLiteral("未在图中识别到可翻译的文字"));
+            return;
+        }
+        popup->showAndTranslate(res.fullText, TranslateConfig::fromSettings(m_settings), m_pendingTransAnchor);
+    });
+
+    connect(m_translateService, &TranslateService::translateFinished, this,
+            [this](quint64 reqId, const TranslateResult& res) {
+                if (!m_pendingOverlayTrans.contains(reqId)) return;
+                PendingOverlayTransJob job = m_pendingOverlayTrans.take(reqId);
+                if (!job.pin) return;
+                if (!res.error.isEmpty()) {
+                    job.pin->setOverlayTranslating(false, QStringLiteral("翻译失败：%1").arg(res.error));
+                    return;
+                }
+                const QStringList transLines = overlay_translator::unpackTranslatedLines(res.translatedText, job.lines.size());
+                const QImage rendered = overlay_translator::renderTranslatedOverlayImage(
+                    job.baseImage, job.lines, transLines, job.allLines);
+                job.pin->setOverlayTranslationResult(rendered, res.translatedText);
+            });
+
+    connect(m_hotkeyMgr, &WinHotkeyManager::hotkeyTriggered, this, [this](const QString& actionId) {
+        if (actionId == QLatin1String("capture")) {
+            handleCapture();
+        } else if (actionId == QLatin1String("pin")) {
+            handlePin();
+        } else if (actionId == QLatin1String("togglePins")) {
+            m_pinMgr->toggleAllVisible();
+        } else if (actionId == QLatin1String("disableClickThrough")) {
+            m_pinMgr->disableAllClickThrough();
+        }
+    });
+
+    connect(m_trayMgr, &TrayManager::captureRequested, this, &AppController::handleCapture);
+    connect(m_trayMgr, &TrayManager::scrollCaptureRequested, this, &AppController::handleScrollStart);
+    connect(m_trayMgr, &TrayManager::recordRequested, this, &AppController::handleRecordStart);
+    connect(m_trayMgr, &TrayManager::translateClipboardRequested, this, &AppController::handleTranslateClipboard);
+    connect(m_trayMgr, &TrayManager::pinClipboardRequested, this, &AppController::handlePin);
+    connect(m_trayMgr, &TrayManager::toggleAllPinsRequested, m_pinMgr, &PinManager::toggleAllVisible);
+    connect(m_trayMgr, &TrayManager::disableClickThroughRequested, m_pinMgr, &PinManager::disableAllClickThrough);
+    connect(m_trayMgr, &TrayManager::closeAllPinsRequested, m_pinMgr, &PinManager::closeAll);
+    connect(m_trayMgr, &TrayManager::checkUpdatesRequested, this, &AppController::openUpdateDialogManual);
+    connect(m_trayMgr, &TrayManager::settingsRequested, this, &AppController::openSettings);
+    connect(m_trayMgr, &TrayManager::quitRequested, qApp, &QApplication::quit);
+
+    connect(m_updateService, &UpdateService::checkFinished, this, &AppController::onUpdateCheckFinished);
+    connect(m_updateService, &UpdateService::downloadProgress, this,
+            [this](quint64 reqId, qint64 received, qint64 total) {
+                if (reqId == m_pendingDownloadReq && m_updateDlg) {
+                    m_updateDlg->setDownloadProgress(received, total);
+                }
+            });
+    connect(m_updateService, &UpdateService::downloadFinished, this,
+            [this](quint64 reqId, const QString& path, const QString& err) {
+                if (reqId != m_pendingDownloadReq) return;
+                m_pendingDownloadReq = 0;
+                if (!m_updateDlg) return;
+                if (!err.isEmpty()) {
+                    m_updateDlg->setDownloadFailed(err);
+                } else {
+                    m_updateDlg->setDownloadReady(path);
+                }
+            });
+}
+
+AppController::~AppController() {
+    if (m_ocrService) {
+        m_ocrService->disconnect(this);
+    }
+    if (m_translateService) {
+        m_translateService->disconnect(this);
+    }
+    if (m_updateService) {
+        m_updateService->disconnect(this);
+    }
+    if (m_captureMgr) {
+        m_captureMgr->cancelCapture();
+    }
+    if (m_scrollSession) {
+        m_scrollSession->stopAndCancel();
+        delete m_scrollSession;
+        m_scrollSession = nullptr;
+    }
+    if (m_recordSession) {
+        m_recordSession->stopAndDiscard();
+        delete m_recordSession;
+        m_recordSession = nullptr;
+    }
+    if (m_settingsDlg) {
+        m_settingsDlg->disconnect(this);
+        delete m_settingsDlg;
+        m_settingsDlg = nullptr;
+    }
+    if (m_updateDlg) {
+        m_updateDlg->disconnect(this);
+        delete m_updateDlg;
+        m_updateDlg = nullptr;
+    }
+    if (m_permDlg) {
+        m_permDlg->disconnect(this);
+        delete m_permDlg;
+        m_permDlg = nullptr;
+    }
+    if (m_translatePopup) {
+        m_translatePopup->hide();
+        delete m_translatePopup;
+        m_translatePopup = nullptr;
+    }
+}
+
+void AppController::start() {
+    m_settings = loadAppSettings();
+    m_trayMgr->show();
+    applySettings(m_settings, true);
+
+    if (isMacPermissionFlowSupported() && !queryPlatformPermissions().screenRecording) {
+        QTimer::singleShot(450, this, &AppController::showMacPermissionsDialog);
+    }
+    QTimer::singleShot(2500, this, &AppController::runStartupUpdateFlow);
+}
+
+void AppController::applySettings(const AppSettings& s, bool showConflicts) {
+    m_settings = s;
+    saveAppSettings(m_settings);
+    m_pinMgr->updateSettings(s.saveDir, s.saveFormat, s.jpegQuality, s.pinDoubleClickAction, s.ocrLanguage);
+    m_trayMgr->updateLabels(s);
+    if (m_translatePopup) {
+        m_translatePopup->updateConfig(TranslateConfig::fromSettings(s));
+    }
+
+    m_hotkeyMgr->unregisterAll();
+    QStringList errors;
+    auto reg = [&](const QString& id, const QString& seq) {
+        QString err;
+        if (!m_hotkeyMgr->registerHotkey(id, seq, &err) && !err.isEmpty()) {
+            errors.push_back(err);
+        }
+    };
+    reg(QStringLiteral("capture"), s.hotkeyCapture);
+    reg(QStringLiteral("pin"), s.hotkeyPin);
+    reg(QStringLiteral("togglePins"), s.hotkeyTogglePins);
+    reg(QStringLiteral("disableClickThrough"), s.hotkeyDisableClickThrough);
+
+    if (showConflicts && !errors.isEmpty()) {
+        m_trayMgr->showMessage(QStringLiteral("WhitePin 快捷键冲突提醒"), errors.join(QLatin1Char('\n')), true);
+    }
+}
+
+void AppController::cancelActiveCaptureOrSession() {
+    if (m_captureMgr->isCapturing()) {
+        m_captureMgr->cancelCapture();
+    }
+    if (m_scrollSession) {
+        m_scrollSession->stopAndCancel();
+        m_scrollSession->deleteLater();
+        m_scrollSession = nullptr;
+    }
+    if (m_recordSession) {
+        m_recordSession->stopAndDiscard();
+        m_recordSession->deleteLater();
+        m_recordSession = nullptr;
+    }
+}
+
+void AppController::handleCapture() {
+    if (m_scrollSession || m_recordSession) {
+        cancelActiveCaptureOrSession();
+        return;
+    }
+    if (!ensureScreenRecordingPermissionOrGuide()) return;
+    m_captureMgr->startCapture(
+        m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
+        CaptureController::CaptureIntent::Normal, m_settings.captureCornerRadius,
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
+}
+
+void AppController::handleScrollStart() {
+    if (!ensureScreenRecordingPermissionOrGuide()) return;
+    cancelActiveCaptureOrSession();
+    m_captureMgr->startCapture(
+        m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
+        CaptureController::CaptureIntent::Scroll, m_settings.captureCornerRadius,
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
+}
+
+void AppController::handleRecordStart() {
+    if (!ensureScreenRecordingPermissionOrGuide()) return;
+    cancelActiveCaptureOrSession();
+    m_captureMgr->startCapture(
+        m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
+        CaptureController::CaptureIntent::Record, m_settings.captureCornerRadius,
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
+}
+
+void AppController::handlePin() {
+    if (m_captureMgr->isCapturing()) {
+        m_captureMgr->pinActiveSelection();
+        return;
+    }
+    m_pinMgr->pinFromClipboard(m_lastCapturedImage);
+}
+
+TranslatePopup* AppController::ensureTranslatePopup() {
+    if (!m_translatePopup) {
+        m_translatePopup = new TranslatePopup(m_translateService);
+        m_translatePopup->updateConfig(TranslateConfig::fromSettings(m_settings));
+        connect(m_translatePopup, &TranslatePopup::pinTextRequested, this, [this](const QString& txt) {
+            const QImage card = card_renderer::renderTextCard(txt);
+            m_pinMgr->pinImage(card, QPoint(), card.devicePixelRatio(), txt);
+        });
+        connect(m_translatePopup, &TranslatePopup::openSettingsRequested, this, &AppController::openSettings);
+    }
+    return m_translatePopup;
+}
+
+void AppController::handleTranslateText(const QString& text, const QPoint& anchorGlobal) {
+    ensureTranslatePopup()->showAndTranslate(text, TranslateConfig::fromSettings(m_settings), anchorGlobal);
+}
+
+void AppController::handleTranslateImage(const QImage& image, const QPoint& anchorGlobal) {
+    if (image.isNull()) return;
+    m_pendingTransAnchor = anchorGlobal;
+    TranslatePopup* popup = ensureTranslatePopup();
+    popup->updateConfig(TranslateConfig::fromSettings(m_settings));
+    popup->showPendingOcr(anchorGlobal);
+    m_pendingTransOcrReq = m_ocrService->recognizeAsync(image, m_settings.ocrLanguage);
+}
+
+void AppController::handleTranslateOverlay(
+    const QImage& image,
+    const QPoint& globalLogicalPos,
+    double dpr,
+    PinWindow* existingPin) {
+    if (image.isNull()) return;
+    PinWindow* pin = existingPin ? existingPin : m_pinMgr->pinImage(image, globalLogicalPos, dpr);
+    if (!pin) return;
+    pin->setOverlayTranslating(true, QStringLiteral("正在识别图中文字..."));
+    const quint64 ocrId = m_ocrService->recognizeAsync(image, m_settings.ocrLanguage);
+    PendingOverlayTransJob job;
+    job.pin = pin;
+    job.baseImage = image;
+    m_pendingOverlayOcr.insert(ocrId, std::move(job));
+}
+
+void AppController::handleTranslateClipboard() {
+    const QClipboard* cb = QApplication::clipboard();
+    const QMimeData* mime = cb ? cb->mimeData() : nullptr;
+    const QPoint pos = QCursor::pos();
+
+    if (mime && mime->hasText() && !mime->text().trimmed().isEmpty()) {
+        handleTranslateText(mime->text().trimmed(), pos);
+        return;
+    }
+    if (mime && mime->hasImage()) {
+        const QImage img = cb->image();
+        if (!img.isNull()) {
+            handleTranslateImage(img, pos);
+            return;
+        }
+    }
+    if (!m_lastCapturedImage.isNull()) {
+        handleTranslateImage(m_lastCapturedImage, pos);
+        return;
+    }
+    ensureTranslatePopup()->showAndTranslate(QString(), TranslateConfig::fromSettings(m_settings), pos);
+}
+
+void AppController::startScrollSession(const QRect& physRect, const QRect& logRect, double dpr) {
+    cancelActiveCaptureOrSession();
+    auto* session = new ScrollCaptureSession(physRect, logRect, dpr, m_settings.captureCornerRadius, this);
+    m_scrollSession = session;
+
+    connect(session, &ScrollCaptureSession::finishedCopy, this, [this, session](const QImage& img) {
+        m_lastCapturedImage = img;
+        session->deleteLater();
+        m_scrollSession = nullptr;
+        m_trayMgr->showMessage(QStringLiteral("WhitePin 长截图"),
+                               QStringLiteral("长截图已复制到剪贴板 (%1 × %2)").arg(img.width()).arg(img.height()));
+    });
+    connect(session, &ScrollCaptureSession::finishedPin, this,
+            [this, session](const QImage& img, const QPoint& pos, double d) {
+                m_lastCapturedImage = img;
+                session->deleteLater();
+                m_scrollSession = nullptr;
+                m_pinMgr->pinImage(img, pos, d);
+            });
+    connect(session, &ScrollCaptureSession::finishedSave, this, [this, session](const QImage& img) {
+        m_lastCapturedImage = img;
+        session->deleteLater();
+        m_scrollSession = nullptr;
+        saveImageWithDialog(img, QStringLiteral("WhitePin_Scroll"));
+    });
+    connect(session, &ScrollCaptureSession::canceled, this, [this, session]() {
+        session->deleteLater();
+        m_scrollSession = nullptr;
+    });
+
+    session->start();
+}
+
+void AppController::startRecordSession(const QRect& physRect, const QRect& logRect) {
+    cancelActiveCaptureOrSession();
+    auto* session = new RecordSession(
+        physRect,
+        logRect,
+        m_settings.saveDir,
+        m_settings.recordFormat,
+        m_settings.recordFps,
+        m_settings.recordCursor,
+        this);
+    m_recordSession = session;
+
+    connect(session, &RecordSession::recordingFinished, this, [this, session](const QString& path) {
+        session->deleteLater();
+        m_recordSession = nullptr;
+        m_trayMgr->showMessage(QStringLiteral("WhitePin 录屏已保存"), QDir::toNativeSeparators(path));
+    });
+    connect(session, &RecordSession::recordingFailed, this, [this, session](const QString& err) {
+        session->deleteLater();
+        m_recordSession = nullptr;
+        m_trayMgr->showMessage(QStringLiteral("WhitePin 录屏失败"), err, true);
+    });
+    connect(session, &RecordSession::canceled, this, [this, session]() {
+        session->deleteLater();
+        m_recordSession = nullptr;
+    });
+
+    session->showSetup();
+}
+
+void AppController::saveImageWithDialog(const QImage& img, const QString& prefix) {
+    if (img.isNull()) return;
+    const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
+    const QString dir = m_settings.saveDir.isEmpty() ? QDir::homePath() : m_settings.saveDir;
+    QDir().mkpath(dir);
+    const QString defaultPath = QDir(dir).filePath(QStringLiteral("%1_%2.%3").arg(prefix, ts, m_settings.saveFormat));
+
+    const QString chosen = QFileDialog::getSaveFileName(
+        nullptr,
+        QStringLiteral("保存图片"),
+        defaultPath,
+        QStringLiteral("PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;BMP 位图 (*.bmp)"));
+    if (chosen.isEmpty()) return;
+    card_renderer::saveImageFile(img, chosen, m_settings.jpegQuality);
+}
+
+void AppController::openSettings() {
+    if (m_settingsDlg) {
+        m_settingsDlg->raise();
+        m_settingsDlg->activateWindow();
+        return;
+    }
+    auto* dlg = new SettingsDialog(m_settings, m_translateService);
+    dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+    connect(dlg, &SettingsDialog::settingsApplied, this, [this](const AppSettings& updated) {
+        applySettings(updated, true);
+        if (m_updateDlg) {
+            m_updateDlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+        }
+    });
+    connect(dlg, &SettingsDialog::checkUpdatesRequested, this, &AppController::openUpdateDialogManual);
+    connect(dlg, &SettingsDialog::showWhatsNewRequested, this, &AppController::showWhatsNewDialog);
+    connect(dlg, &SettingsDialog::autoCheckToggled, this, [this](bool on) {
+        m_settings.autoCheckUpdates = on;
+        persistAndSyncUpdatePrefs();
+    });
+    connect(dlg, &SettingsDialog::suppressPromptsToggled, this, [this](bool on) {
+        m_settings.suppressUpdatePrompts = on;
+        persistAndSyncUpdatePrefs();
+    });
+    connect(dlg, &SettingsDialog::ignoredVersionCleared, this, [this]() {
+        m_settings.ignoredUpdateVersion.clear();
+        persistAndSyncUpdatePrefs();
+    });
+    connect(dlg, &SettingsDialog::macPermissionsRequested, this, &AppController::showMacPermissionsDialog);
+    m_settingsDlg = dlg;
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+UpdateDialog* AppController::ensureUpdateDialog() {
+    if (!m_updateDlg) {
+        auto* dlg = new UpdateDialog(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+        dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+        connect(dlg, &UpdateDialog::autoCheckChanged, this, [this](bool on) {
+            m_settings.autoCheckUpdates = on;
+            persistAndSyncUpdatePrefs();
+        });
+        connect(dlg, &UpdateDialog::suppressPromptsChanged, this, [this](bool on) {
+            m_settings.suppressUpdatePrompts = on;
+            persistAndSyncUpdatePrefs();
+        });
+        connect(dlg, &UpdateDialog::ignoreVersionRequested, this, [this](const QString& ver) {
+            m_settings.ignoredUpdateVersion = ver.trimmed();
+            persistAndSyncUpdatePrefs();
+        });
+        connect(dlg, &UpdateDialog::recheckRequested, this, &AppController::openUpdateDialogManual);
+        connect(dlg, &UpdateDialog::downloadRequested, this, [this](const UpdateInfo& info) {
+            if (!info.downloadUrl.isEmpty()) {
+                m_pendingDownloadReq = m_updateService->downloadAssetAsync(info.downloadUrl, info.assetName);
+            }
+        });
+        connect(dlg, &UpdateDialog::cancelDownloadRequested, m_updateService, &UpdateService::cancelDownload);
+        m_updateDlg = dlg;
+    }
+    return m_updateDlg;
+}
+
+void AppController::openUpdateDialogManual() {
+    UpdateDialog* dlg = ensureUpdateDialog();
+    dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+    dlg->setCheckingState();
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+
+    m_pendingUpdateCheckSilent = false;
+    m_pendingUpdateCheckReq = m_updateService->checkLatestAsync();
+}
+
+void AppController::showWhatsNewDialog() {
+    UpdateDialog* dlg = ensureUpdateDialog();
+    dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+    dlg->setWhatsNewState(
+        updater_util::currentVersion(),
+        updater_util::currentReleaseNotes(),
+        QString::fromUtf8(updater_util::kReleasesListUrl));
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+void AppController::showMacPermissionsDialog() {
+    if (!isMacPermissionFlowSupported()) return;
+    if (!m_permDlg) {
+        auto* dlg = new MacPermissionDialog();
+        dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+        m_permDlg = dlg;
+    }
+    m_permDlg->refreshStatus();
+    m_permDlg->show();
+    m_permDlg->raise();
+    m_permDlg->activateWindow();
+}
+
+bool AppController::ensureScreenRecordingPermissionOrGuide() {
+    if (!isMacPermissionFlowSupported()) return true;
+    const PlatformPermissionStatus st = queryPlatformPermissions();
+    if (st.screenRecording) return true;
+    requestScreenRecordingPermission();
+    showMacPermissionsDialog();
+    return false;
+}
+
+void AppController::runStartupUpdateFlow() {
+    const QString currVer = updater_util::currentVersion();
+    const bool upgradedSinceLastRun = (m_settings.lastSeenVersion != currVer);
+    if (upgradedSinceLastRun) {
+        m_settings.lastSeenVersion = currVer;
+        saveAppSettings(m_settings);
+        if (m_settingsDlg) {
+            m_settingsDlg->setSettings(m_settings);
+        }
+    }
+
+    if (m_settings.suppressUpdatePrompts) {
+        return;
+    }
+
+    if (upgradedSinceLastRun) {
+        showWhatsNewDialog();
+    }
+    if (m_settings.autoCheckUpdates) {
+        m_pendingUpdateCheckSilent = true;
+        m_pendingUpdateCheckReq = m_updateService->checkLatestAsync();
+    }
+}
+
+void AppController::onUpdateCheckFinished(quint64 reqId, const UpdateInfo& info) {
+    if (reqId != m_pendingUpdateCheckReq) return;
+    m_pendingUpdateCheckReq = 0;
+
+    if (m_pendingUpdateCheckSilent) {
+        if (!info.error.isEmpty() || !info.hasUpdate || m_settings.suppressUpdatePrompts) {
+            return;
+        }
+        if (!m_settings.ignoredUpdateVersion.isEmpty() &&
+            info.latestVersion == m_settings.ignoredUpdateVersion) {
+            return;
+        }
+    }
+
+    UpdateDialog* dlg = ensureUpdateDialog();
+    dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+    dlg->setCheckResult(info);
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+void AppController::persistAndSyncUpdatePrefs() {
+    saveAppSettings(m_settings);
+    if (m_settingsDlg) {
+        m_settingsDlg->syncUpdatePreferences(
+            m_settings.autoCheckUpdates,
+            m_settings.suppressUpdatePrompts,
+            m_settings.ignoredUpdateVersion);
+    }
+    if (m_updateDlg) {
+        m_updateDlg->syncUpdatePreferences(
+            m_settings.autoCheckUpdates,
+            m_settings.suppressUpdatePrompts);
+    }
+}
