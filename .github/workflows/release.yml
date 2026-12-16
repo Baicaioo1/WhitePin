@@ -12,12 +12,18 @@ on:
         description: "Release tag (e.g. v1.1.0) when triggered manually"
         required: false
         default: ""
+      build_macos:
+        description: "Also attempt GitHub macOS runner build (Mac mini uploads macOS assets directly)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    name: Build Windows x64 Portable
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -59,8 +65,6 @@ jobs:
 
       - name: Run Unit & Integration Tests
         shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$env:Qt6_DIR\bin;$env:PATH"
           .\build-win\whitepin_tests.exe
@@ -73,11 +77,26 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item "build-win\WhitePin.exe" $dist -Force
           & "$env:Qt6_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls "$dist\WhitePin.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $crtDir = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Directory -Filter "Microsoft.VC143.CRT" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $crtDir -and $env:VCToolsRedistDir) {
+            $crtDir = Join-Path $env:VCToolsRedistDir "x64\Microsoft.VC143.CRT"
+          }
+          if ($crtDir -and (Test-Path $crtDir)) {
+            foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
+              $src = Join-Path $crtDir $dll
+              if (Test-Path $src) { Copy-Item $src $dist -Force }
+            }
+          }
+
           $bloated = Get-ChildItem $dist -Filter "Qt6*.dll" | Where-Object { $_.Name -match "Qt6(Svg|Network|Qml|Quick|WebEngine|Pdf|Multimedia|Sql|Xml)" }
           if ($bloated) { throw "Unexpected bloated DLLs: $($bloated.Name -join ', ')" }
           $zip = "WhitePin-v$ver-win64-portable.zip"
           Compress-Archive -Path $dist -DestinationPath $zip -CompressionLevel Optimal -Force
-          (Get-FileHash $zip -Algorithm SHA256).Hash | Set-Content "$zip.sha256"
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() + "  $zip" | Set-Content "$zip.sha256" -Encoding utf8
 
       - uses: actions/upload-artifact@v4
         with:
@@ -87,6 +106,8 @@ jobs:
             WhitePin-v*-win64-portable.zip.sha256
 
   build-macos:
+    name: Build macOS (Optional Cloud Runner)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_macos == true
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -102,10 +123,7 @@ jobs:
       - name: Resolve Version
         id: ver
         run: |
-          RAW="${{ github.ref_name }}"
-          if [[ -n "${{ github.event.inputs.tag }}" ]]; then
-            RAW="${{ github.event.inputs.tag }}"
-          fi
+          RAW="${{ github.event.inputs.tag }}"
           if [[ "$RAW" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
             echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
           else
@@ -131,13 +149,18 @@ jobs:
             dist/SHA256SUMS.txt
 
   publish-release:
+    name: Publish GitHub Release
     needs: [build-windows, build-macos]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) &&
+      (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
         with:
           path: release_assets
           merge-multiple: true
@@ -150,26 +173,25 @@ jobs:
             TAG="${{ github.event.inputs.tag }}"
           fi
           VER="${TAG#v}"
-          python3 - "$TAG" "$VER" << 'PYEOF'
+          BASE="https://github.com/Baicaioo1/WhitePin/releases/download/${TAG}"
+          python3 - "$TAG" "$VER" "$BASE" << 'PYEOF'
           import re, sys, pathlib
-          tag, ver = sys.argv[1], sys.argv[2]
+          tag, ver, base = sys.argv[1], sys.argv[2], sys.argv[3]
           changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^##\s+v?{re.escape(ver)}\b[^\n]*\n(.*?)(?=\n##\s+|\Z)", changelog, re.M | re.S)
           section = m.group(1).strip() if m else f"- WhitePin {tag} 正式发布"
-          win_sha = next(pathlib.Path("release_assets").glob("*win64-portable.zip.sha256"), None)
-          mac_sha = next(pathlib.Path("release_assets").glob("*macos.dmg.sha256"), None)
           body = (
               f"<!-- WHITEPIN_CHANGELOG_START -->\n{section}\n<!-- WHITEPIN_CHANGELOG_END -->\n\n"
-              "### 下载与校验\n\n"
-              "| 平台 | 安装包 | 说明 |\n"
-              "| --- | --- | --- |\n"
-              f"| Windows 10/11 (x64) | `WhitePin-v{ver}-win64-portable.zip` | 免安装便携版，已内置 Qt 与 VC++ 运行库 |\n"
-              f"| macOS 14.0+ | `WhitePin-v{ver}-macos.dmg` | 拖入 Applications 或运行内附 PKG |\n"
-              f"| macOS 14.0+ | `WhitePin-v{ver}-macos.pkg` | 向导式安装到 `/Applications/WhitePin.app` |\n"
+              "### Download based on your OS / 选择对应系统直接下载\n\n"
+              "<table><thead><tr><th align=\"left\">OS</th><th align=\"left\">Download（点击直接下载）</th></tr></thead><tbody>"
+              f"<tr><td>Windows</td><td><a href=\"{base}/WhitePin-v{ver}-win64-portable.zip\">Portable x64 (`.zip`)</a> — 解压即用，已内置 Qt 与 VC++ 运行库</td></tr>"
+              f"<tr><td>macOS</td><td><a href=\"{base}/WhitePin-v{ver}-macos.dmg\">DMG</a> · <a href=\"{base}/WhitePin-v{ver}-macos.pkg\">PKG Installer</a> — macOS 14.0+ 原生版</td></tr>"
+              "</tbody></table>\n"
           )
           pathlib.Path("release_body.md").write_text(body, encoding="utf-8")
           PYEOF
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          ls -la release_assets
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -177,9 +199,4 @@ jobs:
           tag_name: ${{ steps.notes.outputs.tag }}
           name: WhitePin ${{ steps.notes.outputs.tag }}
           body_path: release_body.md
-          files: |
-            release_assets/*.zip
-            release_assets/*.dmg
-            release_assets/*.pkg
-            release_assets/*.sha256
-            release_assets/SHA256SUMS.txt
+          files: release_assets/*

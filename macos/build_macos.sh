@@ -154,7 +154,6 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
 
     cp -R "$OUT_APP" "$DMG_STAGE/WhitePin.app"
     ln -s /Applications "$DMG_STAGE/Applications"
-    cp "$PKG_PATH" "$DMG_STAGE/$(basename "$PKG_PATH")"
     if [[ -f "$ROOT_DIR/macos/使用说明.txt" ]]; then
         cp "$ROOT_DIR/macos/使用说明.txt" "$DMG_STAGE/使用说明.txt"
     fi

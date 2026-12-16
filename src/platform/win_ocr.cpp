@@ -23,23 +23,15 @@
 namespace win_ocr {
 namespace {
 
-class RoInitGuard {
-public:
-    RoInitGuard() {
-        const HRESULT hr = ::RoInitialize(RO_INIT_MULTITHREADED);
-        m_shouldUninit = (hr == S_OK || hr == S_FALSE);
+void ensureWinRtApartment() {
+    // Initialize WinRT once per thread without mid-process RoUninitialize() teardown
+    // that can invalidate cached C++/WinRT activation factories under headless/offscreen QPA.
+    thread_local bool s_initialized = false;
+    if (!s_initialized) {
+        s_initialized = true;
+        ::RoInitialize(RO_INIT_MULTITHREADED);
     }
-    ~RoInitGuard() {
-        if (m_shouldUninit) {
-            ::RoUninitialize();
-        }
-    }
-    RoInitGuard(const RoInitGuard&) = delete;
-    RoInitGuard& operator=(const RoInitGuard&) = delete;
-
-private:
-    bool m_shouldUninit = false;
-};
+}
 
 OcrRect toOcrRect(const winrt::Windows::Foundation::Rect& r) {
     return OcrRect{r.X, r.Y, r.Width, r.Height};
@@ -160,7 +152,7 @@ std::vector<OcrLangInfo> listAvailableLanguages() {
     std::vector<OcrLangInfo> list;
     list.push_back({L"auto", L"自动选择（跟随系统）"});
     try {
-        RoInitGuard ro;
+        ensureWinRtApartment();
         const auto langs = winrt::Windows::Media::Ocr::OcrEngine::AvailableRecognizerLanguages();
         for (const auto& lang : langs) {
             OcrLangInfo info;
@@ -182,7 +174,7 @@ OcrResult recognizeRgba(const uint8_t* rgbaData, int width, int height, const st
     }
 
     try {
-        RoInitGuard ro;
+        ensureWinRtApartment();
         using namespace winrt::Windows::Globalization;
         using namespace winrt::Windows::Graphics::Imaging;
         using namespace winrt::Windows::Media::Ocr;
