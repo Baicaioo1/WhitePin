@@ -102,7 +102,7 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 Copy-Item (Join-Path $BuildDir "WhitePin.exe") $DistDir -Force
 
 $windeployqt = Join-Path $QtBin "windeployqt.exe"
-& $windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls (Join-Path $DistDir "WhitePin.exe")
+& $windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls,iconengines --exclude-plugins qsvg,qsvgicon (Join-Path $DistDir "WhitePin.exe")
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
 
 $crtDir = Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue |

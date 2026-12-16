@@ -78,7 +78,7 @@ jobs:
           Copy-Item "build-win\WhitePin.exe" $dist -Force
           $qtRoot = if ($env:QT_ROOT_DIR) { $env:QT_ROOT_DIR } else { $env:Qt6_DIR }
           $windeployqt = if ($qtRoot) { Join-Path $qtRoot "bin\windeployqt.exe" } else { "windeployqt.exe" }
-          & $windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls "$dist\WhitePin.exe"
+          & $windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls,iconengines --exclude-plugins qsvg,qsvgicon "$dist\WhitePin.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $crtDir = if ($env:VCToolsRedistDir) { Join-Path $env:VCToolsRedistDir "x64\Microsoft.VC143.CRT" } else { $null }
@@ -186,7 +186,7 @@ jobs:
               f"<!-- WHITEPIN_CHANGELOG_START -->\n{section}\n<!-- WHITEPIN_CHANGELOG_END -->\n\n"
               "### Download based on your OS / 选择对应系统直接下载\n\n"
               "<table><thead><tr><th align=\"left\">OS</th><th align=\"left\">Download（点击直接下载）</th></tr></thead><tbody>"
-              f"<tr><td>Windows</td><td><a href=\"{base}/WhitePin-v{ver}-win64-portable.zip\">Portable x64 (`.zip`)</a> — 解压即用，已内置 Qt 与 VC++ 运行库</td></tr>"
+              f"<tr><td>Windows</td><td><a href=\"{base}/WhitePin-v{ver}-win64-portable.zip\">Portable x64 (.zip)</a> — 解压即用，已内置 Qt 与 VC++ 运行库</td></tr>"
               f"<tr><td>macOS</td><td><a href=\"{base}/WhitePin-v{ver}-macos.dmg\">DMG</a> · <a href=\"{base}/WhitePin-v{ver}-macos.pkg\">PKG Installer</a> — macOS 14.0+ 原生版</td></tr>"
               "</tbody></table>\n"
           )
