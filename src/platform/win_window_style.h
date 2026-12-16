@@ -1,0 +1,19 @@
+#pragma once
+
+#include <QColor>
+
+class QWidget;
+
+void setClickThrough(QWidget* w, bool enabled);
+void setExcludeFromCapture(QWidget* w, bool exclude);
+void applyWin11RoundedCorners(QWidget* w, bool smallRadius = false, const QColor& borderColor = QColor(58, 64, 80));
+void applyWin11DarkWindowChrome(
+    QWidget* w,
+    const QColor& captionColor = QColor(22, 24, 31),
+    const QColor& borderColor = QColor(56, 62, 78));
+bool setAutostartEnabled(bool enabled);
+bool isAutostartEnabled();
+double currentProcessWorkingSetMB();
+void prepareCaptureOverlayWindow(QWidget* w);
+void prepareFloatingToolWindow(QWidget* w);
+void activateAppForDialog(QWidget* w);

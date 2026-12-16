@@ -1,0 +1,26 @@
+# Build & packaging outputs
+build/
+build-*/
+dist/
+out/
+cmake-build-*/
+
+# User runtime configuration & secrets
+*.ini
+whitepin.ini
+snappin.ini
+
+# Generated intermediate macOS icon artifacts
+macos/AppIcon.icns
+macos/AppIcon.iconset/
+
+# IDE & OS clutter
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+*.tmp

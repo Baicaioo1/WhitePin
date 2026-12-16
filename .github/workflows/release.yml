@@ -1,0 +1,182 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0) when triggered manually"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup Ninja
+        run: choco install ninja -y
+
+      - name: Install Qt 6.8.3 (Windows MSVC2022 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+
+      - name: Resolve Version
+        id: ver
+        shell: pwsh
+        run: |
+          $raw = "${{ github.ref_name }}"
+          if ("${{ github.event.inputs.tag }}" -ne "") { $raw = "${{ github.event.inputs.tag }}" }
+          if ($raw -match '^v?(\d+\.\d+\.\d+)') {
+            $v = $Matches[1]
+          } else {
+            $v = "1.1.0"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Configure & Build Release
+        shell: cmd
+        run: |
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="%Qt6_DIR%"
+          cmake --build build-win
+
+      - name: Run Unit & Integration Tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$env:Qt6_DIR\bin;$env:PATH"
+          .\build-win\whitepin_tests.exe
+
+      - name: Deploy & Package Portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $dist = "dist_ci\WhitePin"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "build-win\WhitePin.exe" $dist -Force
+          & "$env:Qt6_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime --skip-plugin-types generic,networkinformation,tls "$dist\WhitePin.exe"
+          $bloated = Get-ChildItem $dist -Filter "Qt6*.dll" | Where-Object { $_.Name -match "Qt6(Svg|Network|Qml|Quick|WebEngine|Pdf|Multimedia|Sql|Xml)" }
+          if ($bloated) { throw "Unexpected bloated DLLs: $($bloated.Name -join ', ')" }
+          $zip = "WhitePin-v$ver-win64-portable.zip"
+          Compress-Archive -Path $dist -DestinationPath $zip -CompressionLevel Optimal -Force
+          (Get-FileHash $zip -Algorithm SHA256).Hash | Set-Content "$zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: |
+            WhitePin-v*-win64-portable.zip
+            WhitePin-v*-win64-portable.zip.sha256
+
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3 (macOS)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: mac
+          target: desktop
+          arch: clang_64
+
+      - name: Resolve Version
+        id: ver
+        run: |
+          RAW="${{ github.ref_name }}"
+          if [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            RAW="${{ github.event.inputs.tag }}"
+          fi
+          if [[ "$RAW" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=1.1.0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build, Test & Package macOS DMG
+        env:
+          QT_PREFIX: ${{ env.Qt6_DIR }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          RUN_TESTS: "1"
+          PACKAGE_DMG: "1"
+        run: |
+          chmod +x macos/build_macos.sh
+          ./macos/build_macos.sh
+          shasum -a 256 "dist/WhitePin-v${VERSION}-macos.dmg" > "dist/WhitePin-v${VERSION}-macos.dmg.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: |
+            dist/WhitePin-v*-macos.dmg
+            dist/WhitePin-v*-macos.dmg.sha256
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Prepare Release Notes
+        id: notes
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          VER="${TAG#v}"
+          python3 - "$TAG" "$VER" << 'PYEOF'
+          import re, sys, pathlib
+          tag, ver = sys.argv[1], sys.argv[2]
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^##\s+v?{re.escape(ver)}\b[^\n]*\n(.*?)(?=\n##\s+|\Z)", changelog, re.M | re.S)
+          section = m.group(1).strip() if m else f"- WhitePin {tag} 正式发布"
+          win_sha = next(pathlib.Path("release_assets").glob("*win64-portable.zip.sha256"), None)
+          mac_sha = next(pathlib.Path("release_assets").glob("*macos.dmg.sha256"), None)
+          body = (
+              f"<!-- WHITEPIN_CHANGELOG_START -->\n{section}\n<!-- WHITEPIN_CHANGELOG_END -->\n\n"
+              "### 下载与校验\n\n"
+              "| 平台 | 安装包 | 说明 |\n"
+              "| --- | --- | --- |\n"
+              f"| Windows 10/11 (x64) | `WhitePin-v{ver}-win64-portable.zip` | 解压即用，已内置 Qt 与 VC++ 运行库 |\n"
+              f"| macOS 14.0+ (Universal/Arm64) | `WhitePin-v{ver}-macos.dmg` | 拖入 Applications，首次运行授权屏幕录制 |\n"
+          )
+          pathlib.Path("release_body.md").write_text(body, encoding="utf-8")
+          PYEOF
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: WhitePin ${{ steps.notes.outputs.tag }}
+          body_path: release_body.md
+          files: |
+            release_assets/*.zip
+            release_assets/*.dmg
+            release_assets/*.sha256

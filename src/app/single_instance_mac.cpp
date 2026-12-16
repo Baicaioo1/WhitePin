@@ -1,0 +1,45 @@
+#include "app/single_instance.h"
+
+#include <QDir>
+#include <QString>
+
+#include <cstdint>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+SingleInstanceGuard::SingleInstanceGuard(const QString& mutexName) {
+    QString cleanName = mutexName;
+    for (QChar& ch : cleanName) {
+        if (!ch.isLetterOrNumber() && ch != QLatin1Char('_')) {
+            ch = QLatin1Char('_');
+        }
+    }
+    if (cleanName.isEmpty()) cleanName = QStringLiteral("WhitePin_Lock");
+
+    const QString lockPath = QDir::temp().filePath(cleanName + QStringLiteral(".lock"));
+    const QByteArray utf8Path = lockPath.toUtf8();
+    const int fd = ::open(utf8Path.constData(), O_CREAT | O_RDWR, 0600);
+    if (fd >= 0) {
+        if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            m_handle = reinterpret_cast<void*>(static_cast<intptr_t>(fd + 1));
+            m_isPrimary = true;
+        } else {
+            ::close(fd);
+            m_isPrimary = false;
+        }
+    } else {
+        m_isPrimary = true;
+    }
+}
+
+SingleInstanceGuard::~SingleInstanceGuard() {
+    if (m_handle != nullptr) {
+        const int fd = static_cast<int>(reinterpret_cast<intptr_t>(m_handle) - 1);
+        if (fd >= 0) {
+            ::flock(fd, LOCK_UN);
+            ::close(fd);
+        }
+        m_handle = nullptr;
+    }
+}

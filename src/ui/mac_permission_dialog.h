@@ -1,0 +1,28 @@
+#pragma once
+
+#include <QDialog>
+
+class QLabel;
+class QPushButton;
+class QTimer;
+
+class MacPermissionDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit MacPermissionDialog(QWidget* parent = nullptr);
+
+public slots:
+    void refreshStatus();
+
+protected:
+    void showEvent(QShowEvent* event) override;
+
+private:
+    QLabel* m_srStatusLabel = nullptr;
+    QLabel* m_axStatusLabel = nullptr;
+    QPushButton* m_srReqBtn = nullptr;
+    QPushButton* m_axReqBtn = nullptr;
+    QTimer* m_pollTimer = nullptr;
+    bool m_styled = false;
+};

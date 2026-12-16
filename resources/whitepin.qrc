@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/">
+    <file>app_icon.png</file>
+    <file>chevron_down.png</file>
+    <file>chevron_up.png</file>
+  </qresource>
+</RCC>

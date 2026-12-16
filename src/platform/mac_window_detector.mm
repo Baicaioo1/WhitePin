@@ -1,0 +1,408 @@
+#include "platform/win_window_detector.h"
+#include "platform/mac_coords.h"
+
+#import <ApplicationServices/ApplicationServices.h>
+#import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+
+namespace {
+
+constexpr int kMinValidSize = 4;
+constexpr int kMaxAxDepth = 16;
+constexpr int kMaxAxNodes = 1000;
+constexpr int kMaxAxBudgetMs = 80;
+constexpr int kMaxSiblingsPerLevel = 48;
+
+template <typename T>
+struct ScopedCf {
+    T ptr = nullptr;
+    ScopedCf() = default;
+    explicit ScopedCf(T p) : ptr(p) {}
+    ~ScopedCf() { reset(); }
+    ScopedCf(const ScopedCf&) = delete;
+    ScopedCf& operator=(const ScopedCf&) = delete;
+    void reset(T p = nullptr) {
+        if (ptr) CFRelease(ptr);
+        ptr = p;
+    }
+    T retainCopy() const {
+        if (ptr) CFRetain(ptr);
+        return ptr;
+    }
+};
+
+std::mutex g_winPidMutex;
+std::unordered_map<uintptr_t, pid_t> g_windowPidMap;
+
+void appendUniqueRect(std::vector<QRect>& dst, const QRect& r) {
+    if (static_cast<int>(dst.size()) >= kMaxAxNodes) return;
+    if (r.width() < kMinValidSize || r.height() < kMinValidSize) return;
+    for (const QRect& ex : dst) {
+        if (ex == r) return;
+    }
+    dst.push_back(r);
+}
+
+bool readAxRect(AXUIElementRef elem, const mac_coords::DisplayTopology& topo, const QRect& winClip, QRect* rectOut) {
+    if (!elem || !rectOut) return false;
+    CFTypeRef posVal = nullptr;
+    CFTypeRef sizeVal = nullptr;
+    if (AXUIElementCopyAttributeValue(elem, kAXPositionAttribute, &posVal) != kAXErrorSuccess || !posVal) {
+        if (posVal) CFRelease(posVal);
+        return false;
+    }
+    if (AXUIElementCopyAttributeValue(elem, kAXSizeAttribute, &sizeVal) != kAXErrorSuccess || !sizeVal) {
+        CFRelease(posVal);
+        if (sizeVal) CFRelease(sizeVal);
+        return false;
+    }
+
+    CGPoint pt = CGPointZero;
+    CGSize sz = CGSizeZero;
+    const bool gotPos = (CFGetTypeID(posVal) == AXValueGetTypeID()) &&
+                        AXValueGetValue(static_cast<AXValueRef>(posVal), kAXValueTypeCGPoint, &pt);
+    const bool gotSz = (CFGetTypeID(sizeVal) == AXValueGetTypeID()) &&
+                       AXValueGetValue(static_cast<AXValueRef>(sizeVal), kAXValueTypeCGSize, &sz);
+    CFRelease(posVal);
+    CFRelease(sizeVal);
+
+    if (!gotPos || !gotSz || sz.width < kMinValidSize || sz.height < kMinValidSize) {
+        return false;
+    }
+    QRect phys = mac_coords::cgRectToPhysical(topo, CGRectMake(pt.x, pt.y, sz.width, sz.height));
+    if (!winClip.isEmpty()) {
+        phys = phys.intersected(winClip);
+    }
+    if (phys.width() < kMinValidSize || phys.height() < kMinValidSize) {
+        return false;
+    }
+    *rectOut = phys;
+    return true;
+}
+
+std::vector<QRect> collectAxRectsForWindow(
+    uintptr_t windowId,
+    const QPoint& globalPhysPt,
+    bool hasPoint) {
+    std::vector<QRect> rects;
+    if (!AXIsProcessTrusted()) return rects;
+
+    pid_t pid = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_winPidMutex);
+        auto it = g_windowPidMap.find(windowId);
+        if (it == g_windowPidMap.end() || it->second <= 0) return rects;
+        pid = it->second;
+    }
+
+    @autoreleasepool {
+        const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+        const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
+
+        ScopedCf<AXUIElementRef> appElem(AXUIElementCreateApplication(pid));
+        if (!appElem.ptr) return rects;
+
+        // Focused/hit element at cursor via Accessibility hit-test
+        QRect winClip;
+        CFTypeRef focusedWinVal = nullptr;
+        if (AXUIElementCopyAttributeValue(appElem.ptr, kAXFocusedWindowAttribute, &focusedWinVal) == kAXErrorSuccess &&
+            focusedWinVal) {
+            QRect fwRect;
+            if (readAxRect(static_cast<AXUIElementRef>(focusedWinVal), topo, QRect(), &fwRect)) {
+                appendUniqueRect(rects, fwRect);
+                winClip = fwRect;
+            }
+            CFRelease(focusedWinVal);
+        }
+
+        ScopedCf<AXUIElementRef> startElem;
+        if (hasPoint) {
+            AXUIElementRef hit = nullptr;
+            if (AXUIElementCopyElementAtPosition(appElem.ptr, static_cast<float>(cgPt.x), static_cast<float>(cgPt.y), &hit) == kAXErrorSuccess &&
+                hit) {
+                QRect hr;
+                if (readAxRect(hit, topo, winClip, &hr)) {
+                    appendUniqueRect(rects, hr);
+                }
+                // Walk up parent chain to capture intermediate toolbars/panels/splits
+                AXUIElementRef cur = hit;
+                CFRetain(cur);
+                for (int up = 0; up < 12 && cur; ++up) {
+                    CFTypeRef parentVal = nullptr;
+                    if (AXUIElementCopyAttributeValue(cur, kAXParentAttribute, &parentVal) != kAXErrorSuccess || !parentVal) {
+                        CFRelease(cur);
+                        cur = nullptr;
+                        break;
+                    }
+                    AXUIElementRef pElem = static_cast<AXUIElementRef>(parentVal);
+                    QRect pr;
+                    if (readAxRect(pElem, topo, winClip, &pr)) {
+                        appendUniqueRect(rects, pr);
+                    }
+                    CFRelease(cur);
+                    cur = pElem;
+                }
+                if (cur) CFRelease(cur);
+                startElem.reset(hit);
+            }
+        }
+
+        if (!startElem.ptr) {
+            CFTypeRef fw = nullptr;
+            if (AXUIElementCopyAttributeValue(appElem.ptr, kAXFocusedWindowAttribute, &fw) == kAXErrorSuccess && fw) {
+                startElem.reset(static_cast<AXUIElementRef>(fw));
+            }
+        }
+        if (!startElem.ptr) return rects;
+
+        struct Node {
+            AXUIElementRef elem;
+            int depth;
+        };
+        std::deque<Node> stack;
+        stack.push_back({startElem.retainCopy(), 0});
+
+        const auto startTime = std::chrono::steady_clock::now();
+        while (!stack.empty()) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startTime).count();
+            if (elapsed > kMaxAxBudgetMs || static_cast<int>(rects.size()) >= kMaxAxNodes) break;
+
+            Node cur = stack.front();
+            stack.pop_front();
+
+            if (cur.depth < kMaxAxDepth) {
+                CFTypeRef childrenVal = nullptr;
+                if (AXUIElementCopyAttributeValue(cur.elem, kAXChildrenAttribute, &childrenVal) == kAXErrorSuccess &&
+                    childrenVal && CFGetTypeID(childrenVal) == CFArrayGetTypeID()) {
+                    CFArrayRef arr = static_cast<CFArrayRef>(childrenVal);
+                    const CFIndex total = CFArrayGetCount(arr);
+                    const CFIndex capped = std::min<CFIndex>(total, 120);
+
+                    struct Cand {
+                        AXUIElementRef el;
+                        qint64 area;
+                    };
+                    std::vector<Cand> hits;
+                    int sibs = 0;
+                    for (CFIndex i = 0; i < capped; ++i) {
+                        AXUIElementRef ch = static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i));
+                        if (!ch) continue;
+                        QRect cr;
+                        if (!readAxRect(ch, topo, winClip, &cr)) continue;
+
+                        const qint64 area = static_cast<qint64>(cr.width()) * cr.height();
+                        if (hasPoint && cr.adjusted(-2, -2, 2, 2).contains(globalPhysPt)) {
+                            appendUniqueRect(rects, cr);
+                            CFRetain(ch);
+                            hits.push_back({ch, area});
+                        } else if (sibs < kMaxSiblingsPerLevel) {
+                            appendUniqueRect(rects, cr);
+                            ++sibs;
+                        }
+                    }
+                    std::sort(hits.begin(), hits.end(), [](const Cand& a, const Cand& b) { return a.area < b.area; });
+                    int pushed = 0;
+                    for (auto& h : hits) {
+                        if (pushed < 3) {
+                            stack.push_front({h.el, cur.depth + 1});
+                            ++pushed;
+                        } else {
+                            CFRelease(h.el);
+                        }
+                    }
+                }
+                if (childrenVal) CFRelease(childrenVal);
+            }
+            CFRelease(cur.elem);
+        }
+
+        while (!stack.empty()) {
+            CFRelease(stack.front().elem);
+            stack.pop_front();
+        }
+    }
+    return rects;
+}
+
+}  // namespace
+
+std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
+    std::vector<DetectedRect> out;
+    @autoreleasepool {
+        const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+        CFArrayRef list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID);
+        if (!list) return out;
+
+        std::unordered_map<uintptr_t, pid_t> nextPidMap;
+        const CFIndex count = CFArrayGetCount(list);
+        out.reserve(static_cast<size_t>(count));
+
+        int zCounter = 0;
+        for (CFIndex i = 0; i < count; ++i) {
+            NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, i);
+            if (!info) continue;
+
+            NSNumber* pidNum = info[(__bridge NSString*)kCGWindowOwnerPID];
+            if (pidNum && static_cast<uint32_t>(pidNum.unsignedIntValue) == excludePid) continue;
+
+            NSNumber* layerNum = info[(__bridge NSString*)kCGWindowLayer];
+            if (layerNum && layerNum.intValue != 0) continue;
+
+            NSNumber* alphaNum = info[(__bridge NSString*)kCGWindowAlpha];
+            if (alphaNum && alphaNum.doubleValue <= 0.01) continue;
+
+            NSDictionary* boundsDict = info[(__bridge NSString*)kCGWindowBounds];
+            CGRect cgBounds = CGRectZero;
+            if (!boundsDict || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &cgBounds)) {
+                continue;
+            }
+            const QRect phys = mac_coords::cgRectToPhysical(topo, cgBounds);
+            if (phys.width() < kMinValidSize || phys.height() < kMinValidSize) continue;
+
+            NSNumber* winIdNum = info[(__bridge NSString*)kCGWindowNumber];
+            const uintptr_t wid = winIdNum ? static_cast<uintptr_t>(winIdNum.unsignedLongLongValue) : 0;
+            if (wid == 0) continue;
+
+            DetectedRect dr;
+            dr.physicalRect = phys;
+            dr.hwnd = wid;
+            dr.zOrder = zCounter++;
+            dr.isSubElement = false;
+            out.push_back(dr);
+
+            if (pidNum) {
+                nextPidMap[wid] = static_cast<pid_t>(pidNum.intValue);
+            }
+        }
+        CFRelease(list);
+
+        std::lock_guard<std::mutex> lock(g_winPidMutex);
+        g_windowPidMap = std::move(nextPidMap);
+    }
+    return out;
+}
+
+struct UiaElementCache::Impl {
+    struct Probe {
+        uintptr_t hwnd = 0;
+        QPoint pt;
+        bool hasPoint = false;
+        uint64_t generation = 0;
+        std::function<void()> onReady;
+    };
+
+    mutable std::mutex mutex;
+    std::condition_variable cv;
+    Probe pendingProbe;
+    bool hasPendingProbe = false;
+    std::unordered_map<uintptr_t, std::vector<QRect>> cache;
+    std::unordered_map<uintptr_t, QPoint> lastProbedPt;
+    uint64_t generation = 1;
+    bool stop = false;
+    std::thread worker;
+
+    Impl() {
+        worker = std::thread([this]() { workerLoop(); });
+    }
+
+    ~Impl() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+            ++generation;
+            hasPendingProbe = false;
+        }
+        cv.notify_all();
+        if (worker.joinable()) worker.join();
+    }
+
+    void workerLoop() {
+        while (true) {
+            Probe probe;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                cv.wait(lock, [this]() { return stop || hasPendingProbe; });
+                if (stop) break;
+                probe = std::move(pendingProbe);
+                hasPendingProbe = false;
+            }
+
+            std::vector<QRect> collected = collectAxRectsForWindow(probe.hwnd, probe.pt, probe.hasPoint);
+            bool notify = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!stop && probe.generation == generation) {
+                    auto& dst = cache[probe.hwnd];
+                    for (const QRect& r : collected) {
+                        appendUniqueRect(dst, r);
+                    }
+                    notify = !collected.empty();
+                }
+            }
+            if (notify && probe.onReady) {
+                probe.onReady();
+            }
+        }
+    }
+};
+
+UiaElementCache::UiaElementCache() : m_impl(std::make_unique<Impl>()) {}
+UiaElementCache::~UiaElementCache() = default;
+
+void UiaElementCache::reset() {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    ++m_impl->generation;
+    m_impl->hasPendingProbe = false;
+    m_impl->cache.clear();
+    m_impl->lastProbedPt.clear();
+}
+
+void UiaElementCache::requestForWindow(uintptr_t hwnd, std::function<void()> onReady) {
+    if (hwnd == 0) return;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        if (m_impl->cache.contains(hwnd)) return;
+        m_impl->pendingProbe = {hwnd, QPoint(), false, m_impl->generation, std::move(onReady)};
+        m_impl->hasPendingProbe = true;
+    }
+    m_impl->cv.notify_one();
+}
+
+void UiaElementCache::requestAtPoint(uintptr_t hwnd, const QPoint& globalPhysPt, std::function<void()> onReady) {
+    if (hwnd == 0) return;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        auto it = m_impl->lastProbedPt.find(hwnd);
+        if (it != m_impl->lastProbedPt.end() &&
+            (it->second - globalPhysPt).manhattanLength() < 4 &&
+            m_impl->cache.contains(hwnd)) {
+            return;
+        }
+        m_impl->lastProbedPt[hwnd] = globalPhysPt;
+        m_impl->pendingProbe = {hwnd, globalPhysPt, true, m_impl->generation, std::move(onReady)};
+        m_impl->hasPendingProbe = true;
+    }
+    m_impl->cv.notify_one();
+}
+
+std::vector<QRect> UiaElementCache::elementsForWindow(uintptr_t hwnd) const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    auto it = m_impl->cache.find(hwnd);
+    if (it != m_impl->cache.end()) {
+        return it->second;
+    }
+    return {};
+}
