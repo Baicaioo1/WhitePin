@@ -1,11 +1,11 @@
-WhitePin v1.1.0 · macOS 原生版使用与构建说明
+WhitePin v1.1.1 · macOS 原生版使用与构建说明
 
 适用系统
 - 要求 macOS 14.0 (Sonoma) 或更新版本（Apple Silicon M 系列 / Intel 均可原机编译运行）。
 - 采用原生 C++20 + Qt 6 Widgets + ScreenCaptureKit + Vision + AVFoundation + Accessibility 构建。
 
 安装与覆盖升级
-- 方式一（推荐）：双击 WhitePin-v1.1.0-macos.dmg，将 WhitePin.app 拖入右侧“应用程序”快捷方式（或直接双击镜像内的 WhitePin-v1.1.0-macos.pkg 按向导安装到 /Applications/WhitePin.app）。
+- 方式一（推荐）：双击 WhitePin-v1.1.1-macos.dmg，将 WhitePin.app 拖入右侧“应用程序”快捷方式（或直接双击独立安装包 WhitePin-v1.1.1-macos.pkg 按向导安装到 /Applications/WhitePin.app）。
 - 覆盖升级时保留用户已保存的偏好设置与快捷键（配置位于 ~/.config 或程序同目录 whitepin.ini）。
 
 内部签名提示（Gatekeeper）

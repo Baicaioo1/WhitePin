@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-RAW_TAG="${1:-v1.1.0}"
+RAW_TAG="${1:-v1.1.1}"
 TAG="v${RAW_TAG#v}"
 VERSION="${TAG#v}"
 REPO="${GITHUB_REPO:-Baicaioo1/WhitePin}"

@@ -69,7 +69,7 @@ jobs:
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           .\build-win\whitepin_tests.exe
 
-      - name: Deploy & Package Portable ZIP
+      - name: Deploy & Package Portable ZIP and Setup EXE
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
@@ -96,9 +96,19 @@ jobs:
 
           $bloated = Get-ChildItem $dist -Filter "Qt6*.dll" | Where-Object { $_.Name -match "Qt6(Svg|Network|Qml|Quick|WebEngine|Pdf|Multimedia|Sql|Xml)" }
           if ($bloated) { throw "Unexpected bloated DLLs: $($bloated.Name -join ', ')" }
+
           $zip = "WhitePin-v$ver-win64-portable.zip"
           Compress-Archive -Path $dist -DestinationPath $zip -CompressionLevel Optimal -Force
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() + "  $zip" | Set-Content "$zip.sha256" -Encoding utf8
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe (Inno Setup 6) not found" }
+          & $iscc "/DMyAppVersion=$ver" "/DSourceDistDir=dist_ci\WhitePin" "/DOutputSetupDir=." "packaging\WhitePin.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "WhitePin-v$ver-win64-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Expected setup installer missing: $setup" }
+          (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() + "  $setup" | Set-Content "$setup.sha256" -Encoding utf8
 
       - uses: actions/upload-artifact@v4
         with:
@@ -106,6 +116,8 @@ jobs:
           path: |
             WhitePin-v*-win64-portable.zip
             WhitePin-v*-win64-portable.zip.sha256
+            WhitePin-v*-win64-Setup.exe
+            WhitePin-v*-win64-Setup.exe.sha256
 
   build-macos:
     name: Build macOS (Optional Cloud Runner)
@@ -186,8 +198,10 @@ jobs:
               f"<!-- WHITEPIN_CHANGELOG_START -->\n{section}\n<!-- WHITEPIN_CHANGELOG_END -->\n\n"
               "### Download based on your OS / 选择对应系统直接下载\n\n"
               "<table><thead><tr><th align=\"left\">OS</th><th align=\"left\">Download（点击直接下载）</th></tr></thead><tbody>"
-              f"<tr><td>Windows</td><td><a href=\"{base}/WhitePin-v{ver}-win64-portable.zip\">Portable x64 (.zip)</a> — 解压即用，已内置 Qt 与 VC++ 运行库</td></tr>"
-              f"<tr><td>macOS</td><td><a href=\"{base}/WhitePin-v{ver}-macos.dmg\">DMG</a> · <a href=\"{base}/WhitePin-v{ver}-macos.pkg\">PKG Installer</a> — macOS 14.0+ 原生版</td></tr>"
+              f"<tr><td>Windows</td><td><a href=\"{base}/WhitePin-v{ver}-win64-Setup.exe\"><img src=\"https://img.shields.io/badge/Setup-x64-2B7DA3?style=flat\" height=\"24\" alt=\"Windows Setup x64\"></a><br>"
+              f"<a href=\"{base}/WhitePin-v{ver}-win64-portable.zip\"><img src=\"https://img.shields.io/badge/Portable-x64-559EC4?style=flat\" height=\"24\" alt=\"Windows Portable x64\"></a></td></tr>"
+              f"<tr><td>macOS</td><td><a href=\"{base}/WhitePin-v{ver}-macos.dmg\"><img src=\"https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white\" height=\"24\" alt=\"macOS DMG\"></a><br>"
+              f"<a href=\"{base}/WhitePin-v{ver}-macos.pkg\"><img src=\"https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white\" height=\"24\" alt=\"macOS PKG\"></a></td></tr>"
               "</tbody></table>\n"
           )
           pathlib.Path("release_body.md").write_text(body, encoding="utf-8")
