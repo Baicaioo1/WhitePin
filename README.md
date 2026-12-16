@@ -71,8 +71,11 @@
 ### macOS（macOS 14.0+，在 Mac mini 上一键构建并安装）
 
 ```bash
-chmod +x macos/build_macos.sh
-# 首次构建可附带 --install-deps（通过 Homebrew 安装 cmake、ninja 与 qt）以及 --install（安装到 /Applications）
+chmod +x macos/build_macos.sh macos/upload_release.sh
+# 一键编译、跑单测、安装到 /Applications 并自动上传 macOS 的 .dmg / .pkg 到 GitHub Release：
+./macos/upload_release.sh v1.1.0
+
+# 若仅需本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
 
