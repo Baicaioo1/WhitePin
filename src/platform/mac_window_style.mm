@@ -77,9 +77,11 @@ void prepareCaptureOverlayWindow(QWidget* w) {
         if (!nsWin) return;
         [nsWin setLevel:NSScreenSaverWindowLevel];
         [nsWin setHidesOnDeactivate:NO];
-        [nsWin setCollectionBehavior:(nsWin.collectionBehavior |
-                                      NSWindowCollectionBehaviorCanJoinAllSpaces |
-                                      NSWindowCollectionBehaviorFullScreenAuxiliary)];
+        NSWindowCollectionBehavior behavior = nsWin.collectionBehavior;
+        behavior &= ~NSWindowCollectionBehaviorMoveToActiveSpace;
+        behavior |= (NSWindowCollectionBehaviorCanJoinAllSpaces |
+                     NSWindowCollectionBehaviorFullScreenAuxiliary);
+        [nsWin setCollectionBehavior:behavior];
     }
 }
 
@@ -89,9 +91,11 @@ void prepareFloatingToolWindow(QWidget* w) {
         if (!nsWin) return;
         [nsWin setLevel:NSFloatingWindowLevel];
         [nsWin setHidesOnDeactivate:NO];
-        [nsWin setCollectionBehavior:(nsWin.collectionBehavior |
-                                      NSWindowCollectionBehaviorMoveToActiveSpace |
-                                      NSWindowCollectionBehaviorFullScreenAuxiliary)];
+        NSWindowCollectionBehavior behavior = nsWin.collectionBehavior;
+        behavior &= ~NSWindowCollectionBehaviorCanJoinAllSpaces;
+        behavior |= (NSWindowCollectionBehaviorMoveToActiveSpace |
+                     NSWindowCollectionBehaviorFullScreenAuxiliary);
+        [nsWin setCollectionBehavior:behavior];
     }
 }
 

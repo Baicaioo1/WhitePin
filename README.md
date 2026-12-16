@@ -1,28 +1,58 @@
-# WhitePin
+# WhitePin (v1.1.0)
 
 <p align="left">
   <img src="resources/app_icon.png" alt="WhitePin Icon" width="96" />
 </p>
 
-**WhitePin** 是一款追求极致轻量与稳定性的跨平台桌面截图、标注、桌面贴图、滚动长截图、区域录屏、离线 OCR 与翻译工具（基于 C++20 与 Qt 6 Widgets 构建，无 `QtWebEngine`/`QtQml`/`QtNetwork` 等重型运行时膨胀）。
+**WhitePin** 是一款追求极致轻量与稳定性的跨平台桌面截图、标注、桌面贴图、滚动长截图、区域录屏、离线 OCR 与翻译工具（基于 C++20 与 Qt 6 Widgets 原生构建，无 `QtWebEngine`/`QtQml`/`QtNetwork` 等重型运行时依赖），现已整合 **Windows**（Win32 + WinRT + Media Foundation）与 **macOS**（ScreenCaptureKit + Vision + AVFoundation + Accessibility）双端代码，并内置「WhiteSee 风格图钉」应用图标与应用内更新中心。
 
-## 核心特性
+## Download based on your OS
+
+<table>
+  <thead>
+    <tr>
+      <th align="left">OS</th>
+      <th align="left">Download（点击直接下载 v1.1.0）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Windows</td>
+      <td>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-2B7DA3?style=flat" height="24" alt="Windows Portable x64"></a>
+      </td>
+    </tr>
+    <tr>
+      <td>macOS</td>
+      <td>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.0/WhitePin-v1.1.0-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+> 更多历史版本见 [Releases](https://github.com/Baicaioo1/WhitePin/releases)。Windows 提供免安装便携包 `Portable.zip`；macOS 提供拖放即用的 `.dmg` 与向导式安装的 `.pkg`。
+
+## 核心特性（Windows & macOS 双端同步）
 
 - **智能截图与精致标注**：多屏物理像素零偏差采集（支持混合 DPI / Retina），支持 4×4 px 级控件元素吸附与滚轮层级切换；提供矩形、椭圆、箭头、画笔、荧光笔、马赛克/高斯模糊、渐变胶囊序号标注与文字输入，支持截图圆角设置。
 - **桌面贴图**：一键将选区或剪贴板图文固定至桌面最顶层，支持滚轮缩放、透明度调节、旋转翻转、鼠标穿透、缩略图折叠与二次标注。
 - **自适应滚动长截图**：支持网页/应用中间局部滚动分栏（自动锁定并仅对变化分栏做垂直像素拼接），支持自动向下滚动或手动滚屏，Esc / 按钮随时结束。
-- **原生区域录屏**：支持硬件/系统原生 H.264 `.mp4`（Windows Media Foundation / macOS `AVAssetWriter`）与高保真 `.gif` 录制，可选含光标录制。
+- **原生区域录屏**：支持系统原生 H.264 `.mp4`（Windows Media Foundation / macOS `AVAssetWriter`）与 `.gif` 录制，可选含光标录制。
 - **离线 OCR 与 16 家翻译引擎**：
-  - 离线 OCR：Windows 调用系统 WinRT `Windows.Media.Ocr`（含小图自适应超分与深色反相增强）；macOS 调用 `Vision.framework` `VNRecognizeTextRequest` 高精度识别并支持中英日韩自动混排。
-  - 翻译支持：**选区内原位覆盖翻译**（按 `Tab` 切换原文/译文）与**独立对照翻译弹窗**，内置免费 Google 翻译、Google Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、DeepLX、百度翻译及自定义 JSON 等 16 种配置。
-- **更新中心**：支持检查 GitHub Releases 最新版本、弹窗展示「本次更新内容」、在线下载更新包，以及可双向同步的「自动检查更新」「不提示更新」与「忽略此版本」策略。
+  - 离线 OCR：Windows 调用 WinRT `Windows.Media.Ocr`（含小图自适应超分与深色反相增强）；macOS 调用 `Vision.framework` `VNRecognizeTextRequest`。
+  - 翻译支持：**选区内原位覆盖翻译**（按 `Tab` 切换原文/译文）与**独立对照翻译弹窗**，内置免费 Google 翻译、Google Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、DeepLX、百度翻译及自定义 JSON 等 16 种服务配置。
+- **应用内更新中心**：支持自动/手动检查 GitHub Releases 最新版本，弹窗展示「本次更新内容」、后台下载更新包，以及在设置与更新弹窗间双向同步的「自动检查更新」「不提示更新」与「忽略此版本」控制。
 
-## macOS 系统权限说明
+## macOS 系统权限指引
 
-首次在 macOS（14.0+）启动 WhitePin 时，应用会自动弹出权限引导窗（也可随时在 **偏好设置 → 通用与截图 → macOS 系统权限** 查看状态）：
+首次在 macOS（14.0+）启动 WhitePin 时会自动弹出系统权限引导（也可在托盘 **偏好设置 → 通用与截图 → macOS 系统权限** 查看实时授权状态）：
 
-1. **屏幕录制权限（必需）**：用于截图采集、滚动长截图、区域录屏与 OCR；在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 **WhitePin** 后，若系统提示请重新启动一次 WhitePin 即可生效。
-2. **辅助功能权限（推荐）**：用于识别第三方应用内部控件边界（类似 Snipaste 精细吸附）以及向滚动窗口注入自动滚轮事件。
+1. **屏幕录制权限（必需）**：用于截图、滚动长截图、区域录屏与 OCR；勾选后按系统提示重启一次 WhitePin 生效。
+2. **辅助功能权限（推荐）**：用于应用内控件级 4×4 px 吸附与滚动长截图自动滚轮注入。
+
+详细操作见 [macOS 使用说明](macos/使用说明.txt)。
 
 ## 默认快捷键
 
@@ -34,9 +64,19 @@
 | 解除所有鼠标穿透 | `Ctrl + Alt + T` | `Option + Control + T` |
 | 截图中离线 OCR / 翻译 | `O` / `T`（弹窗 `Shift+T`） | `O` / `T`（弹窗 `Shift+T`） |
 
-> 所有全局快捷键均可在托盘图标右键 **偏好设置 → 通用与截图** 中自由修改或清空。
+> 所有全局快捷键均可在 **偏好设置 → 通用与截图** 中自由修改或清空。
 
-## 从源码构建
+## 本地构建与真机测试
+
+### macOS（macOS 14.0+，在 Mac mini 上一键构建并安装）
+
+```bash
+chmod +x macos/build_macos.sh
+# 首次构建可附带 --install-deps（通过 Homebrew 安装 cmake、ninja 与 qt）以及 --install（安装到 /Applications）
+./macos/build_macos.sh --install-deps --install
+```
+
+输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.1.0-macos.dmg`、`dist/WhitePin-v1.1.0-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 ### Windows（Visual Studio 2022 + Qt 6.8 + Ninja）
 
@@ -46,11 +86,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 
 输出位于 `dist/WhitePin` 与 `dist/WhitePin-v1.1.0-win64-portable.zip`。
 
-### macOS（macOS 14.0+，Xcode Command Line Tools + Qt 6）
+## 自动发版工作流
+
+推送 `v*` 版本标签即可同时触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 完成 Windows（`Portable.zip`）与 macOS（`.dmg` / `.pkg`）双端构建测试，并自动发布到同一个 GitHub Release：
 
 ```bash
-chmod +x macos/build_macos.sh
-./macos/build_macos.sh
+git tag v1.1.0
+git push origin v1.1.0
 ```
-
-输出位于 `dist/WhitePin.app` 与 `dist/WhitePin-v1.1.0-macos.dmg`。
