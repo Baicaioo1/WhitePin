@@ -1,5 +1,5 @@
-#ifndef MyAppVersion
-  #define MyAppVersion "1.1.1"
+﻿#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
 #endif
 
 #ifndef SourceDistDir

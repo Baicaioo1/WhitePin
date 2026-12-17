@@ -167,15 +167,34 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                     m_updateDlg->setDownloadProgress(received, total);
                 }
             });
-    connect(m_updateService, &UpdateService::downloadFinished, this,
-            [this](quint64 reqId, const QString& path, const QString& err) {
+    connect(m_updateService, &UpdateService::installStatusChanged, this,
+            [this](quint64 reqId, const QString& statusText) {
+                if (reqId == m_pendingDownloadReq && m_updateDlg) {
+                    m_updateDlg->setInstallingState(statusText);
+                }
+            });
+    connect(m_updateService, &UpdateService::updateApplied, this,
+            [this](quint64 reqId, const update_installer::InstallResult& res) {
                 if (reqId != m_pendingDownloadReq) return;
                 m_pendingDownloadReq = 0;
-                if (!m_updateDlg) return;
-                if (!err.isEmpty()) {
-                    m_updateDlg->setDownloadFailed(err);
+                if (res.outcome == update_installer::InstallOutcome::ScheduledRelaunch) {
+                    if (m_updateDlg) {
+                        m_updateDlg->setInstallingState(res.message);
+                    }
+                    cancelActiveCaptureOrSession();
+                    QTimer::singleShot(150, qApp, &QApplication::quit);
+                } else if (res.outcome == update_installer::InstallOutcome::ManualFallback) {
+                    if (m_updateDlg) {
+                        m_updateDlg->setManualInstallReady(res.manualFilePath, res.message);
+                    }
+                    update_installer::openManualTarget(res.manualFilePath);
                 } else {
-                    m_updateDlg->setDownloadReady(path);
+                    if (!m_updateDlg) return;
+                    if (res.message == QStringLiteral("已取消下载")) {
+                        m_updateDlg->restoreUpdateAvailable();
+                    } else {
+                        m_updateDlg->setDownloadFailed(res.message);
+                    }
                 }
             });
 }
@@ -515,7 +534,7 @@ UpdateDialog* AppController::ensureUpdateDialog() {
         connect(dlg, &UpdateDialog::recheckRequested, this, &AppController::openUpdateDialogManual);
         connect(dlg, &UpdateDialog::downloadRequested, this, [this](const UpdateInfo& info) {
             if (!info.downloadUrl.isEmpty()) {
-                m_pendingDownloadReq = m_updateService->downloadAssetAsync(info.downloadUrl, info.assetName);
+                m_pendingDownloadReq = m_updateService->downloadAndInstallAsync(info.downloadUrl, info.assetName);
             }
         });
         connect(dlg, &UpdateDialog::cancelDownloadRequested, m_updateService, &UpdateService::cancelDownload);
@@ -527,6 +546,12 @@ UpdateDialog* AppController::ensureUpdateDialog() {
 void AppController::openUpdateDialogManual() {
     UpdateDialog* dlg = ensureUpdateDialog();
     dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+    if (m_pendingDownloadReq != 0) {
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
+        return;
+    }
     dlg->setCheckingState();
     dlg->show();
     dlg->raise();
