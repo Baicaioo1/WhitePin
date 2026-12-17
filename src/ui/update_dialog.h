@@ -6,6 +6,7 @@
 #include <QString>
 
 class MacSwitch;
+class QCloseEvent;
 class QLabel;
 class QPlainTextEdit;
 class QProgressBar;
@@ -22,6 +23,7 @@ public:
         WhatsNew,
         UpdateAvailable,
         Downloading,
+        Installing,
         ReadyToInstall,
         Failed
     };
@@ -35,16 +37,20 @@ public:
     void setWhatsNewState(const QString& version, const QString& notes, const QString& releaseUrl = {});
     void setCheckResult(const UpdateInfo& info);
     void setDownloadProgress(qint64 receivedBytes, qint64 totalBytes);
-    void setDownloadReady(const QString& filePath);
+    void setInstallingState(const QString& statusText);
+    void setManualInstallReady(const QString& filePath, const QString& reason);
     void setDownloadFailed(const QString& error);
+    void restoreUpdateAvailable();
     void syncUpdatePreferences(bool autoCheckUpdates, bool suppressUpdatePrompts);
 
     Mode mode() const { return m_mode; }
     QString titleText() const;
+    QString subtitleText() const;
     QString notesText() const;
     bool autoCheckChecked() const;
     bool suppressPromptsChecked() const;
     QString primaryButtonText() const;
+    void reject() override;
 
 signals:
     void autoCheckChanged(bool enabled);
@@ -56,6 +62,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void refreshModeUi();
@@ -63,6 +70,8 @@ private:
     Mode m_mode = Mode::Checking;
     UpdateInfo m_info;
     QString m_downloadedFilePath;
+    QString m_installStatus;
+    QString m_manualReason;
     bool m_styled = false;
 
     QLabel* m_titleLabel = nullptr;

@@ -21,9 +21,11 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStyleFactory>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
 #include <cmath>
@@ -33,6 +35,7 @@
 
 #include "annotation/annotation_model.h"
 #include "app/settings.h"
+#include "app/update_installer.h"
 #include "app/updater.h"
 #include "capture/capture_overlay.h"
 #include "capture/capture_toolbar.h"
@@ -1721,7 +1724,8 @@ void testUpdaterAndDialog() {
         "assets": [
             {"name": "WhitePin-v1.2.0-win64-portable.zip", "browser_download_url": "https://example.com/WhitePin.zip"},
             {"name": "WhitePin-v1.2.0-win64-Setup.exe", "browser_download_url": "https://example.com/WhitePin-Setup.exe"},
-            {"name": "WhitePin-v1.2.0-macos.dmg", "browser_download_url": "https://example.com/WhitePin.dmg"}
+            {"name": "WhitePin-v1.2.0-macos.dmg", "browser_download_url": "https://example.com/WhitePin.dmg"},
+            {"name": "WhitePin-v1.2.0-macos.pkg", "browser_download_url": "https://example.com/WhitePin.pkg"}
         ]
     })";
     const UpdateInfo parsed = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.1"), false);
@@ -1730,19 +1734,147 @@ void testUpdaterAndDialog() {
     CHECK(parsed.hasUpdate);
     CHECK(parsed.releaseNotes.contains(QStringLiteral("修复问题并优化性能")));
 #ifdef Q_OS_MACOS
-    CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-macos.dmg"));
+    CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-macos.pkg"));
 #else
     CHECK(parsed.assetName == QStringLiteral("WhitePin-v1.2.0-win64-portable.zip"));
     const UpdateInfo parsedSetup = updater_util::parseGitHubReleaseJson(sampleJson, QStringLiteral("1.1.1"), true);
     CHECK(parsedSetup.assetName == QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe"));
 #endif
 
+    // 3b. Web fallback note extraction & deterministic asset URL filling
+    UpdateInfo fallbackInfo;
+    fallbackInfo.latestVersion = QStringLiteral("1.2.0");
+    updater_util::fillFallbackAssetForVersion(fallbackInfo, false);
+    CHECK(fallbackInfo.downloadUrl.contains(QStringLiteral("v1.2.0/")));
+#ifdef Q_OS_MACOS
+    CHECK(fallbackInfo.assetName == QStringLiteral("WhitePin-v1.2.0-macos.pkg"));
+#else
+    CHECK(fallbackInfo.assetName == QStringLiteral("WhitePin-v1.2.0-win64-portable.zip"));
+    UpdateInfo fallbackSetup;
+    fallbackSetup.latestVersion = QStringLiteral("1.2.0");
+    updater_util::fillFallbackAssetForVersion(fallbackSetup, true);
+    CHECK(fallbackSetup.assetName == QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe"));
+#endif
+
+    const QString sampleWebHtml = QStringLiteral(
+        "<div class=\"markdown-body my-3\">"
+        "<ul><li><strong>热更新</strong>：自动替换旧版并重启</li><li>修复配置丢失</li></ul>"
+        "<h3>Download based on your OS</h3><table><tr><td>skip</td></tr></table></div>");
+    const QString webNotes = updater_util::extractReleaseNotesFromWebHtml(sampleWebHtml, QStringLiteral("1.2.0"));
+    CHECK(webNotes.contains(QStringLiteral("热更新：自动替换旧版并重启")));
+    CHECK(webNotes.contains(QStringLiteral("修复配置丢失")));
+    CHECK(!webNotes.contains(QStringLiteral("skip")));
+
+    // 3c. Hot-update installer mode description, extracted root discovery, ZIP & script generation
+    CHECK(update_installer::describeAutoUpdateMode(QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe")).contains(QStringLiteral("静默安装")));
+    CHECK(update_installer::describeAutoUpdateMode(QStringLiteral("WhitePin-v1.2.0-win64-portable.zip")).contains(QStringLiteral("便携版")));
+    CHECK(update_installer::describeAutoUpdateMode(QStringLiteral("WhitePin-v1.2.0-macos.pkg")).contains(QStringLiteral("macOS")));
+    CHECK(update_installer::describeAutoUpdateMode(QStringLiteral("WhitePin-v1.2.0-macos.dmg")).contains(QStringLiteral("DMG")));
+
+    {
+        QTemporaryDir rootProbeDir;
+        CHECK(rootProbeDir.isValid());
+        const QString flatDir = rootProbeDir.filePath(QStringLiteral("flat"));
+        QDir().mkpath(flatDir);
+        QFile f1(QDir(flatDir).filePath(QStringLiteral("WhitePin.exe")));
+        CHECK(f1.open(QIODevice::WriteOnly));
+        f1.write("MZ");
+        f1.close();
+        CHECK(update_installer::findExtractedRoot(flatDir, QStringLiteral("WhitePin.exe")) == QDir::cleanPath(flatDir));
+
+        const QString nestedBase = rootProbeDir.filePath(QStringLiteral("nested"));
+        const QString nestedInner = QDir(nestedBase).filePath(QStringLiteral("WhitePin"));
+        QDir().mkpath(nestedInner);
+        QFile f2(QDir(nestedInner).filePath(QStringLiteral("WhitePin.exe")));
+        CHECK(f2.open(QIODevice::WriteOnly));
+        f2.write("MZ");
+        f2.close();
+        CHECK(update_installer::findExtractedRoot(nestedBase, QStringLiteral("WhitePin.exe")) == QDir::cleanPath(nestedInner));
+        CHECK(update_installer::findExtractedRoot(nestedBase, QStringLiteral("Missing.exe")).isEmpty());
+    }
+
+#ifdef Q_OS_WIN
+    {
+        QTemporaryDir zipWorkDir;
+        CHECK(zipWorkDir.isValid());
+        const QString payloadDir = zipWorkDir.filePath(QStringLiteral("src/WhitePin"));
+        QDir().mkpath(payloadDir);
+        QFile fakeExe(QDir(payloadDir).filePath(QStringLiteral("WhitePin.exe")));
+        CHECK(fakeExe.open(QIODevice::WriteOnly));
+        QByteArray peBytes(80000, '\0');
+        peBytes[0] = 'M';
+        peBytes[1] = 'Z';
+        fakeExe.write(peBytes);
+        fakeExe.close();
+
+        QFile fakeDll(QDir(payloadDir).filePath(QStringLiteral("Qt6Core.dll")));
+        CHECK(fakeDll.open(QIODevice::WriteOnly));
+        fakeDll.write("stub");
+        fakeDll.close();
+
+        const QString zipPath = zipWorkDir.filePath(QStringLiteral("test_update.zip"));
+        QString srcSq = QDir::toNativeSeparators(payloadDir);
+        srcSq.replace(QLatin1Char('\''), QStringLiteral("''"));
+        QString zipSq = QDir::toNativeSeparators(zipPath);
+        zipSq.replace(QLatin1Char('\''), QStringLiteral("''"));
+        QProcess mkZip;
+        mkZip.start(
+            QStringLiteral("powershell.exe"),
+            {QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+             QStringLiteral("-Command"),
+             QStringLiteral("Compress-Archive -Path '%1' -DestinationPath '%2' -Force").arg(srcSq, zipSq)});
+        CHECK(mkZip.waitForFinished(30000) && mkZip.exitCode() == 0);
+
+        const QString outExtract = zipWorkDir.filePath(QStringLiteral("extracted"));
+        QString extractErr;
+        CHECK(update_installer::extractPortableZip(zipPath, outExtract, &extractErr));
+        CHECK(extractErr.isEmpty());
+        const QString foundRoot = update_installer::findExtractedRoot(outExtract, QStringLiteral("WhitePin.exe"));
+        CHECK(!foundRoot.isEmpty());
+        CHECK(QFileInfo::exists(QDir(foundRoot).filePath(QStringLiteral("Qt6Core.dll"))));
+
+        const QString badZip = zipWorkDir.filePath(QStringLiteral("corrupt.zip"));
+        QFile bf(badZip);
+        CHECK(bf.open(QIODevice::WriteOnly));
+        bf.write("not a zip");
+        bf.close();
+        QString badErr;
+        CHECK(!update_installer::extractPortableZip(badZip, zipWorkDir.filePath(QStringLiteral("bad_out")), &badErr));
+        CHECK(!badErr.isEmpty());
+
+        const QString trickyDir = QStringLiteral("D:\\O'Brien\\桌面 应用\\WhitePin\\");
+        const QString setupScript = update_installer::buildWindowsSetupScript(
+            4242,
+            trickyDir + QStringLiteral("Setup.exe"),
+            trickyDir + QStringLiteral("WhitePin.exe"),
+            QStringLiteral("C:\\Temp\\WhitePinUpdate\\"),
+            trickyDir + QStringLiteral("Downloads\\Setup.exe"));
+        CHECK(setupScript.contains(QStringLiteral("Wait-Process -Id 4242")));
+        CHECK(setupScript.contains(QStringLiteral("O''Brien")));
+        CHECK(setupScript.contains(QStringLiteral("'/VERYSILENT'")));
+        CHECK(setupScript.contains(QStringLiteral("'/CLOSEAPPLICATIONS'")));
+        CHECK(!setupScript.contains(QStringLiteral("\\'")));
+
+        const QString portScript = update_installer::buildWindowsPortableScript(
+            5353,
+            QStringLiteral("C:\\Temp\\extracted\\WhitePin\\"),
+            trickyDir,
+            trickyDir + QStringLiteral("WhitePin.exe"),
+            QStringLiteral("C:\\Temp\\WhitePinUpdate\\"),
+            trickyDir + QStringLiteral("Downloads\\pack.zip"));
+        CHECK(portScript.contains(QStringLiteral("Wait-Process -Id 5353")));
+        CHECK(portScript.contains(QStringLiteral("robocopy 'C:\\Temp\\extracted\\WhitePin' 'D:\\O''Brien\\桌面 应用\\WhitePin'")));
+        CHECK(portScript.contains(QStringLiteral("/XF 'whitepin.ini' 'snappin.ini'")));
+        CHECK(!portScript.contains(QStringLiteral("\\'")));
+    }
+#endif
+
     // 4. UpdateDialog states + SettingsDialog Page 4 bidirectional toggle sync
     UpdateDialog updDlg(true, false);
     updDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
-    updDlg.setWhatsNewState(QStringLiteral("1.1.1"), updater_util::currentReleaseNotes());
+    updDlg.setWhatsNewState(QStringLiteral("1.2.0"), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
-    CHECK(updDlg.notesText().contains(QStringLiteral("WhiteDesk")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("热更新")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -1762,7 +1894,29 @@ void testUpdaterAndDialog() {
     updDlg.setCheckResult(parsed);
     CHECK(updDlg.mode() == UpdateDialog::Mode::UpdateAvailable);
     CHECK(updDlg.titleText().contains(QStringLiteral("1.2.0")));
-    CHECK(updDlg.primaryButtonText() == QStringLiteral("下载更新"));
+    CHECK(updDlg.subtitleText().contains(QStringLiteral("应用内")));
+    CHECK(updDlg.primaryButtonText() == QStringLiteral("立即更新并重启"));
+
+    updDlg.setDownloadProgress(512 * 1024, 1024 * 1024);
+    CHECK(updDlg.mode() == UpdateDialog::Mode::Downloading);
+    updDlg.setInstallingState(QStringLiteral("正在自动替换并重启 WhitePin…"));
+    CHECK(updDlg.mode() == UpdateDialog::Mode::Installing);
+    CHECK(updDlg.subtitleText().contains(QStringLiteral("自动替换")));
+    updDlg.reject();  // Installing state must block accidental Esc/close
+    CHECK(updDlg.mode() == UpdateDialog::Mode::Installing);
+
+    updDlg.setManualInstallReady(QStringLiteral("C:/Downloads/WhitePin-v1.2.0-win64-Setup.exe"), QStringLiteral("目录只读"));
+    CHECK(updDlg.mode() == UpdateDialog::Mode::ReadyToInstall);
+    CHECK(updDlg.subtitleText() == QStringLiteral("目录只读"));
+    CHECK(updDlg.primaryButtonText() == QStringLiteral("运行安装向导"));
+
+    updDlg.setManualInstallReady(QStringLiteral("C:/Downloads/WhitePin-v1.2.0-win64-portable.zip"), QStringLiteral("权限不足"));
+    CHECK(updDlg.primaryButtonText() == QStringLiteral("打开安装包目录"));
+
+    updDlg.setDownloadFailed(QStringLiteral("网络超时"));
+    CHECK(updDlg.mode() == UpdateDialog::Mode::Failed);
+    updDlg.restoreUpdateAvailable();
+    CHECK(updDlg.mode() == UpdateDialog::Mode::UpdateAvailable);
     const QList<MacSwitch*> updSwitches = updDlg.findChildren<MacSwitch*>();
     CHECK(updSwitches.size() == 2);
     updSwitches[1]->setChecked(true);

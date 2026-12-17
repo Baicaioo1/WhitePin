@@ -880,6 +880,7 @@ SettingsDialog::SettingsDialog(
 
     auto* updHint = new QLabel(
         QStringLiteral("开启“自动检查更新”会在启动后静默检索 GitHub Releases 最新版本；"
+                       "发现新版本后支持应用内一键下载、自动替换并重启升级；"
                        "若开启“不提示更新”，则启动时不主动弹出版本或更新内容窗口，您仍可随时在此页或托盘菜单手动检查更新。"),
         pageUpd);
     updHint->setStyleSheet(QStringLiteral("color: #8F98AD; font-size: 11px; padding: 2px 2px 4px 2px;"));

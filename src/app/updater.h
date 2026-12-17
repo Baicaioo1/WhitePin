@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/update_installer.h"
+
 #include <QMetaType>
 #include <QObject>
 #include <QString>
@@ -30,6 +32,8 @@ QString currentVersion();
 QVector<int> parseVersion(const QString& tag);
 bool isNewerVersion(const QString& candidate, const QString& current);
 QString extractCleanReleaseNotes(const QString& rawBody);
+QString extractReleaseNotesFromWebHtml(const QString& html, const QString& version);
+void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller);
 QString currentReleaseNotes();
 bool isInstalledPackage();
 UpdateInfo parseGitHubReleaseJson(const QByteArray& rawJson, const QString& currentVer);
@@ -48,13 +52,14 @@ public:
     ~UpdateService() override;
 
     quint64 checkLatestAsync();
-    quint64 downloadAssetAsync(const QString& url, const QString& suggestedFilename);
+    quint64 downloadAndInstallAsync(const QString& url, const QString& suggestedFilename);
     void cancelDownload();
 
 signals:
     void checkFinished(quint64 reqId, const UpdateInfo& info);
     void downloadProgress(quint64 reqId, qint64 receivedBytes, qint64 totalBytes);
-    void downloadFinished(quint64 reqId, const QString& filePath, const QString& error);
+    void installStatusChanged(quint64 reqId, const QString& statusText);
+    void updateApplied(quint64 reqId, const update_installer::InstallResult& result);
 
 private:
     struct Impl;

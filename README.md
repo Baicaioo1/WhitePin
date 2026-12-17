@@ -1,4 +1,4 @@
-# WhitePin (v1.1.1)
+# WhitePin (v1.2.0)
 
 <p align="left">
   <img src="resources/app_icon.png" alt="WhitePin Icon" width="96" />
@@ -12,22 +12,22 @@
   <thead>
     <tr>
       <th align="left">OS</th>
-      <th align="left">Download（点击直接下载 v1.1.1）</th>
+      <th align="left">Download（点击直接下载 v1.2.0）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>Windows</td>
       <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-win64-Setup.exe"><img src="https://img.shields.io/badge/Setup-x64-2B7DA3?style=flat" height="24" alt="Windows Setup x64"></a><br>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-559EC4?style=flat" height="24" alt="Windows Portable x64"></a>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-Setup.exe"><img src="https://img.shields.io/badge/Setup-x64-2B7DA3?style=flat" height="24" alt="Windows Setup x64"></a><br>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-559EC4?style=flat" height="24" alt="Windows Portable x64"></a>
       </td>
     </tr>
     <tr>
       <td>macOS</td>
       <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.1.1/WhitePin-v1.1.1-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
+        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
       </td>
     </tr>
   </tbody>
@@ -44,7 +44,7 @@
 - **离线 OCR 与 16 家翻译引擎**：
   - 离线 OCR：Windows 调用 WinRT `Windows.Media.Ocr`（含小图自适应超分与深色反相增强）；macOS 调用 `Vision.framework` `VNRecognizeTextRequest`。
   - 翻译支持：**选区内原位覆盖翻译**（按 `Tab` 切换原文/译文）与**独立对照翻译弹窗**，内置免费 Google 翻译、Google Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、DeepLX、百度翻译及自定义 JSON 等 16 种服务配置。
-- **应用内更新中心**：支持自动/手动检查 GitHub Releases 最新版本，弹窗展示「本次更新内容」、后台下载更新包，以及在设置与更新弹窗间双向同步的「自动检查更新」「不提示更新」与「忽略此版本」控制。
+- **应用内热更新与更新中心**：支持自动/手动检查 GitHub Releases 最新版本，弹窗展示「本次更新内容」；点击「立即更新并重启」即可在应用内完成下载、自动替换安装并重启拉起新版（仅受限只读环境或拒绝授权时回退手动向导），并在设置与更新弹窗间双向同步「自动检查更新」「不提示更新」与「忽略此版本」控制。
 
 ## macOS 系统权限指引
 
@@ -74,13 +74,13 @@
 ```bash
 chmod +x macos/build_macos.sh macos/upload_release.sh
 # 一键编译、跑单测、安装到 /Applications 并自动上传 macOS 的 .dmg / .pkg 到 GitHub Release：
-./macos/upload_release.sh v1.1.1
+./macos/upload_release.sh v1.2.0
 
 # 若仅需本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
 
-输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.1.1-macos.dmg`、`dist/WhitePin-v1.1.1-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.2.0-macos.dmg`、`dist/WhitePin-v1.2.0-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 ### Windows（Visual Studio 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 
@@ -88,13 +88,14 @@ chmod +x macos/build_macos.sh macos/upload_release.sh
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
 
-输出位于 `dist/WhitePin`、`dist/WhitePin-v1.1.1-win64-portable.zip`（若本机装有 Inno Setup 6 也会同步生成 `dist/WhitePin-v1.1.1-win64-Setup.exe`）。
+输出位于 `dist/WhitePin`、`dist/WhitePin-v1.2.0-win64-portable.zip`（若本机装有 Inno Setup 6 也会同步生成 `dist/WhitePin-v1.2.0-win64-Setup.exe`）。
 
-## 自动发版工作流
+## 双端发版工作流
 
-推送 `v*` 版本标签即可同时触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 完成 Windows（`Portable.zip`）与 macOS（`.dmg` / `.pkg`）双端构建测试，并自动发布到同一个 GitHub Release：
+1. 推送 `v*` 版本标签后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会自动在 `windows-latest` 上编译测试并发布 `Setup.exe` 与 `Portable.zip` 到对应 GitHub Release；
+2. 随后在 Mac mini 执行 `./macos/upload_release.sh v1.2.0` 编译测试并补传 macOS `.dmg` 与 `.pkg` 至同一 Release：
 
 ```bash
-git tag v1.1.1
-git push origin v1.1.1
+git tag v1.2.0
+git push origin v1.2.0
 ```

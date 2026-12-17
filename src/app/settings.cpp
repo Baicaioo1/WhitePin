@@ -13,23 +13,35 @@
 
 QString settingsFilePath() {
     const QString exeDir = QCoreApplication::applicationDirPath();
+    QString targetIni;
+#ifdef Q_OS_MACOS
+    // Always store settings outside the .app bundle so in-app hot updates do not wipe whitepin.ini.
+    QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (appData.isEmpty()) {
+        appData = QDir::homePath() + QStringLiteral("/Library/Application Support/WhitePin");
+    }
+    QDir().mkpath(appData);
+    targetIni = QDir(appData).filePath(QStringLiteral("whitepin.ini"));
+#else
     const QString portableIni = QDir(exeDir).filePath(QStringLiteral("whitepin.ini"));
     const bool usePortable = QFileInfo::exists(portableIni) || QFileInfo(exeDir).isWritable();
-    QString targetIni = portableIni;
+    targetIni = portableIni;
     if (!usePortable) {
         const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         QDir().mkpath(appData);
         targetIni = QDir(appData).filePath(QStringLiteral("whitepin.ini"));
     }
+#endif
 
     if (!QFileInfo::exists(targetIni)) {
         const QString genericData = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const QString bundlePortableIni = QDir(exeDir).filePath(QStringLiteral("whitepin.ini"));
         const QString legacyPortable = QDir(exeDir).filePath(QStringLiteral("snappin.ini"));
         const QString legacyAppData = genericData.isEmpty()
             ? QString()
             : QDir(genericData).filePath(QStringLiteral("SnapPin/SnapPin/snappin.ini"));
-        for (const QString& legacy : {legacyPortable, legacyAppData}) {
-            if (!legacy.isEmpty() && QFileInfo::exists(legacy)) {
+        for (const QString& legacy : {bundlePortableIni, legacyPortable, legacyAppData}) {
+            if (!legacy.isEmpty() && legacy != targetIni && QFileInfo::exists(legacy)) {
                 QFile::copy(legacy, targetIni);
                 break;
             }

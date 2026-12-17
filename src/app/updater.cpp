@@ -25,7 +25,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.1.0");
+    return QStringLiteral("1.2.0");
 #endif
 }
 
@@ -103,17 +103,82 @@ QString extractCleanReleaseNotes(const QString& rawBody) {
     return text.trimmed();
 }
 
+QString extractReleaseNotesFromWebHtml(const QString& html, const QString& version) {
+    if (html.trimmed().isEmpty()) {
+        return QStringLiteral("检测到新版本 v%1，点击下方“立即更新并重启”即可在应用内自动完成升级。").arg(version);
+    }
+
+    static const QRegularExpression mdBodyRe(
+        QStringLiteral("<div[^>]*class=\"[^\"]*markdown-body[^\"]*\"[^>]*>([\\s\\S]*?)(?:<h[1-6][^>]*>\\s*(?:Download based on your OS|下载|选择对应系统)|<table\\b|</div>\\s*</div>)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = mdBodyRe.match(html);
+    QString frag = m.hasMatch() ? m.captured(1) : QString();
+    if (frag.trimmed().isEmpty()) {
+        return QStringLiteral("检测到新版本 v%1，点击下方“立即更新并重启”即可在应用内自动完成升级。").arg(version);
+    }
+
+    static const QRegularExpression tableRe(QStringLiteral("<table[\\s\\S]*?</table>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression breakRe(QStringLiteral("(?:<br\\s*/?>|</li>|</p>|</h[1-6]>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression liRe(QStringLiteral("<li[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression tagRe(QStringLiteral("<[^>]+>"));
+    frag.remove(tableRe);
+    frag.replace(breakRe, QStringLiteral("\n"));
+    frag.replace(liRe, QStringLiteral("• "));
+    frag.remove(tagRe);
+
+    frag.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    frag.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    frag.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    frag.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    frag.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+    frag.replace(QStringLiteral("&#x27;"), QStringLiteral("'"));
+    frag.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+
+    const QString cleaned = extractCleanReleaseNotes(frag);
+    return cleaned.isEmpty()
+        ? QStringLiteral("检测到新版本 v%1，点击下方“立即更新并重启”即可在应用内自动完成升级。").arg(version)
+        : cleaned;
+}
+
+void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) {
+    QString ver = info.latestVersion.trimmed();
+    if (ver.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) {
+        ver = ver.mid(1);
+    }
+    if (ver.isEmpty()) return;
+
+    const QString base = QStringLiteral("https://github.com/%1/releases/download/v%2")
+                             .arg(QString::fromUtf8(kGitHubRepo), ver);
+#ifdef Q_OS_MACOS
+    (void)preferWindowsInstaller;
+    if (info.assetName.isEmpty()) {
+        info.assetName = QStringLiteral("WhitePin-v%1-macos.pkg").arg(ver);
+    }
+#else
+    if (info.assetName.isEmpty()) {
+        info.assetName = preferWindowsInstaller
+            ? QStringLiteral("WhitePin-v%1-win64-Setup.exe").arg(ver)
+            : QStringLiteral("WhitePin-v%1-win64-portable.zip").arg(ver);
+    }
+#endif
+    if (info.downloadUrl.isEmpty()) {
+        info.downloadUrl = base + QLatin1Char('/') + info.assetName;
+    }
+}
+
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.1.1 更新内容：\n\n"
-        "• 品牌图标全新升级：与 WhiteDesk 保持一致的满幅蓝底渐变圆角底板（#42B4FF → #525CF0）配合磨砂浮卡与纯白极简图钉。\n"
-        "• 新增 Windows 安装版（Setup.exe）：提供桌面快捷方式、开机自启可选项及无损覆盖升级（保留原有配置与密钥），同时保留免安装便携版。\n"
-        "• 优化更新体验：安装版与便携版分别智能匹配对应的 .exe 安装程序或 .zip 便携包，并瘦身优化 macOS .dmg 镜像体积。");
+        "WhitePin v1.2.0 更新内容：\n\n"
+        "• 新增双端「应用内热更新」：点击“立即更新并重启”即可在应用内后台静默下载、自动替换旧版本并重启拉起新版（仅只读受保护路径或拒绝授权等需手动场景回退至系统安装向导）。\n"
+        "• 修复 Windows Setup 安装向导中文编码：为 Inno Setup 脚本补充 UTF-8 BOM，避免英文构建环境下选项乱码。\n"
+        "• 优化 macOS 配置持久化：将 whitepin.ini 独立保存于 Application Support 目录（并自动迁移旧版包内配置），避免热更新替换 .app 时丢失设置。");
 }
 
 bool isInstalledPackage() {
 #ifdef Q_OS_WIN
-    return QFileInfo::exists(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("unins000.exe")));
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    return QFileInfo::exists(appDir.filePath(QStringLiteral("unins000.exe"))) ||
+           QFileInfo::exists(appDir.filePath(QStringLiteral("unins001.exe")));
 #else
     return false;
 #endif
@@ -165,8 +230,8 @@ UpdateInfo parseGitHubReleaseJson(
     const QJsonArray assets = obj.value(QStringLiteral("assets")).toArray();
 #ifdef Q_OS_MACOS
     (void)preferWindowsInstaller;
-    const QString preferredExt = QStringLiteral(".dmg");
-    const QString fallbackExt = QStringLiteral(".pkg");
+    const QString preferredExt = QStringLiteral(".pkg");
+    const QString fallbackExt = QStringLiteral(".dmg");
 #else
     const QString preferredExt = preferWindowsInstaller ? QStringLiteral(".exe") : QStringLiteral(".zip");
     const QString fallbackExt = preferWindowsInstaller ? QStringLiteral(".zip") : QStringLiteral(".exe");
@@ -243,9 +308,12 @@ UpdateInfo checkViaWebFallback(const QString& currentVer) {
     info.latestVersion = ver;
     info.hasUpdate = updater_util::isNewerVersion(ver, currentVer);
     info.releaseUrl = QStringLiteral("https://github.com/Baicaioo1/WhitePin/releases/tag/v%1").arg(ver);
-    info.releaseNotes = info.hasUpdate
-        ? QStringLiteral("检测到新版本 v%1，请点击下方“打开发布页”查看详细更新日志并下载安装包。").arg(ver)
-        : updater_util::currentReleaseNotes();
+    if (info.hasUpdate) {
+        updater_util::fillFallbackAssetForVersion(info, updater_util::isInstalledPackage());
+        info.releaseNotes = updater_util::extractReleaseNotesFromWebHtml(html, ver);
+    } else {
+        info.releaseNotes = updater_util::currentReleaseNotes();
+    }
     return info;
 }
 
@@ -334,11 +402,7 @@ struct UpdateService::Impl {
                     emit owner->checkFinished(job.reqId, info);
                 }
             } else {
-                QString dlDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-                if (dlDir.isEmpty()) {
-                    dlDir = QDir::tempPath();
-                }
-                QDir().mkpath(dlDir);
+                const QString dlDir = update_installer::stagingDir();
                 QString safeName = QFileInfo(job.filename).fileName();
                 if (safeName.isEmpty()) {
                     safeName = QStringLiteral("WhitePin_update.bin");
@@ -374,13 +438,24 @@ struct UpdateService::Impl {
                     120000);
 
                 if (!stop) {
-                    if (dl.ok) {
-                        emit owner->downloadFinished(job.reqId, destPath, QString());
+                    if (!dl.ok) {
+                        update_installer::InstallResult failedRes;
+                        failedRes.outcome = update_installer::InstallOutcome::Failed;
+                        failedRes.message = QString::fromUtf8(dl.error.c_str());
+                        emit owner->updateApplied(job.reqId, failedRes);
                     } else {
-                        emit owner->downloadFinished(
-                            job.reqId,
-                            QString(),
-                            QString::fromUtf8(dl.error.c_str()));
+                        emit owner->installStatusChanged(job.reqId, QStringLiteral("下载完成，正在准备自动更新…"));
+                        const update_installer::InstallResult res = update_installer::prepareAndApplyUpdate(
+                            destPath,
+                            safeName,
+                            [this, reqId](const QString& statusText) {
+                                if (!stop && !statusText.isEmpty()) {
+                                    emit owner->installStatusChanged(reqId, statusText);
+                                }
+                            });
+                        if (!stop) {
+                            emit owner->updateApplied(job.reqId, res);
+                        }
                     }
                 }
             }
@@ -390,6 +465,7 @@ struct UpdateService::Impl {
 
 UpdateService::UpdateService(QObject* parent) : QObject(parent) {
     qRegisterMetaType<UpdateInfo>("UpdateInfo");
+    qRegisterMetaType<update_installer::InstallResult>("update_installer::InstallResult");
     m_impl = std::make_unique<Impl>(this);
 }
 
@@ -405,7 +481,7 @@ quint64 UpdateService::checkLatestAsync() {
     return id;
 }
 
-quint64 UpdateService::downloadAssetAsync(const QString& url, const QString& suggestedFilename) {
+quint64 UpdateService::downloadAndInstallAsync(const QString& url, const QString& suggestedFilename) {
     m_impl->cancelDownload.store(false);
     const quint64 id = m_nextId.fetch_add(1);
     {

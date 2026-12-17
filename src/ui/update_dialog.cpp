@@ -1,9 +1,11 @@
 #include "ui/update_dialog.h"
 
+#include "app/update_installer.h"
 #include "platform/win_window_style.h"
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
 
+#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -13,13 +15,13 @@
 #include <QLabel>
 #include <QPixmap>
 #include <QPlainTextEdit>
-#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 
@@ -34,33 +36,6 @@ QWidget* makeToggleRow(const QString& title, MacSwitch* sw, QWidget* parent) {
     lay->addWidget(lbl, 1);
     lay->addWidget(sw);
     return row;
-}
-
-void openDownloadedTarget(const QString& filePath) {
-    if (filePath.isEmpty()) return;
-    const QFileInfo fi(filePath);
-#ifdef Q_OS_WIN
-    if (fi.exists()) {
-        if (fi.suffix().compare(QLatin1String("exe"), Qt::CaseInsensitive) == 0 &&
-            QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absoluteFilePath()))) {
-            return;
-        }
-        if (QProcess::startDetached(
-                QStringLiteral("explorer.exe"),
-                {QStringLiteral("/select,") + QDir::toNativeSeparators(fi.absoluteFilePath())})) {
-            return;
-        }
-    }
-#elif defined(Q_OS_MACOS)
-    if (fi.exists()) {
-        if (QProcess::startDetached(
-                QStringLiteral("open"),
-                {QStringLiteral("-R"), fi.absoluteFilePath()})) {
-            return;
-        }
-    }
-#endif
-    QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
 }
 
 }  // namespace
@@ -206,19 +181,27 @@ UpdateDialog::UpdateDialog(
 
     m_closeBtn = new QPushButton(QStringLiteral("关闭"), this);
     connect(m_closeBtn, &QPushButton::clicked, this, [this]() {
+        if (m_mode == Mode::Installing) {
+            return;
+        }
         if (m_mode == Mode::Downloading) {
+            m_closeBtn->setEnabled(false);
+            m_progressLabel->setText(QStringLiteral("正在取消下载..."));
             emit cancelDownloadRequested();
         } else {
             reject();
         }
     });
 
-    m_primaryBtn = new QPushButton(QStringLiteral("下载更新"), this);
+    m_primaryBtn = new QPushButton(QStringLiteral("立即更新并重启"), this);
     m_primaryBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(m_primaryBtn, &QPushButton::clicked, this, [this]() {
         if (m_mode == Mode::UpdateAvailable) {
             if (!m_info.downloadUrl.isEmpty()) {
                 m_mode = Mode::Downloading;
+                m_progressBar->setRange(0, 100);
+                m_progressBar->setValue(0);
+                m_progressLabel->setText(QStringLiteral("正在连接下载服务器..."));
                 refreshModeUi();
                 emit downloadRequested(m_info);
             } else {
@@ -228,7 +211,7 @@ UpdateDialog::UpdateDialog(
                 QDesktopServices::openUrl(QUrl(u));
             }
         } else if (m_mode == Mode::ReadyToInstall) {
-            openDownloadedTarget(m_downloadedFilePath);
+            update_installer::openManualTarget(m_downloadedFilePath);
             accept();
         }
     });
@@ -253,9 +236,33 @@ void UpdateDialog::showEvent(QShowEvent* event) {
     activateAppForDialog(this);
 }
 
+void UpdateDialog::closeEvent(QCloseEvent* event) {
+    if (m_mode == Mode::Installing) {
+        event->ignore();
+        return;
+    }
+    if (m_mode == Mode::Downloading) {
+        emit cancelDownloadRequested();
+    }
+    QDialog::closeEvent(event);
+}
+
+void UpdateDialog::reject() {
+    if (m_mode == Mode::Installing) {
+        return;
+    }
+    if (m_mode == Mode::Downloading) {
+        emit cancelDownloadRequested();
+    }
+    QDialog::reject();
+}
+
 void UpdateDialog::setCheckingState() {
     m_mode = Mode::Checking;
     m_info = UpdateInfo{};
+    m_downloadedFilePath.clear();
+    m_installStatus.clear();
+    m_manualReason.clear();
     m_info.currentVersion = updater_util::currentVersion();
     m_info.releaseUrl = QString::fromUtf8(updater_util::kReleasesListUrl);
     m_info.releaseNotes = updater_util::currentReleaseNotes();
@@ -265,6 +272,9 @@ void UpdateDialog::setCheckingState() {
 void UpdateDialog::setWhatsNewState(const QString& version, const QString& notes, const QString& releaseUrl) {
     m_mode = Mode::WhatsNew;
     m_info = UpdateInfo{};
+    m_downloadedFilePath.clear();
+    m_installStatus.clear();
+    m_manualReason.clear();
     m_info.currentVersion = version.isEmpty() ? updater_util::currentVersion() : version;
     m_info.latestVersion = m_info.currentVersion;
     m_info.releaseNotes = notes.trimmed().isEmpty() ? updater_util::currentReleaseNotes() : notes.trimmed();
@@ -276,6 +286,9 @@ void UpdateDialog::setWhatsNewState(const QString& version, const QString& notes
 
 void UpdateDialog::setCheckResult(const UpdateInfo& info) {
     m_info = info;
+    m_downloadedFilePath.clear();
+    m_installStatus.clear();
+    m_manualReason.clear();
     if (!info.error.isEmpty()) {
         m_mode = Mode::Failed;
     } else if (info.hasUpdate) {
@@ -298,7 +311,7 @@ void UpdateDialog::setDownloadProgress(qint64 receivedBytes, qint64 totalBytes) 
         const double recMb = static_cast<double>(receivedBytes) / (1024.0 * 1024.0);
         const double totMb = static_cast<double>(totalBytes) / (1024.0 * 1024.0);
         m_progressLabel->setText(
-            QStringLiteral("正在下载 %1：%2 MB / %3 MB (%4%)")
+            QStringLiteral("正在应用内下载 %1：%2 MB / %3 MB (%4%)")
                 .arg(m_info.assetName.isEmpty() ? QStringLiteral("更新包") : m_info.assetName)
                 .arg(recMb, 0, 'f', 1)
                 .arg(totMb, 0, 'f', 1)
@@ -310,18 +323,36 @@ void UpdateDialog::setDownloadProgress(qint64 receivedBytes, qint64 totalBytes) 
     }
 }
 
-void UpdateDialog::setDownloadReady(const QString& filePath) {
+void UpdateDialog::setInstallingState(const QString& statusText) {
+    m_installStatus = statusText;
+    m_mode = Mode::Installing;
+    refreshModeUi();
+}
+
+void UpdateDialog::setManualInstallReady(const QString& filePath, const QString& reason) {
     m_downloadedFilePath = filePath;
+    m_manualReason = reason;
     m_mode = Mode::ReadyToInstall;
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(100);
-    m_progressLabel->setText(QStringLiteral("已保存至：%1").arg(QDir::toNativeSeparators(filePath)));
+    m_progressLabel->setText(QStringLiteral("安装包位置：%1").arg(QDir::toNativeSeparators(filePath)));
     refreshModeUi();
 }
 
 void UpdateDialog::setDownloadFailed(const QString& error) {
     m_mode = Mode::Failed;
-    m_info.error = error.isEmpty() ? QStringLiteral("下载更新包失败") : error;
+    m_info.error = error.isEmpty() ? QStringLiteral("下载或应用更新失败") : error;
+    refreshModeUi();
+}
+
+void UpdateDialog::restoreUpdateAvailable() {
+    m_installStatus.clear();
+    m_manualReason.clear();
+    if (!m_info.latestVersion.isEmpty() && m_info.hasUpdate) {
+        m_mode = Mode::UpdateAvailable;
+    } else {
+        m_mode = Mode::UpToDate;
+    }
     refreshModeUi();
 }
 
@@ -334,6 +365,10 @@ void UpdateDialog::syncUpdatePreferences(bool autoCheckUpdates, bool suppressUpd
 
 QString UpdateDialog::titleText() const {
     return m_titleLabel ? m_titleLabel->text() : QString();
+}
+
+QString UpdateDialog::subtitleText() const {
+    return m_subtitleLabel ? m_subtitleLabel->text() : QString();
 }
 
 QString UpdateDialog::notesText() const {
@@ -358,11 +393,14 @@ void UpdateDialog::refreshModeUi() {
         : m_info.currentVersion;
 
     m_ignoreBtn->setVisible(m_mode == Mode::UpdateAvailable);
-    m_openReleaseBtn->setVisible(m_mode != Mode::Checking);
+    m_openReleaseBtn->setVisible(m_mode != Mode::Checking && m_mode != Mode::Installing);
     m_recheckBtn->setVisible(
         m_mode == Mode::UpToDate || m_mode == Mode::WhatsNew || m_mode == Mode::Failed);
-    m_progressWrap->setVisible(m_mode == Mode::Downloading || m_mode == Mode::ReadyToInstall);
+    m_progressWrap->setVisible(
+        m_mode == Mode::Downloading || m_mode == Mode::Installing || m_mode == Mode::ReadyToInstall);
     m_primaryBtn->setVisible(m_mode == Mode::UpdateAvailable || m_mode == Mode::ReadyToInstall);
+    m_closeBtn->setVisible(m_mode != Mode::Installing);
+    m_closeBtn->setEnabled(true);
 
     switch (m_mode) {
         case Mode::Checking:
@@ -396,9 +434,9 @@ void UpdateDialog::refreshModeUi() {
             m_titleLabel->setText(QStringLiteral("发现新版本 v%1").arg(m_info.latestVersion));
             m_badgeLabel->setText(QStringLiteral("v%1 → v%2").arg(curr, m_info.latestVersion));
             m_subtitleLabel->setText(
-                m_info.assetName.isEmpty()
+                m_info.downloadUrl.isEmpty()
                     ? QStringLiteral("请查看本次更新内容并前往发布页下载安装包")
-                    : QStringLiteral("可下载更新包：%1").arg(m_info.assetName));
+                    : update_installer::describeAutoUpdateMode(m_info.assetName));
             m_notesEdit->setPlainText(
                 m_info.releaseNotes.trimmed().isEmpty()
                     ? QStringLiteral("暂无详细更新日志，请点击“打开发布页”查看。")
@@ -406,31 +444,46 @@ void UpdateDialog::refreshModeUi() {
             m_primaryBtn->setText(
                 m_info.downloadUrl.isEmpty()
                     ? QStringLiteral("前往下载")
-                    : QStringLiteral("下载更新"));
+                    : QStringLiteral("立即更新并重启"));
             m_closeBtn->setText(QStringLiteral("稍后再说"));
             break;
         case Mode::Downloading:
             m_titleLabel->setText(QStringLiteral("正在下载更新 v%1").arg(m_info.latestVersion));
             m_badgeLabel->setText(QStringLiteral("下载中"));
-            m_subtitleLabel->setText(QStringLiteral("下载完成后将保存至系统“下载”文件夹"));
+            m_subtitleLabel->setText(QStringLiteral("正在应用内下载更新包，完成后将自动替换并重启"));
             m_closeBtn->setText(QStringLiteral("取消下载"));
             break;
+        case Mode::Installing: {
+            const QString status = m_installStatus.isEmpty()
+                ? QStringLiteral("正在准备自动替换并重启 WhitePin...")
+                : m_installStatus;
+            m_titleLabel->setText(QStringLiteral("正在应用更新 v%1").arg(m_info.latestVersion));
+            m_badgeLabel->setText(QStringLiteral("安装中"));
+            m_subtitleLabel->setText(status);
+            m_progressBar->setRange(0, 0);
+            m_progressLabel->setText(status);
+            break;
+        }
         case Mode::ReadyToInstall:
-            m_titleLabel->setText(QStringLiteral("更新包下载完成"));
-            m_badgeLabel->setText(QStringLiteral("已就绪"));
+            m_titleLabel->setText(QStringLiteral("需要手动完成安装"));
+            m_badgeLabel->setText(QStringLiteral("手动安装"));
             m_subtitleLabel->setText(
-                m_downloadedFilePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)
-                    ? QStringLiteral("点击“运行安装向导”即可直接覆盖升级至新版本")
-                    : QStringLiteral("解压或打开下载目录中的安装包即可完成升级"));
-            m_primaryBtn->setText(
-                m_downloadedFilePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)
-                    ? QStringLiteral("运行安装向导")
-                    : QStringLiteral("打开安装包目录"));
+                m_manualReason.isEmpty()
+                    ? QStringLiteral("当前环境无法自动替换，请通过下方安装包手动升级")
+                    : m_manualReason);
+            if (m_downloadedFilePath.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive) ||
+                m_downloadedFilePath.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive)) {
+                m_primaryBtn->setText(QStringLiteral("运行安装向导"));
+            } else if (m_downloadedFilePath.endsWith(QLatin1String(".dmg"), Qt::CaseInsensitive)) {
+                m_primaryBtn->setText(QStringLiteral("打开磁盘映像"));
+            } else {
+                m_primaryBtn->setText(QStringLiteral("打开安装包目录"));
+            }
             m_closeBtn->setText(QStringLiteral("关闭"));
             break;
         case Mode::Failed:
-            m_titleLabel->setText(QStringLiteral("检查或下载更新失败"));
-            m_badgeLabel->setText(QStringLiteral("网络异常"));
+            m_titleLabel->setText(QStringLiteral("检查或应用更新失败"));
+            m_badgeLabel->setText(QStringLiteral("异常"));
             m_subtitleLabel->setText(m_info.error);
             m_notesEdit->setPlainText(
                 QStringLiteral("错误信息：%1\n\n%2")

@@ -4,7 +4,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(WhitePin VERSION 1.1.1 LANGUAGES CXX)
+project(WhitePin VERSION 1.2.0 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -38,6 +38,8 @@ set(WHITEPIN_COMMON_SOURCES
     src/app/tray_manager.cpp
     src/app/updater.h
     src/app/updater.cpp
+    src/app/update_installer.h
+    src/app/update_installer_common.cpp
     src/app/app_controller.h
     src/app/app_controller.cpp
     src/platform/win_capture.h
@@ -106,6 +108,7 @@ set(WHITEPIN_COMMON_SOURCES
 if(WIN32)
     set(WHITEPIN_PLATFORM_SOURCES
         src/app/single_instance.cpp
+        src/app/update_installer_win.cpp
         src/platform/win_capture.cpp
         src/platform/win_window_detector.cpp
         src/platform/win_hotkey.cpp
@@ -118,6 +121,7 @@ if(WIN32)
     )
 elseif(APPLE)
     set(WHITEPIN_OBJCXX_SOURCES
+        src/app/update_installer_mac.mm
         src/platform/mac_permissions.mm
         src/platform/mac_capture.mm
         src/platform/mac_window_detector.mm
