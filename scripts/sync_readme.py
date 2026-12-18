@@ -164,6 +164,7 @@ def render_badges(version: str, core_mb: str, suites: int) -> str:
         f'  <img src="https://img.shields.io/badge/core-{core_mb.replace(" ", "%20")}-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />\n'
         f'  <img src="https://img.shields.io/badge/tests-{suites}%2F{suites}%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />\n'
         f'  <a href="https://github.com/{GITHUB_REPO}/actions"><img src="https://img.shields.io/github/actions/workflow/status/{GITHUB_REPO}/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>\n'
+        f'  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>\n'
         f'</p>'
     )
 
@@ -380,6 +381,7 @@ def run_self_test() -> int:
         rm = (r / "README.md").read_text(encoding="utf-8")
         assert "v1.2.3" in rm and "测试热更新" in rm and "30 / 30 PASS" in rm and "2 家接口" in rm
         assert "9.80 MB" in rm and "26.0 MB" in rm and "v1.2.0" in rm
+        assert "license-MIT" in rm
         hero = (r / "docs" / "assets" / "hero-dark.svg").read_text(encoding="utf-8")
         assert ">v1.2.3<" in hero and ">1.25 MB 核心<" in hero and ">2 翻译引擎<" in hero
 

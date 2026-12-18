@@ -6,6 +6,8 @@
 
 **极致轻量的跨平台原生截图、标注、桌面贴图、滚动长截图与原位翻译工具**
 
+**简体中文（当前）** | [English](docs/README.en.md)
+
 <!-- AUTO:BADGES:START -->
 <p>
   <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.2.0" /></a>
@@ -13,6 +15,7 @@
   <img src="https://img.shields.io/badge/core-1.18%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
   <img src="https://img.shields.io/badge/tests-24%2F24%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>
 </p>
 <!-- AUTO:BADGES:END -->
 
