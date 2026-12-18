@@ -1,101 +1,236 @@
-# WhitePin (v1.2.0)
+<div align="center">
 
-<p align="left">
-  <img src="resources/app_icon.png" alt="WhitePin Icon" width="96" />
+<img src="resources/app_icon.png" alt="WhitePin Logo" width="88" height="88" />
+
+# WhitePin
+
+**极致轻量的跨平台原生截图、标注、桌面贴图、滚动长截图与原位翻译工具**
+
+<!-- AUTO:BADGES:START -->
+<p>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.2.0" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2014%2B-64748B?style=flat-square&labelColor=0F172A" alt="Platform" />
+  <img src="https://img.shields.io/badge/core-1.18%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
+  <img src="https://img.shields.io/badge/tests-24%2F24%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
+  <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>
+</p>
+<!-- AUTO:BADGES:END -->
+
+[立即下载](#download) · [实机界面](#visual-overview) · [热更新链路](#hot-update) · [工具对比](#comparison) · [快捷键](#shortcuts) · [原生架构](#architecture) · [更新日志](CHANGELOG.md)
+
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg" />
+  <img src="docs/assets/hero-dark.svg" width="100%" alt="WhitePin 跨平台原生截图、原位覆盖翻译、桌面贴图与应用内热更新工作台" />
+</picture>
+
+</div>
+
+<br />
+
+> 拒绝动辄百 MB 的 Electron 壳和繁琐的手动更新。**WhitePin** 基于 C++20 与 Qt 6 Widgets 原生构建，在 **Windows** 与 **macOS 14+** 上直接调用系统底层捕获、离线 OCR 与硬编录屏能力，开箱即用，静默守护。
+
+<!-- AUTO:KPI:START -->
+| 核心体积 | 运行时依赖 | 翻译引擎 | 自动化测试 |
+| :---: | :---: | :---: | :---: |
+| **1.18 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 重型框架**<br><sub>无 Electron / WebEngine / Qml / Svg</sub> | **16 家接口**<br><sub>含免费 Google · Gemini · 原位译</sub> | **24 / 24 PASS**<br><sub>桌面与 offscreen 双模式门禁</sub> |
+<!-- AUTO:KPI:END -->
+
+---
+
+<!-- AUTO:WHATS_NEW:START -->
+### 最新更新 · `v1.2.0` （2026-12-17）
+
+- **双端应用内热更新（点击即自动替换并重启）**：
+  - **Windows 安装版**：在应用内下载 `Setup.exe` 并校验 PE 文件头后，由独立后台进程等待主程序退出、执行静默无弹窗覆盖升级，并自动拉起新版 `WhitePin.exe`。
+  - **Windows 便携版**：在应用内下载 `.zip` 并解压校验后，检查目录写入权限并以 `robocopy` 原位增量替换运行库与主程序（保留 `whitepin.ini`），完成后自动重启；若运行于只读或受保护目录，则自动保存至下载目录并引导手动升级。
+  - **macOS 原生版**：优先拉取 `.pkg` 更新包并解压校验 `CFBundleIdentifier`；对用户可写目录直接原子替换 `.app` 并剥离隔离属性后重启；对 `/Applications` 管理员目录通过系统原生授权弹窗执行静默安装与拉起；若运行于只读 `.dmg` 镜像、`AppTranslocation` 隔离路径或拒绝授权，则平滑回退至下载目录打开安装包向导。
+  - **弱网/限流兜底**：优化 GitHub Release 网页端回退解析，确保 API 限流时仍可提取「本次更新内容」与匹配安装包完成热更新。
+- **修复 Windows 安装向导中文编码**：为 `packaging/WhitePin.iss` 补充 UTF-8 BOM，彻底修复英文云端构建环境中附加任务与安装结束勾选框文字乱码问题。
+- **优化 macOS 配置持久化**：macOS 端将 `whitepin.ini` 固定保存在 `Application Support` 目录（并自动迁移旧版 `.app` 包内配置），避免应用内热更新替换 `.app` 时丢失原有设置。
+
+<details>
+<summary>查看近期历史版本变更（来自 CHANGELOG.md）</summary>
+
+#### v1.1.1 (2026-12-17)
+
+- **图标风格重绘（对齐 WhiteDesk 家族）**：更换为与 `WhiteDesk` 统一大小比例的满幅蓝底渐变圆角底板（`#42B4FF → #525CF0` + 顶部高光边），搭配半透明磨砂底卡与纯白 2D 扁平极简图钉，高分屏与 16/32px 托盘小图标均清晰协调。
+- **新增 Windows 安装版（`.exe`）**：新增基于 Inno Setup 的 `WhitePin-v1.1.1-win64-Setup.exe` 安装程序，支持一键创建桌面快捷方式、可选开机自启、覆盖升级自动保留用户设置，同时保留免安装绿色便携版。
+- **更新中心智能识别安装方式**：Windows 安装版优先匹配并下载 `.exe` 安装向导（完成后可直接启动安装），便携版优先匹配 `.zip` 压缩包；同步瘦身 macOS `.dmg`（不再重复嵌套 `.pkg`，体积减半）。
+
+#### v1.1.0 (2026-12-17)
+
+- **图标风格升级**：参考 WhiteSee 视觉语言重绘白色连续圆角底板与钴蓝-青蓝立体图钉图标，兼顾 256px 展示质感与 32px 托盘辨识度。
+- **新增 macOS 原生客户端与系统权限引导**：
+  - 全量适配 macOS 14+ 原生架构：基于 `ScreenCaptureKit` 进行零残留多屏与 Retina 截图、`AXUIElement` + `CGWindowList` 实现窗口与控件级吸附、`CGEvent` 实现分栏滚动长截图、`AVAssetWriter` 原生 H.264 录屏、`Vision` 框架离线中英日韩 OCR、`Carbon` 全局快捷键、`NSURLSession` 代理感知翻译与更新下载，以及 `NSWindow` 桌面贴图置顶/鼠标穿透/防截屏隐藏与 `LaunchAgents` 开机自启。
+  - 新增 macOS TCC 系统权限引导弹窗与偏好设置「系统权限」卡片：实时展示「屏幕录制」与「辅助功能」授权状态，提供一键请求授权、系统设置深链接跳转与状态刷新。
+- **新增更新中心弹窗与双向设置同步**：
+  - 新增统一更新弹窗，直观展示「本次更新内容」、版本更新检查与 GitHub Release 安装包后台下载进度。
+  - 托盘菜单及偏好设置新增「软件更新」页，支持手动「检查更新...」，并在设置与更新弹窗之间双向实时同步「自动检查更新」与「不提示更新」开关。
+- **双端 CI 与发布工作流**：新增 GitHub Actions 工作流，自动在 Windows 与 macOS 环境完成编译、24 套单元测试与便携版/DMG 封包发布。
+
+#### v1.0.0 (2026-12-03)
+
+- 首个完整功能版本：智能截图（4×4px 元素吸附）、macOS 风格半透明标注工具栏与美化序号标注、桌面多贴图、分栏自适应自动滚动长截图、原生 MP4/GIF 区域录屏、离线 OCR 划词识别、16 家翻译接口及选区内原位覆盖翻译、深色界面主题与单实例便携部署。
+
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。
+</details>
+<!-- AUTO:WHATS_NEW:END -->
+
+---
+
+<a id="download"></a>
+
+## 下载与安装
+
+<!-- AUTO:DOWNLOADS:START -->
+| 平台 | 推荐版本 | 体积 | 直接下载（自动同步至最新正式版） |
+| :--- | :--- | :---: | :--- |
+| **Windows 10/11 (x64)** | 安装向导版（推荐） | `9.59 MB` | [<img src="https://img.shields.io/badge/Setup-v1.2.0-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-Setup.exe) |
+| **Windows 10/11 (x64)** | 免安装便携版 | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.2.0-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-portable.zip) |
+| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | `29.9 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.dmg) |
+| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | `26.9 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.pkg) |
+<!-- AUTO:DOWNLOADS:END -->
+
+> [!TIP]
+> **应用内热更新（无需再手动找安装包）**：从 `v1.2.0` 起，检测到新版本后只需点击弹窗中的 **「立即更新并重启」**，程序会在后台完成下载校验、原位替换旧版本并自动重启（自动保留 `whitepin.ini` 与所有翻译密钥）。
+
+> [!NOTE]
+> **首次启动系统安全提示（开源无商业签名构建）**
+> - **Windows SmartScreen**：若弹出“Windows 已保护你的电脑”，点击 **更多信息 → 仍要运行** 即可。
+> - **macOS Gatekeeper**：首次从下载包打开若提示无法验证开发者，按住 `Control` 右键 `WhitePin.app` 选择 **打开**，或在终端执行一次 `xattr -cr "/Applications/WhitePin.app"`。
+
+---
+
+<a id="visual-overview"></a>
+
+## 实机界面与图文展示
+
+### 1. 智能标注工具栏、美化序号与原位 / 弹窗翻译
+
+悬浮工具栏采用 1Capture 风格半透明磨砂设计，二级参数栏按实际工具内容自适应收放；截图内按 `T` 即可在识别到的文字行上**原位覆盖翻译**（按 `Tab` 瞬切原文/译文对照），按 `Shift + T` 打开独立对照弹窗。
+
+<p align="center">
+  <img src="docs/assets/showcase-capture-translate.png" width="100%" alt="WhitePin 实机界面：悬浮标注工具栏、渐变胶囊序号、选区内原位覆盖翻译与独立翻译弹窗" />
 </p>
 
-**WhitePin** 是一款追求极致轻量与稳定性的跨平台桌面截图、标注、桌面贴图、滚动长截图、区域录屏、离线 OCR 与翻译工具（基于 C++20 与 Qt 6 Widgets 原生构建，无 `QtWebEngine`/`QtQml`/`QtNetwork` 等重型运行时依赖），现已整合 **Windows**（Win32 + WinRT + Media Foundation）与 **macOS**（ScreenCaptureKit + Vision + AVFoundation + Accessibility）双端代码，并与 `WhiteDesk` / `WhiteSee` 统一视觉语言与应用内更新中心。
+### 2. macOS 风格偏好设置与应用内热更新中心
 
-## Download based on your OS
+内置免费 Google 翻译（免密钥并自动继承系统代理）及 Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、百度翻译、自定义 JSON 等多引擎配置；「自动检查更新」与「不提示更新」在设置页和更新弹窗之间双向实时同步。
 
-<table>
-  <thead>
-    <tr>
-      <th align="left">OS</th>
-      <th align="left">Download（点击直接下载 v1.2.0）</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>Windows</td>
-      <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-Setup.exe"><img src="https://img.shields.io/badge/Setup-x64-2B7DA3?style=flat" height="24" alt="Windows Setup x64"></a><br>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-portable.zip"><img src="https://img.shields.io/badge/Portable-x64-559EC4?style=flat" height="24" alt="Windows Portable x64"></a>
-      </td>
-    </tr>
-    <tr>
-      <td>macOS</td>
-      <td>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.dmg"><img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat&logo=apple&logoColor=white" height="24" alt="macOS DMG"></a><br>
-        <a href="https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.pkg"><img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat&logo=apple&logoColor=white" height="24" alt="macOS PKG"></a>
-      </td>
-    </tr>
-  </tbody>
-</table>
+<p align="center">
+  <img src="docs/assets/showcase-settings-updater.png" width="100%" alt="WhitePin 实机界面：16 家翻译引擎偏好设置与应用内热更新中心弹窗" />
+</p>
 
-> 更多历史版本见 [Releases](https://github.com/Baicaioo1/WhitePin/releases)。Windows 提供 **Setup x64（`.exe` 安装向导版）** 与 **Portable x64（免安装绿色便携版）**；macOS 提供拖放即用的 `.dmg` 与向导式安装的 `.pkg`。
+<a id="hot-update"></a>
 
-## 核心特性（Windows & macOS 双端同步）
+### 3. 双端应用内热更新全链路
 
-- **智能截图与精致标注**：多屏物理像素零偏差采集（支持混合 DPI / Retina），支持 4×4 px 级控件元素吸附与滚轮层级切换；提供矩形、椭圆、箭头、画笔、荧光笔、马赛克/高斯模糊、渐变胶囊序号标注与文字输入，支持截图圆角设置。
-- **桌面贴图**：一键将选区或剪贴板图文固定至桌面最顶层，支持滚轮缩放、透明度调节、旋转翻转、鼠标穿透、缩略图折叠与二次标注。
-- **自适应滚动长截图**：支持网页/应用中间局部滚动分栏（自动锁定并仅对变化分栏做垂直像素拼接），支持自动向下滚动或手动滚屏，Esc / 按钮随时结束。
-- **原生区域录屏**：支持系统原生 H.264 `.mp4`（Windows Media Foundation / macOS `AVAssetWriter`）与 `.gif` 录制，可选含光标录制。
-- **离线 OCR 与 16 家翻译引擎**：
-  - 离线 OCR：Windows 调用 WinRT `Windows.Media.Ocr`（含小图自适应超分与深色反相增强）；macOS 调用 `Vision.framework` `VNRecognizeTextRequest`。
-  - 翻译支持：**选区内原位覆盖翻译**（按 `Tab` 切换原文/译文）与**独立对照翻译弹窗**，内置免费 Google 翻译、Google Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、DeepLX、百度翻译及自定义 JSON 等 16 种服务配置。
-- **应用内热更新与更新中心**：支持自动/手动检查 GitHub Releases 最新版本，弹窗展示「本次更新内容」；点击「立即更新并重启」即可在应用内完成下载、自动替换安装并重启拉起新版（仅受限只读环境或拒绝授权时回退手动向导），并在设置与更新弹窗间双向同步「自动检查更新」「不提示更新」与「忽略此版本」控制。
+仅在确实无法自动替换时（例如只读/受保护目录、从 `.dmg` 镜像或 `AppTranslocation` 隔离路径直接运行、或用户取消管理员授权），才会自动将安装包转存至系统「下载」目录并拉起安装向导。
 
-## macOS 系统权限指引
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hotupdate-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hotupdate-light.svg" />
+    <img src="docs/assets/hotupdate-dark.svg" width="100%" alt="WhitePin 双端应用内热更新全链路流程图" />
+  </picture>
+</p>
 
-首次在 macOS（14.0+）启动 WhitePin 时会自动弹出系统权限引导（也可在托盘 **偏好设置 → 通用与截图 → macOS 系统权限** 查看实时授权状态）：
+---
 
-1. **屏幕录制权限（必需）**：用于截图、滚动长截图、区域录屏与 OCR；勾选后按系统提示重启一次 WhitePin 生效。
-2. **辅助功能权限（推荐）**：用于应用内控件级 4×4 px 吸附与滚动长截图自动滚轮注入。
+<a id="comparison"></a>
 
-详细操作见 [macOS 使用说明](macos/使用说明.txt)。
+## 同类工具对比
 
-## 默认快捷键
+| 特性 | **WhitePin** | Snipaste | PixPin | CleanShot X |
+| :--- | :---: | :---: | :---: | :---: |
+| **原生平台支持** | **Windows + macOS 14+** | Win + macOS | Win + macOS | 仅 macOS |
+| **核心理念** | **极致轻量 C++20 / Qt 6** | 轻量截图贴图 | 全功能工具箱 | 精致付费效率工具 |
+| **4×4 px 精细元素吸附** | **支持（滚轮切层）** | 支持 | 支持 | 窗口级为主 |
+| **分栏自适应滚动长截图** | **支持（自动/手动）** | — | 支持 | 支持 |
+| **选区内原位覆盖翻译** | **支持（16 引擎 + Tab 对照）** | — | 弹窗翻译 | — |
+| **原生 H.264 录屏 / GIF** | **支持（MF / AVAssetWriter）** | — | 支持 | 支持 |
+| **应用内热更新** | **支持（双端自动替换重启）** | 内置更新 | 内置更新 | 内置更新 |
+| **开源 / 免费** | **开源免费** | 免费（Pro 付费） | 免费（会员增值） | 付费 |
+
+---
+
+<a id="shortcuts"></a>
+
+## 默认快捷键与系统权限
 
 | 功能 | Windows 默认 | macOS 默认 |
-| --- | --- | --- |
+| :--- | :---: | :---: |
 | 开始智能截图 | `F1` | `Option + 1` |
 | 剪贴板 / 选区贴图 | `F3` | `Option + 3` |
 | 显示 / 隐藏全部贴图 | `Shift + F3` | `Option + Shift + 3` |
-| 解除所有鼠标穿透 | `Ctrl + Alt + T` | `Option + Control + T` |
-| 截图中离线 OCR / 翻译 | `O` / `T`（弹窗 `Shift+T`） | `O` / `T`（弹窗 `Shift+T`） |
+| 解除全部鼠标穿透 | `Ctrl + Alt + T` | `Option + Control + T` |
+| 截图中离线 OCR | `O` | `O` |
+| 截图中原位覆盖翻译 / 弹窗 | `T` / `Shift + T` | `T` / `Shift + T` |
+| 贴图二次标注 / 缩放 / 透明 | `Space` / 滚轮 / `Ctrl + 滚轮` | `Space` / 滚轮 / `Ctrl/Cmd + 滚轮` |
 
 > 所有全局快捷键均可在 **偏好设置 → 通用与截图** 中自由修改或清空。
 
-## 本地构建与真机测试
+<details>
+<summary><strong>macOS 系统权限说明（屏幕录制 &amp; 辅助功能）</strong></summary>
 
-### macOS（macOS 14.0+，在 Mac mini 上一键构建并安装）
+首次在 macOS 14.0+ 启动时会自动弹出权限引导（也可在托盘 **偏好设置 → 通用与截图 → macOS 系统权限** 查看实时状态）：
+1. **屏幕录制权限（必需）**：用于截图、滚动长截图、区域录屏与离线 OCR；开启后按提示重启一次生效。
+2. **辅助功能权限（推荐）**：用于应用内 4×4 px 控件级吸附与滚动长截图自动滚轮注入。
 
+完整说明见 [macos/使用说明.txt](macos/使用说明.txt)。
+
+</details>
+
+---
+
+<a id="architecture"></a>
+
+## 双端原生架构
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+    <img src="docs/assets/architecture-dark.svg" width="100%" alt="WhitePin C++20 + Qt 6 Widgets 双端原生架构图" />
+  </picture>
+</p>
+
+- **配置持久化与升级安全**：Windows 便携版优先读取同目录 `whitepin.ini`（安装版覆盖升级自动排除配置）；macOS 端固定保存在 `~/Library/Application Support/WhitePin/`（并自动迁移旧版包内配置），热更新替换 `.app` 零数据丢失。
+- **极致精简的运行库体积**：构建与 CI 流水线强制校验 `Qt6Svg` / `Qt6Network` / `Qt6Qml` / `Qt6WebEngine` 等冗余库，确保安装包与常驻内存始终保持最小。
+
+---
+
+<details>
+<summary><strong>开发者：本地构建、自动同步与发版工作流</strong></summary>
+
+<!-- AUTO:BUILD_CMD:START -->
+#### macOS（Mac mini 一键编译、测试、安装并上传）
 ```bash
-chmod +x macos/build_macos.sh macos/upload_release.sh
-# 一键编译、跑单测、安装到 /Applications 并自动上传 macOS 的 .dmg / .pkg 到 GitHub Release：
 ./macos/upload_release.sh v1.2.0
-
-# 若仅需本地编译打包（不上传）：
+# 仅本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
+产物：`dist/WhitePin.app`、`dist/WhitePin-v1.2.0-macos.dmg`、`dist/WhitePin-v1.2.0-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
-输出位于 `dist/WhitePin.app`、`dist/WhitePin-v1.2.0-macos.dmg`、`dist/WhitePin-v1.2.0-macos.pkg` 与 `dist/SHA256SUMS.txt`。
-
-### Windows（Visual Studio 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
-
+#### Windows（VS 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
+产物：`dist/WhitePin`、`dist/WhitePin-v1.2.0-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.2.0-win64-Setup.exe`）。
 
-输出位于 `dist/WhitePin`、`dist/WhitePin-v1.2.0-win64-portable.zip`（若本机装有 Inno Setup 6 也会同步生成 `dist/WhitePin-v1.2.0-win64-Setup.exe`）。
-
-## 双端发版工作流
-
-1. 推送 `v*` 版本标签后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会自动在 `windows-latest` 上编译测试并发布 `Setup.exe` 与 `Portable.zip` 到对应 GitHub Release；
-2. 随后在 Mac mini 执行 `./macos/upload_release.sh v1.2.0` 编译测试并补传 macOS `.dmg` 与 `.pkg` 至同一 Release：
-
+#### 发版与 README 自动同步
 ```bash
-git tag v1.2.0
+git tag -a v1.2.0 -m "WhitePin v1.2.0"
 git push origin v1.2.0
+# 本地预览/校验同步结果：
+python3 scripts/sync_readme.py --fetch-release
+python3 scripts/sync_readme.py --check
 ```
+<!-- AUTO:BUILD_CMD:END -->
+
+> GitHub Actions 会在每次发布/编辑 Release、更新 `CHANGELOG.md` / `CMakeLists.txt` 以及 Mac mini 执行 `upload_release.sh` 上传 `.dmg`/`.pkg` 后，自动运行 [`sync-readme.yml`](.github/workflows/sync-readme.yml) 刷新本页版本号、KPI、最新更新内容、实时包体积与 Hero SVG。
+
+</details>

@@ -338,8 +338,9 @@ void CaptureToolbar::updateCornerButton() {
     if (!m_cornerBtn) return;
     const bool active = (m_cornerRadius > 0);
     m_cornerBtn->setText(active ? QStringLiteral("R%1").arg(m_cornerRadius) : QStringLiteral("圆角"));
+    m_cornerBtn->setMinimumWidth(active ? 40 : 46);
     m_cornerBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 0 7px; font-size: 11px; font-weight: %5; }"
+        "QToolButton { background: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 0 8px; font-size: 12px; font-weight: %5; }"
         "QToolButton:hover { background: %4; }")
         .arg(active ? QStringLiteral("rgba(10, 132, 255, 200)") : QStringLiteral("rgba(255, 255, 255, 14)"))
         .arg(active ? QStringLiteral("#FFFFFF") : QStringLiteral("#DCE2F0"))

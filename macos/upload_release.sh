@@ -87,4 +87,6 @@ PYEOF
     rm -f "$NOTES_TMP"
 fi
 
+gh workflow run sync-readme.yml --repo "$REPO" >/dev/null 2>&1 || true
+
 echo "==> Done! Uploaded macOS assets to https://github.com/${REPO}/releases/tag/${TAG}"
