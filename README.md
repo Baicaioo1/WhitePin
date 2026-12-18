@@ -108,25 +108,33 @@
 
 ## 实机界面与图文展示
 
-### 1. 智能标注工具栏、美化序号与原位 / 弹窗翻译
+### 1. 智能标注工具栏、渐变序号与选区原位翻译
 
-悬浮工具栏采用 1Capture 风格半透明磨砂设计，二级参数栏按实际工具内容自适应收放；截图内按 `T` 即可在识别到的文字行上**原位覆盖翻译**（按 `Tab` 瞬切原文/译文对照），按 `Shift + T` 打开独立对照弹窗。
+悬浮工具栏采用 1Capture 风格半透明磨砂设计，二级参数栏按实际工具内容自适应收放；截图内按 `T` 即可在识别到的文字行上**原位覆盖翻译**（按 `Tab` 瞬切原文/译文对照）。
 
 <p align="center">
-  <img src="docs/assets/showcase-capture-translate.png" width="100%" alt="WhitePin 实机界面：悬浮标注工具栏、渐变胶囊序号、选区内原位覆盖翻译与独立翻译弹窗" />
+  <img src="docs/assets/showcase-capture-translate.png" width="100%" alt="WhitePin 实机界面：悬浮标注工具栏、渐变胶囊序号与选区内原位覆盖翻译" />
 </p>
 
-### 2. macOS 风格偏好设置与应用内热更新中心
+### 2. macOS 风格偏好设置与 16 家翻译引擎
 
-内置免费 Google 翻译（免密钥并自动继承系统代理）及 Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、百度翻译、自定义 JSON 等多引擎配置；「自动检查更新」与「不提示更新」在设置页和更新弹窗之间双向实时同步。
+内置免费 Google 翻译（免密钥并自动继承系统代理）及 Gemini、OpenAI、Claude、DeepSeek、阿里通义 Qwen-MT、智谱 GLM、硅基流动、DeepL、百度翻译、自定义 JSON 等多引擎配置；全宽 Retina 展示各项高级模型参数。
 
 <p align="center">
-  <img src="docs/assets/showcase-settings-updater.png" width="100%" alt="WhitePin 实机界面：16 家翻译引擎偏好设置与应用内热更新中心弹窗" />
+  <img src="docs/assets/showcase-settings.png" width="100%" alt="WhitePin 实机界面：macOS 风格偏好设置与 16 家翻译引擎高级参数" />
+</p>
+
+### 3. 应用内热更新中心与独立对照翻译弹窗
+
+「自动检查更新」与「不提示更新」在设置页和更新弹窗间双向实时同步，发现新版本一键完成下载、替换并重启；截图内按 `Shift + T` 可呼出紧凑型独立对照翻译弹窗。
+
+<p align="center">
+  <img src="docs/assets/showcase-updater-popup.png" width="100%" alt="WhitePin 实机界面：应用内热更新中心与独立对照翻译弹窗" />
 </p>
 
 <a id="hot-update"></a>
 
-### 3. 双端应用内热更新全链路
+### 4. 双端应用内热更新全链路
 
 仅在确实无法自动替换时（例如只读/受保护目录、从 `.dmg` 镜像或 `AppTranslocation` 隔离路径直接运行、或用户取消管理员授权），才会自动将安装包转存至系统「下载」目录并拉起安装向导。
 

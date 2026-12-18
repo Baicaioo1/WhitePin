@@ -1,76 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" width="960" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 290" width="960" height="290">
   <defs>
     <linearGradient id="huBgD" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0D1117"/>
       <stop offset="100%" stop-color="#111827"/>
     </linearGradient>
   </defs>
-  <rect width="960" height="250" rx="16" fill="url(#huBgD)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.2"/>
+  <rect width="960" height="290" rx="16" fill="url(#huBgD)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.2"/>
 
-  <text x="32" y="34" fill="#F8FAFC" font-size="15.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">双端应用内热更新全链路（无需手动跳转网页下载）</text>
-  <text x="928" y="34" text-anchor="end" fill="#94A3B8" font-size="11" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">自动保留 whitepin.ini 配置与密钥</text>
+  <text x="30" y="38" fill="#F8FAFC" font-size="19" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">双端应用内热更新全链路</text>
+  <text x="930" y="38" text-anchor="end" fill="#94A3B8" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">自动保留 whitepin.ini 配置与密钥</text>
 
   <!-- Step 1 -->
-  <g transform="translate(32,58)">
-    <rect x="0" y="0" width="204" height="156" rx="12" fill="#141B29" stroke="#38BDF8" stroke-opacity="0.45"/>
-    <rect x="16" y="16" width="32" height="22" rx="6" fill="#0A84FF" fill-opacity="0.22"/>
-    <text x="32" y="31" text-anchor="middle" fill="#7DD3FC" font-size="11.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">01</text>
-    <text x="58" y="32" fill="#F8FAFC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">检查新版本</text>
-    <line x1="16" y1="50" x2="188" y2="50" stroke="#FFFFFF" stroke-opacity="0.08"/>
-    <text x="16" y="74" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• GitHub Releases API</text>
-    <text x="16" y="96" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 限流自动回退网页解析</text>
-    <text x="16" y="118" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 自动匹配当前端安装包</text>
-    <text x="16" y="140" fill="#7DD3FC" font-size="10.8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">弹窗展示「本次更新内容」</text>
+  <g transform="translate(30,60)">
+    <rect x="0" y="0" width="206" height="202" rx="12" fill="#141B29" stroke="#38BDF8" stroke-opacity="0.48" stroke-width="1.2"/>
+    <rect x="16" y="16" width="36" height="26" rx="7" fill="#0A84FF" fill-opacity="0.24"/>
+    <text x="34" y="34" text-anchor="middle" fill="#7DD3FC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">01</text>
+    <text x="62" y="35" fill="#F8FAFC" font-size="16" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">检查新版本</text>
+    <line x1="16" y1="54" x2="190" y2="54" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="16" y="84" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• Releases API 检测</text>
+    <text x="16" y="114" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 限流自动网页回退</text>
+    <text x="16" y="144" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 智能匹配平台包</text>
+    <text x="16" y="180" fill="#7DD3FC" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">展示「本次更新内容」</text>
   </g>
 
-  <!-- Arrow 1->2 -->
-  <path d="M241 136 L259 136" stroke="#42B4FF" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="256,131 264,136 256,141" fill="#42B4FF"/>
+  <path d="M240 161 L256 161" stroke="#42B4FF" stroke-width="2.2" stroke-linecap="round"/>
+  <polygon points="253,155 261,161 253,167" fill="#42B4FF"/>
 
   <!-- Step 2 -->
-  <g transform="translate(263,58)">
-    <rect x="0" y="0" width="204" height="156" rx="12" fill="#141B29" stroke="#60A5FA" stroke-opacity="0.45"/>
-    <rect x="16" y="16" width="32" height="22" rx="6" fill="#0A84FF" fill-opacity="0.22"/>
-    <text x="32" y="31" text-anchor="middle" fill="#93C5FD" font-size="11.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">02</text>
-    <text x="58" y="32" fill="#F8FAFC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">暂存与校验</text>
-    <line x1="16" y1="50" x2="188" y2="50" stroke="#FFFFFF" stroke-opacity="0.08"/>
-    <text x="16" y="74" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 下载至系统临时目录</text>
-    <text x="16" y="96" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• Win：校验 PE 与运行库</text>
-    <text x="16" y="118" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• macOS：校验 Bundle ID</text>
-    <text x="16" y="140" fill="#93C5FD" font-size="10.8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">取消下载平滑恢复待更新</text>
+  <g transform="translate(261,60)">
+    <rect x="0" y="0" width="206" height="202" rx="12" fill="#141B29" stroke="#60A5FA" stroke-opacity="0.48" stroke-width="1.2"/>
+    <rect x="16" y="16" width="36" height="26" rx="7" fill="#0A84FF" fill-opacity="0.24"/>
+    <text x="34" y="34" text-anchor="middle" fill="#93C5FD" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">02</text>
+    <text x="62" y="35" fill="#F8FAFC" font-size="16" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">暂存与校验</text>
+    <line x1="16" y1="54" x2="190" y2="54" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="16" y="84" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 后台下载临时目录</text>
+    <text x="16" y="114" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• Win：校验 PE / 库</text>
+    <text x="16" y="144" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• macOS：验 Bundle</text>
+    <text x="16" y="180" fill="#93C5FD" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">取消下载平滑恢复</text>
   </g>
 
-  <!-- Arrow 2->3 -->
-  <path d="M472 136 L490 136" stroke="#818CF8" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="487,131 495,136 487,141" fill="#818CF8"/>
+  <path d="M471 161 L487 161" stroke="#818CF8" stroke-width="2.2" stroke-linecap="round"/>
+  <polygon points="484,155 492,161 484,167" fill="#818CF8"/>
 
   <!-- Step 3 -->
-  <g transform="translate(494,58)">
-    <rect x="0" y="0" width="204" height="156" rx="12" fill="#141B29" stroke="#818CF8" stroke-opacity="0.45"/>
-    <rect x="16" y="16" width="32" height="22" rx="6" fill="#6366F1" fill-opacity="0.25"/>
-    <text x="32" y="31" text-anchor="middle" fill="#C7D2FE" font-size="11.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">03</text>
-    <text x="58" y="32" fill="#F8FAFC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">原位替换</text>
-    <line x1="16" y1="50" x2="188" y2="50" stroke="#FFFFFF" stroke-opacity="0.08"/>
-    <text x="16" y="74" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 安装版：Inno 静默覆盖</text>
-    <text x="16" y="96" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 便携版：robocopy 增量</text>
-    <text x="16" y="118" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• macOS：原子换包 / 授权</text>
-    <text x="16" y="140" fill="#DDD6FE" font-size="10.8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">退出旧进程后零锁冲突替换</text>
+  <g transform="translate(492,60)">
+    <rect x="0" y="0" width="206" height="202" rx="12" fill="#141B29" stroke="#818CF8" stroke-opacity="0.50" stroke-width="1.2"/>
+    <rect x="16" y="16" width="36" height="26" rx="7" fill="#6366F1" fill-opacity="0.28"/>
+    <text x="34" y="34" text-anchor="middle" fill="#C7D2FE" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">03</text>
+    <text x="62" y="35" fill="#F8FAFC" font-size="16" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">原位替换</text>
+    <line x1="16" y1="54" x2="190" y2="54" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="16" y="84" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 安装版：Inno 静默</text>
+    <text x="16" y="114" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 便携版：增量覆盖</text>
+    <text x="16" y="144" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• macOS：原子换包</text>
+    <text x="16" y="180" fill="#DDD6FE" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">退出旧进程零锁冲突</text>
   </g>
 
-  <!-- Arrow 3->4 -->
-  <path d="M703 136 L721 136" stroke="#30D158" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="718,131 726,136 718,141" fill="#30D158"/>
+  <path d="M702 161 L718 161" stroke="#30D158" stroke-width="2.2" stroke-linecap="round"/>
+  <polygon points="715,155 723,161 715,167" fill="#30D158"/>
 
   <!-- Step 4 -->
-  <g transform="translate(725,58)">
-    <rect x="0" y="0" width="203" height="156" rx="12" fill="#141B29" stroke="#30D158" stroke-opacity="0.48"/>
-    <rect x="16" y="16" width="32" height="22" rx="6" fill="#30D158" fill-opacity="0.22"/>
-    <text x="32" y="31" text-anchor="middle" fill="#86EFAC" font-size="11.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">04</text>
-    <text x="58" y="32" fill="#F8FAFC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">重启 / 兜底</text>
-    <line x1="16" y1="50" x2="187" y2="50" stroke="#FFFFFF" stroke-opacity="0.08"/>
-    <text x="16" y="74" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 自动拉起新版并清缓存</text>
-    <text x="16" y="96" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 弹出新版本「更新内容」</text>
-    <text x="16" y="118" fill="#CBD5E1" font-size="11.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 只读/隔离/拒授权回退</text>
-    <text x="16" y="140" fill="#86EFAC" font-size="10.8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">转存下载目录并打开向导</text>
+  <g transform="translate(723,60)">
+    <rect x="0" y="0" width="207" height="202" rx="12" fill="#141B29" stroke="#30D158" stroke-opacity="0.52" stroke-width="1.2"/>
+    <rect x="16" y="16" width="36" height="26" rx="7" fill="#30D158" fill-opacity="0.24"/>
+    <text x="34" y="34" text-anchor="middle" fill="#86EFAC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">04</text>
+    <text x="62" y="35" fill="#F8FAFC" font-size="16" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">重启 / 兜底</text>
+    <line x1="16" y1="54" x2="191" y2="54" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="16" y="84" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 自动拉起新版应用</text>
+    <text x="16" y="114" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 清理临时更新缓存</text>
+    <text x="16" y="144" fill="#E2E8F0" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">• 只读/拒权自动回退</text>
+    <text x="16" y="180" fill="#86EFAC" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">转存下载目录并引导</text>
   </g>
 </svg>

@@ -1679,8 +1679,9 @@ void testTranslatePopupAndSaveDirDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         popup.setAttribute(Qt::WA_DontShowOnScreen, true);
-        edits[0]->setPlainText(QStringLiteral("Clean screenshots & scroll capture for Windows."));
-        edits[1]->setPlainText(QStringLiteral("面向 Windows 的轻量截图与滚动长截图工具。"));
+        edits[0]->setPlainText(QStringLiteral("Clean screenshots & split-pane scroll capture for Windows and macOS."));
+        edits[1]->setPlainText(QStringLiteral("面向 Windows 与 macOS 的轻量原生截图、分栏滚动长截图与原位翻译工具。"));
+        popup.resize(440, 320);
         popup.show();
         QCoreApplication::processEvents();
         const QPixmap popPix = popup.grab();
