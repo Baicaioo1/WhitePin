@@ -37,6 +37,9 @@
     <pattern id="dotsL" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="#475569" fill-opacity="0.11"/>
     </pattern>
+    <clipPath id="miniCardClipL">
+      <rect x="7.8" y="16.8" width="22.9" height="17.4" rx="2.0"/>
+    </clipPath>
   </defs>
 
   <g clip-path="url(#stageClipL)">
@@ -49,8 +52,26 @@
     <!-- Top status strip -->
     <g transform="translate(30,22)">
       <rect x="0" y="0" width="44" height="44" rx="11" fill="url(#iconTileL)"/>
-      <rect x="8" y="19" width="20" height="16" rx="3.5" fill="#FFFFFF" fill-opacity="0.30"/>
-      <path d="M31 12 L34 15 L26 24 L27 26 L22 26 L13 35 L19 23 L19 18 L21 19 Z" fill="#FFFFFF"/>
+      <rect x="6" y="15" width="26.5" height="21" rx="3.5" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="1.4"/>
+      <g clip-path="url(#miniCardClipL)">
+        <circle cx="12.6" cy="21.4" r="2.2" fill="#FFFFFF" fill-opacity="0.92"/>
+        <path d="M16.5 34.5 L24.2 25.0 L32.2 34.5 Z" fill="#FFFFFF" fill-opacity="0.58"/>
+        <path d="M6.0 34.5 L16.4 23.0 L26.8 34.5 Z" fill="#FFFFFF" fill-opacity="0.84"/>
+      </g>
+      <g transform="translate(24.8,20.6) rotate(-45)">
+        <g fill="#488CF8" stroke="#488CF8" stroke-width="2.1" stroke-linejoin="round">
+          <path d="M0 0 L6.8 -1.0 L6.8 1.0 Z"/>
+          <rect x="6.2" y="-4.2" width="2.2" height="8.4" rx="1.1"/>
+          <path d="M8.0 -2.6 L14.8 -1.7 L14.8 1.7 L8.0 2.6 Z"/>
+          <rect x="14.4" y="-3.4" width="2.2" height="6.8" rx="1.1"/>
+        </g>
+        <g fill="#FFFFFF">
+          <path d="M0 0 L6.8 -1.0 L6.8 1.0 Z"/>
+          <rect x="6.2" y="-4.2" width="2.2" height="8.4" rx="1.1"/>
+          <path d="M8.0 -2.6 L14.8 -1.7 L14.8 1.7 L8.0 2.6 Z"/>
+          <rect x="14.4" y="-3.4" width="2.2" height="6.8" rx="1.1"/>
+        </g>
+      </g>
       <text x="56" y="20" fill="#0F172A" font-size="19" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">WhitePin 工作台</text>
       <text x="56" y="40" fill="#475569" font-size="13" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">Win 10/11 · macOS 14+ · C++20 / Qt 6</text>
 

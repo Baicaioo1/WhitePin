@@ -122,34 +122,47 @@ def sd_uneven_capsule(
     return d
 
 
+def sd_mountain(
+    px: np.ndarray,
+    py: np.ndarray,
+    x_peak: float,
+    y_top: float,
+    slope: float,
+    r_tip: float,
+) -> np.ndarray:
+    """Signed distance to a smooth rounded mountain peak (negative below ridge)."""
+    ridge_y = y_top + slope * (np.hypot(px - x_peak, r_tip) - r_tip)
+    return (ridge_y - py) / np.sqrt(1.0 + slope * slope)
+
+
 def sd_pushpin(fx: np.ndarray, fy: np.ndarray, u: float) -> np.ndarray:
     """Clean Apple SF-Symbol pin.fill-style 45-degree geometric pushpin SDF."""
-    # Needle tip at (78u, 176u), crown rising 45 degrees toward (198u, 56u); length L ~ 168u
-    tip_x = 78.0 * u
-    tip_y = 176.0 * u
+    # Needle tip at (145u, 121u), crown rising 45 degrees toward upper-right; compact length L = 94u
+    tip_x = 145.0 * u
+    tip_y = 121.0 * u
     inv_sqrt2 = 0.7071067811865476
     dx = fx - tip_x
     dy = fy - tip_y
-    # lu: distance from needle tip along 45-degree axis toward crown (0..168u); lv: symmetric width
+    # lu: distance from needle tip along 45-degree axis toward crown (0..94u); lv: symmetric width
     lu = (dx - dy) * inv_sqrt2
     lv = (dx + dy) * inv_sqrt2
 
-    L = 168.0 * u
-    # 1. Needle (0.00L .. 0.38L): crisp tapered capsule with fine 2.0u rounded point
-    d_needle = sd_uneven_capsule(lv, lu, y0=2.0 * u, r0=1.9 * u, y1=0.39 * L, r1=7.2 * u)
+    L = 88.0 * u
+    # 1. Needle (0.00L .. 0.39L): crisp tapered capsule with fine 1.5u rounded point
+    d_needle = sd_uneven_capsule(lv, lu, y0=1.6 * u, r0=1.5 * u, y1=0.39 * L, r1=4.4 * u)
 
-    # 2. Sleek flared collar pill (center 0.425L, 80u x 19u, clean rounded corners r=7.6u)
-    d_collar = sd_round_rect(lv, lu, 0.0, 0.425 * L, 40.0 * u, 9.6 * u, 7.6 * u)
+    # 2. Sleek flared collar pill (center 0.425L, 46u x 11.8u, clean rounded corners r=4.6u)
+    d_collar = sd_round_rect(lv, lu, 0.0, 0.425 * L, 23.0 * u, 5.9 * u, 4.6 * u)
 
-    # 3. Slim tapered neck connecting collar & crown smoothly (0.44L .. 0.90L)
-    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=23.5 * u, y1=0.88 * L, w1=15.0 * u, r=1.5 * u)
+    # 3. Slim tapered neck connecting collar & crown smoothly (0.45L .. 0.88L)
+    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=13.8 * u, y1=0.88 * L, w1=9.0 * u, r=1.0 * u)
 
-    # 4. Refined slim capsule crown bar (center 0.935L, 62u x 18.4u, r=7.4u)
-    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 31.0 * u, 9.2 * u, 7.4 * u)
+    # 4. Refined slim capsule crown bar (center 0.935L, 36u x 11.2u, r=4.4u)
+    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 18.0 * u, 5.6 * u, 4.4 * u)
 
     # Smooth concave fillets between neck <-> collar and neck <-> crown (eliminates notched corners)
-    upper = smin(d_crown, d_neck, 6.5 * u)
-    upper = smin(upper, d_collar, 6.0 * u)
+    upper = smin(d_crown, d_neck, 3.8 * u)
+    upper = smin(upper, d_collar, 3.6 * u)
     return np.minimum(upper, d_needle)
 
 
@@ -185,35 +198,74 @@ def render_icon_rgba(size: int) -> Image.Image:
     bg = clamp01(bg + rim)
     bb = clamp01(bb + rim)
 
-    # Back layer: WhiteDesk-matched translucent frosted screenshot card (48..164, 102..198)
-    card_cx, card_cy = 106.0 * u, 150.0 * u
-    card_hx, card_hy, card_r = 58.0 * u, 48.0 * u, 18.0 * u
+    # Back layer: large translucent frosted screenshot card (36..190, 89..211)
+    card_cx, card_cy = 113.0 * u, 150.0 * u
+    card_hx, card_hy, card_r = 77.0 * u, 61.0 * u, 20.0 * u
+
+    # Subtle card drop shadow on blue tile
+    d_card_shad = sd_round_rect(xs, ys - 5.5 * u, card_cx, card_cy, card_hx, card_hy, card_r)
+    sh_card = clamp01(1.0 - np.maximum(0.0, d_card_shad) / max(1.0, 12.0 * u))
+    sh_card = (sh_card * sh_card) * 0.16
+    br = br * (1.0 - sh_card)
+    bg = bg * (1.0 - sh_card)
+    bb = bb * (1.0 - sh_card)
+
     d_card = sd_round_rect(xs, ys, card_cx, card_cy, card_hx, card_hy, card_r)
-    card_fill = clamp01(0.5 - d_card / aa) * 0.24
-    card_ring = clamp01(((2.6 * u) - np.abs(d_card)) / max(1.0, 1.2 * u)) * 0.68
-    back_alpha = np.maximum(card_fill, card_ring)
+    card_gy = clamp01((ys - (card_cy - card_hy)) / max(1.0, 2.0 * card_hy))
+    card_inside = clamp01(0.5 - d_card / aa)
+    card_fill = card_inside * (0.24 + 0.07 * (1.0 - card_gy))
+    stroke_w = max(1.15, 3.6 * u)
+    d_ring = np.abs(d_card + stroke_w * 0.45) - stroke_w * 0.5
+    card_ring = clamp01(0.5 - d_ring / aa) * 0.90
 
-    # Clean halo cutout behind hero pushpin for crisp depth separation
+    if size >= 24:
+        d_inner = sd_round_rect(xs, ys, card_cx, card_cy, card_hx - 10.5 * u, card_hy - 10.5 * u, 10.5 * u)
+        d_sun = np.hypot(xs - 74.0 * u, ys - 125.0 * u) - 12.5 * u
+        sun_alpha = clamp01(0.5 - np.maximum(d_sun, d_inner) / aa) * 0.92
+        d_mtn1 = np.maximum(sd_mountain(xs, ys, 96.0 * u, 145.0 * u, 0.90, 8.5 * u), d_inner)
+        mtn1_cov = clamp01(0.5 - d_mtn1 / aa)
+        mtn1_alpha = mtn1_cov * 0.83
+        d_mtn2 = np.maximum(sd_mountain(xs, ys, 145.0 * u, 156.0 * u, 0.84, 8.0 * u), d_inner)
+        mtn2_cov = clamp01(0.5 - d_mtn2 / aa)
+        mtn2_alpha = mtn2_cov * (1.0 - mtn1_cov) * 0.58
+        card_alpha = np.maximum.reduce([card_fill, sun_alpha, mtn2_alpha, mtn1_alpha, card_ring])
+    else:
+        card_alpha = np.maximum(card_fill * 1.35, card_ring)
+
+    # Clean halo cutout behind hero pushpin for crisp border separation even at 32px
     d_pin = sd_pushpin(xs, ys, u)
-    cut_band = 5.5 * u if size >= 32 else 3.0 * u
-    cut = clamp01((d_pin + 1.5 * u) / max(1.0, cut_band))
-    back_alpha = back_alpha * cut
+    cut_band = 4.6 * u if size >= 32 else 2.6 * u
+    cut = clamp01((d_pin - 1.2 * u) / max(1.0, cut_band))
+    card_alpha = card_alpha * cut
 
-    # Soft diffused deep-blue drop shadow beneath pushpin (offset dy = +6u)
-    d_pin_shad = sd_pushpin(xs, ys - 6.0 * u, u)
-    sh = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 12.0 * u))
-    sh = (sh * sh) * 0.29
-    br = br * (1.0 - sh)
-    bg = bg * (1.0 - sh)
-    bb = bb * (1.0 - sh)
+    # Composite screenshot card over blue tile
+    r = br * (1.0 - card_alpha) + card_alpha
+    g = bg * (1.0 - card_alpha) + card_alpha
+    b = bb * (1.0 - card_alpha) + card_alpha
+
+    # Distinct elliptical pinhole puncture right at needle entry so pin reads anchored
+    if size >= 32:
+        hx_n = (xs - 144.0 * u) / (5.2 * u)
+        hy_n = (ys - 122.8 * u) / (3.1 * u)
+        d_hole = (np.hypot(hx_n, hy_n) - 1.0) * 3.1 * u
+        hole = clamp01(0.5 - d_hole / max(1.0, 1.8 * u)) * 0.36 * card_inside
+        r = r * (1.0 - hole) + 0.06 * hole
+        g = g * (1.0 - hole) + 0.14 * hole
+        b = b * (1.0 - hole) + 0.38 * hole
+
+    # Soft diffused deep-blue drop shadow cast by pushpin over card & tile (offset dy = +4.2u)
+    d_pin_shad = sd_pushpin(xs, ys - 4.2 * u, u)
+    sh_pin = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 9.0 * u))
+    sh_pin = (sh_pin * sh_pin) * 0.34
+    r = r * (1.0 - sh_pin) + 0.05 * sh_pin
+    g = g * (1.0 - sh_pin) + 0.12 * sh_pin
+    b = b * (1.0 - sh_pin) + 0.35 * sh_pin
 
     # Solid pure-white hero pushpin
     pin_cov = clamp01(0.5 - d_pin / aa)
-
-    fg = np.maximum(back_alpha, pin_cov)
-    r = br * (1.0 - fg) + 1.0 * fg
-    g = bg * (1.0 - fg) + 1.0 * fg
-    b = bb * (1.0 - fg) + 1.0 * fg
+    r = r * (1.0 - pin_cov) + pin_cov
+    g = g * (1.0 - pin_cov) + pin_cov
+    b = b * (1.0 - pin_cov) + pin_cov
 
     rgba = np.empty((size, size, 4), dtype=np.uint8)
     rgba[:, :, 0] = (clamp01(r) * 255.0 + 0.5).astype(np.uint8)
