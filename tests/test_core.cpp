@@ -1341,6 +1341,31 @@ void testToolbarContentSizedStyleBar() {
     CHECK(!stylePanel->isHidden());
     CHECK(stylePanel->sizeHint().width() < mainPanel->sizeHint().width());
 
+    const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
+    if (!dumpDir.isEmpty()) {
+        QDir().mkpath(dumpDir);
+        tb.setActiveTool(ToolType::NumberBadge);
+        tb.setAttribute(Qt::WA_DontShowOnScreen, true);
+        tb.adjustSize();
+        tb.show();
+        QCoreApplication::processEvents();
+        const int pad = 16;
+        const QPixmap tbPix = tb.grab();
+        const qreal dpr = tbPix.devicePixelRatio();
+        QImage preview(
+            qRound((tb.width() + pad * 2) * dpr),
+            qRound((tb.height() + pad * 2) * dpr),
+            QImage::Format_ARGB32_Premultiplied);
+        preview.setDevicePixelRatio(dpr);
+        preview.fill(QColor(21, 24, 34));
+        QPainter pv(&preview);
+        pv.setRenderHint(QPainter::Antialiasing, true);
+        pv.drawPixmap(pad, pad, tbPix);
+        pv.end();
+        CHECK(preview.save(QDir(dumpDir).filePath(QStringLiteral("capture_toolbar_preview.png"))));
+        tb.hide();
+    }
+
     tb.setActiveTool(ToolType::Select);
     QCoreApplication::processEvents();
     CHECK(stylePanel->isHidden());
@@ -1658,10 +1683,16 @@ void testTranslatePopupAndSaveDirDialog() {
         edits[1]->setPlainText(QStringLiteral("面向 Windows 的轻量截图与滚动长截图工具。"));
         popup.show();
         QCoreApplication::processEvents();
-        QImage bg(popup.size(), QImage::Format_ARGB32_Premultiplied);
+        const QPixmap popPix = popup.grab();
+        const qreal dpr = popPix.devicePixelRatio();
+        QImage bg(
+            qRound(popup.width() * dpr),
+            qRound(popup.height() * dpr),
+            QImage::Format_ARGB32_Premultiplied);
+        bg.setDevicePixelRatio(dpr);
         bg.fill(QColor(16, 18, 24));
         QPainter pv(&bg);
-        pv.drawPixmap(0, 0, popup.grab());
+        pv.drawPixmap(0, 0, popPix);
         pv.end();
         CHECK(bg.save(QDir(dumpDir).filePath(QStringLiteral("translate_popup_preview.png"))));
         popup.hide();
@@ -1950,6 +1981,12 @@ void testUpdaterAndDialog() {
     const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
+        UpdateInfo previewInfo = parsed;
+        previewInfo.currentVersion = QStringLiteral("1.1.1");
+        previewInfo.latestVersion = QStringLiteral("1.2.0");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe");
+        previewInfo.releaseNotes = updater_util::currentReleaseNotes();
+        updDlg.setCheckResult(previewInfo);
         updDlg.show();
         QCoreApplication::processEvents();
         CHECK(updDlg.grab().save(QDir(dumpDir).filePath(QStringLiteral("update_dialog_preview.png"))));
@@ -1973,6 +2010,11 @@ int main(int argc, char* argv[]) {
         app.setStyle(st);
     }
     theme::applyDarkFusionPalette(app);
+#ifdef Q_OS_MACOS
+    app.setFont(QFont(QStringLiteral("PingFang SC"), 12));
+#else
+    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 9));
+#endif
 
     testAnnotationModel();
     testColorUtils();
