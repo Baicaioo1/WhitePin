@@ -382,6 +382,22 @@ double currentProcessWorkingSetMB() {
 
 void prepareCaptureOverlayWindow(QWidget*, const QRect&) {}
 
+void revealCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect, bool makeKey) {
+    if (!w) return;
+    if (!targetLogicalRect.isEmpty() && w->geometry() != targetLogicalRect) {
+        w->setGeometry(targetLogicalRect);
+    }
+    if (makeKey) {
+        w->raise();
+        w->activateWindow();
+        w->setFocus();
+    }
+}
+
+QPoint captureOverlayOriginOffset(const QWidget* w, const QRect& targetLogicalRect) {
+    return w ? (w->pos() - targetLogicalRect.topLeft()) : QPoint(0, 0);
+}
+
 void prepareFloatingToolWindow(QWidget*) {}
 
 void activateAppForDialog(QWidget*) {}

@@ -4,7 +4,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(WhitePin VERSION 1.3.0 LANGUAGES CXX)
+project(WhitePin VERSION 1.3.1 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -52,6 +52,8 @@ set(WHITEPIN_COMMON_SOURCES
     src/platform/win_http.h
     src/platform/win_scroll_input.h
     src/ui/theme.h
+    src/ui/glass_controls.h
+    src/ui/glass_controls.cpp
     src/ui/mac_controls.h
     src/ui/mac_controls.cpp
     src/ui/icon_factory.h

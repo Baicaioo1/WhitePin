@@ -12,6 +12,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
 #import <mach/mach.h>
 #include <cmath>
 #include <unistd.h>
@@ -80,12 +81,20 @@ void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect) {
     @autoreleasepool {
         NSWindow* nsWin = cocoaWindowFromWidget(w);
         if (!nsWin) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [nsWin setAnimationBehavior:NSWindowAnimationBehaviorNone];
+        if (!w->isVisible()) {
+            [nsWin setAlphaValue:0.0];
+        }
         [nsWin setLevel:NSScreenSaverWindowLevel];
         [nsWin setHidesOnDeactivate:NO];
+        [nsWin setCanHide:NO];
         [nsWin setMovable:NO];
         [nsWin setMovableByWindowBackground:NO];
         [nsWin setHasShadow:NO];
         [nsWin setIgnoresMouseEvents:NO];
+        [nsWin setAcceptsMouseMovedEvents:YES];
         NSWindowCollectionBehavior behavior = nsWin.collectionBehavior;
         behavior &= ~NSWindowCollectionBehaviorMoveToActiveSpace;
         behavior |= (NSWindowCollectionBehaviorCanJoinAllSpaces |
@@ -101,14 +110,89 @@ void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect) {
                 primaryH - (targetLogicalRect.y() + targetLogicalRect.height()),
                 targetLogicalRect.width(),
                 targetLogicalRect.height());
-            [nsWin setFrame:cocoaFrame display:YES animate:NO];
+            [nsWin setFrame:cocoaFrame display:NO animate:NO];
             const NSRect actual = nsWin.frame;
             if (std::abs(actual.origin.x - cocoaFrame.origin.x) > 0.5 ||
                 std::abs(actual.origin.y - cocoaFrame.origin.y) > 0.5) {
                 [nsWin setFrameOrigin:cocoaFrame.origin];
             }
         }
+        [CATransaction commit];
     }
+}
+
+void revealCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect, bool makeKey) {
+    if (!w) return;
+    if (QGuiApplication::platformName() != QLatin1String("cocoa")) {
+        if (!targetLogicalRect.isEmpty() && w->geometry() != targetLogicalRect) {
+            w->setGeometry(targetLogicalRect);
+        }
+        if (makeKey) {
+            w->raise();
+            w->activateWindow();
+            w->setFocus();
+        }
+        return;
+    }
+    @autoreleasepool {
+        NSWindow* nsWin = cocoaWindowFromWidget(w);
+        if (!nsWin) {
+            if (makeKey) {
+                w->raise();
+                w->activateWindow();
+                w->setFocus();
+            }
+            return;
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [nsWin setAnimationBehavior:NSWindowAnimationBehaviorNone];
+        [nsWin setLevel:NSScreenSaverWindowLevel];
+        [nsWin setAcceptsMouseMovedEvents:YES];
+        if (!targetLogicalRect.isEmpty()) {
+            const CGFloat primaryH = CGDisplayBounds(CGMainDisplayID()).size.height;
+            const NSRect cocoaFrame = NSMakeRect(
+                targetLogicalRect.x(),
+                primaryH - (targetLogicalRect.y() + targetLogicalRect.height()),
+                targetLogicalRect.width(),
+                targetLogicalRect.height());
+            [nsWin setFrame:cocoaFrame display:NO animate:NO];
+            const NSRect actual = nsWin.frame;
+            if (std::abs(actual.origin.x - cocoaFrame.origin.x) > 0.5 ||
+                std::abs(actual.origin.y - cocoaFrame.origin.y) > 0.5) {
+                [nsWin setFrameOrigin:cocoaFrame.origin];
+            }
+        }
+        [nsWin setAlphaValue:0.0];
+        w->repaint();
+        if (makeKey) {
+            [NSApp activateIgnoringOtherApps:YES];
+            [nsWin makeKeyAndOrderFront:nil];
+        } else {
+            [nsWin orderFrontRegardless];
+        }
+        [nsWin setAlphaValue:1.0];
+        [CATransaction commit];
+        if (makeKey) {
+            w->setFocus();
+        }
+    }
+}
+
+QPoint captureOverlayOriginOffset(const QWidget* w, const QRect& targetLogicalRect) {
+    if (!w) return QPoint(0, 0);
+    if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
+        @autoreleasepool {
+            if (NSWindow* nsWin = cocoaWindowFromWidget(const_cast<QWidget*>(w))) {
+                const CGFloat primaryH = CGDisplayBounds(CGMainDisplayID()).size.height;
+                const NSRect f = nsWin.frame;
+                const int qtX = qRound(f.origin.x);
+                const int qtY = qRound(primaryH - (f.origin.y + f.size.height));
+                return QPoint(qtX, qtY) - targetLogicalRect.topLeft();
+            }
+        }
+    }
+    return w->pos() - targetLogicalRect.topLeft();
 }
 
 void prepareFloatingToolWindow(QWidget* w) {

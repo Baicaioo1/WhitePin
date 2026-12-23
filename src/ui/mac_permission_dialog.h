@@ -23,8 +23,10 @@ protected:
 private:
     QLabel* m_srStatusLabel = nullptr;
     QLabel* m_axStatusLabel = nullptr;
+    QLabel* m_tipLabel = nullptr;
     QPushButton* m_srReqBtn = nullptr;
     QPushButton* m_axReqBtn = nullptr;
+    QPushButton* m_resetBtn = nullptr;
     QTimer* m_pollTimer = nullptr;
     bool m_styled = false;
 };

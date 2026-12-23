@@ -1,5 +1,6 @@
 #include "platform/platform_permissions.h"
 
+#include <QProcess>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -22,6 +23,16 @@ bool requestScreenRecordingPermission() {
 bool requestAccessibilityPermission() {
     NSDictionary* opts = @{(__bridge id)kAXTrustedCheckOptionPrompt : @YES};
     return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
+}
+
+bool resetPlatformPermissions() {
+    const int sr = QProcess::execute(
+        QStringLiteral("/usr/bin/tccutil"),
+        {QStringLiteral("reset"), QStringLiteral("ScreenCapture"), QStringLiteral("local.baicai.whitepin")});
+    const int ax = QProcess::execute(
+        QStringLiteral("/usr/bin/tccutil"),
+        {QStringLiteral("reset"), QStringLiteral("Accessibility"), QStringLiteral("local.baicai.whitepin")});
+    return (sr == 0 || ax == 0);
 }
 
 void openScreenRecordingPrivacySettings() {

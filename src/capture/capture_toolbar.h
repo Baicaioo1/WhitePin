@@ -7,6 +7,10 @@
 #include <QHash>
 #include <QWidget>
 
+class ColorSwatchButton;
+class DotSizeButton;
+class GlassPanelWidget;
+class GlassToolButton;
 class QPushButton;
 class QSpacerItem;
 class QToolButton;
@@ -31,10 +35,14 @@ public:
     void setUndoRedoEnabled(bool canUndo, bool canRedo);
     void setCornerRadius(int radiusPx);
     int cornerRadius() const { return m_cornerRadius; }
+    void setBackdropSource(
+        const QImage* blurredBackdrop,
+        const QSize& logicalCanvasSize,
+        const QWidget* owner);
     void positionNear(const QRect& selectionRect, const QRect& boundsRect);
 
-    QWidget* mainPanel() const { return m_mainPanel; }
-    QWidget* stylePanel() const { return m_stylePanel; }
+    QWidget* mainPanel() const;
+    QWidget* stylePanel() const;
 
 signals:
     void toolChanged(ToolType tool);
@@ -55,11 +63,12 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QToolButton* addToolButton(IconId icon, const QString& tooltip, ToolType tool);
-    QToolButton* addActionButton(IconId icon, const QString& tooltip, const QColor& tint = QColor(235, 240, 248));
+    GlassToolButton* addToolButton(IconId icon, const QString& tooltip, ToolType tool);
+    GlassToolButton* addActionButton(IconId icon, const QString& tooltip, const QColor& tint = QColor(236, 236, 242));
     void updateToolIcons();
     void updateStyleBarVisibility();
     void updateStyleButtonHighlights();
@@ -73,22 +82,22 @@ private:
     bool m_strokeMosaic = false;
     int m_cornerRadius = 0;
 
-    QWidget* m_mainPanel = nullptr;
-    QWidget* m_stylePanel = nullptr;
+    GlassPanelWidget* m_mainPanel = nullptr;
+    GlassPanelWidget* m_stylePanel = nullptr;
     QSpacerItem* m_styleIndentSpacer = nullptr;
 
-    QHash<int, QToolButton*> m_toolButtons;
+    QHash<int, GlassToolButton*> m_toolButtons;
     QHash<int, IconId> m_toolIcons;
 
-    QToolButton* m_undoBtn = nullptr;
-    QToolButton* m_redoBtn = nullptr;
-    QToolButton* m_transBtn = nullptr;
-    QToolButton* m_cornerBtn = nullptr;
-    QToolButton* m_fillToggleBtn = nullptr;
-    QToolButton* m_mosaicModeBtn = nullptr;
+    GlassToolButton* m_undoBtn = nullptr;
+    GlassToolButton* m_redoBtn = nullptr;
+    GlassToolButton* m_transBtn = nullptr;
+    GlassToolButton* m_cornerBtn = nullptr;
+    GlassToolButton* m_fillToggleBtn = nullptr;
+    GlassToolButton* m_mosaicModeBtn = nullptr;
 
-    QVector<QPushButton*> m_sizeButtons;
-    QVector<QPushButton*> m_colorButtons;
+    QVector<DotSizeButton*> m_sizeButtons;
+    QVector<ColorSwatchButton*> m_colorButtons;
     QVector<QColor> m_paletteColors;
     int m_sizeIndex = 1;  // 0=small, 1=med, 2=large
 };

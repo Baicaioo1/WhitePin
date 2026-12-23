@@ -1,6 +1,7 @@
 #include "translate/overlay_translator.h"
 
 #include "translate/translator.h"
+#include "ui/glass_controls.h"
 #include "ui/theme.h"
 
 #include <QColor>
@@ -9,6 +10,7 @@
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -483,18 +485,13 @@ SelectionTranslateBar::SelectionTranslateBar(QWidget* parent) : QWidget(parent) 
     lay->addWidget(m_langCombo);
 
     auto makeBtn = [this](const QString& text, bool primary) {
-        auto* btn = new QPushButton(text, this);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: %2; border: 1px solid %3; "
-            "border-radius: 5px; padding: 5px 11px; font-size: 12.5px; font-weight: %5; outline: none; }"
-            "QPushButton:hover { background: %4; }"
-            "QPushButton:disabled { color: rgba(255,255,255,90); background: rgba(255,255,255,6); }")
-            .arg(primary ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255,255,255,14)"))
-            .arg(QStringLiteral("#FFFFFF"))
-            .arg(primary ? QStringLiteral("rgba(255,255,255,34)") : QStringLiteral("rgba(255,255,255,24)"))
-            .arg(primary ? QStringLiteral("#2492FF") : QStringLiteral("rgba(255,255,255,26)"))
-            .arg(primary ? QStringLiteral("600") : QStringLiteral("400")));
+        auto* btn = new GlassActionButton(
+            text,
+            primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
+            this);
+        btn->setCornerRadius(5.0);
+        btn->setFontPixelSize(12);
+        btn->setPadding(11, 5);
         return btn;
     };
 
@@ -555,6 +552,21 @@ void SelectionTranslateBar::setHasTranslation(bool ready, bool showingTranslated
     adjustSize();
 }
 
+void SelectionTranslateBar::setBackdropSource(
+    const QImage* blurredBackdrop,
+    const QSize& logicalCanvasSize,
+    const QWidget* owner) {
+    m_backdropBlurred = blurredBackdrop;
+    m_backdropLogicalSize = logicalCanvasSize;
+    m_backdropOwner = owner;
+    update();
+}
+
+void SelectionTranslateBar::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    update();
+}
+
 void SelectionTranslateBar::positionNear(const QRect& targetRect, const QRect& boundsRect) {
     adjustSize();
     const QSize sz = sizeHint();
@@ -572,10 +584,13 @@ void SelectionTranslateBar::positionNear(const QRect& targetRect, const QRect& b
         }
     }
     setGeometry(x, y, sz.width(), sz.height());
+    update();
 }
 
 void SelectionTranslateBar::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
     QPainter p(this);
-    theme::paintMacGlassPanel(p, rect(), 7.0);
+    const QRectF srcRect = mapBackdropSourceRect(
+        this, GlassBackdropSource{m_backdropBlurred, m_backdropLogicalSize, m_backdropOwner});
+    theme::paintMacGlassPanel(p, rect(), 7.0, m_backdropBlurred, srcRect);
 }

@@ -186,7 +186,7 @@ def build_capture_translate_showcase(dump_dir: pathlib.Path, out_path: pathlib.P
     ov_img = Image.open(dump_dir / "overlay_translate_preview.png")
 
     # Row 1: Generous toolbar card + crisp number badge card
-    draw_card(canvas, (40, 98, 1280, 382), "悬浮标注工具栏 & 自适应二级参数栏", f_card, "1Capture 磨砂玻璃风格", f_sub)
+    draw_card(canvas, (40, 98, 1280, 382), "悬浮标注工具栏 & 自适应二级参数栏", f_card, "真实毛玻璃 · 7px 圆角", f_sub)
     paste_with_shadow(canvas, tb_img, (64, 166, 1256, 358), corner_radius=14, allow_upscale=False)
 
     draw_card(canvas, (1304, 98, 1720, 382), "渐变胶囊序号", f_card, "自动递增", f_sub)

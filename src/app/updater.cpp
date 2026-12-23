@@ -26,7 +26,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.0");
+    return QStringLiteral("1.3.1");
 #endif
 }
 
@@ -169,14 +169,13 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.0 更新内容：\n\n"
-        "• 选区外智能重选：框选后移动鼠标至选区外仍实时识别窗口与控件并虚线高亮，支持 Tab/滚轮切换层级、单击直切、拖拽重画。\n"
-        "• 统一白底蓝标图标：对齐 WhiteSee 家族规范与 macOS/Windows 82.8% 圆角底板比例，蓝渐变风景卡片搭配高对比蓝色图钉。\n"
-        "• 双层设置栏与 Apple 液态玻璃 UI：顶部大类胶囊切换 + 左侧小类导航，全面升级弹性动画开关、滑动分段栏与毛玻璃质感。\n"
-        "• 热更新全面提速：支持首次启动自动检查、自动测速优选国内镜像（ghfast/gh-proxy/wget.la/jsDelivr）及安装包校验，确保更新完成后再重启。\n"
-        "• 启动与权限拉高：Windows 支持高权限计划任务免 UAC 自启与一键管理员重启；macOS 优化 LaunchAgents 交互会话启动与权限重启引导。\n"
-        "• 高帧率 MOV 与三模式录屏：支持 15/24/30/60 FPS 与 MOV/MP4/GIF 输出；新增框选区域、App 窗口（硬件隔离/实时跟随）、全局全屏三种录制模式。\n"
-        "• 稳定性与防崩溃加固：修复后台线程竞态、macOS 下载回调生命周期、保存弹窗重入及单实例重启窗口。");
+        "WhitePin v1.3.1 更新内容：\n\n"
+        "• 修复 macOS 点击截图桌面抖动：改为隐藏完成帧锁定与首帧绘制后无动画原子显示，并直接读取 AppKit 坐标原点。\n"
+        "• 修复 macOS 选取后识别其它区域：启用 mouseMoved 追踪与 HoverMove 兜底、修正后台窗口辅助功能裁剪并增亮外选区预览。\n"
+        "• 修复 macOS 图标未全部更新：备份改存 tar.gz 避免 LaunchServices 污染、自动刷新 Dock 与图标缓存并裁剪菜单栏高清托盘图标。\n"
+        "• 解决 macOS 更新后权限失效：构建脚本自动创建并使用持久化本地签名证书（WhitePin Local Signing），权限弹窗新增「重置旧授权记录」一键恢复。\n"
+        "• 双端工具栏毛玻璃与质感重构：去除廉价深蓝底色，升级为真实桌面高斯模糊 + 中性烟熏石墨灰 HUD，圆角收紧至 7px。\n"
+        "• 消除按钮粗糙锯齿边缘：工具栏、OCR、翻译栏、贴图悬浮条与录屏/滚屏浮窗全面切换 QPainter 抗锯齿矢量绘制（含圆点与双环色板）及 3× 高清图标。");
 }
 
 QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode) {

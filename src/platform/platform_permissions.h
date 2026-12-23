@@ -9,5 +9,6 @@ bool isMacPermissionFlowSupported();
 PlatformPermissionStatus queryPlatformPermissions();
 bool requestScreenRecordingPermission();
 bool requestAccessibilityPermission();
+bool resetPlatformPermissions();
 void openScreenRecordingPrivacySettings();
 void openAccessibilityPrivacySettings();

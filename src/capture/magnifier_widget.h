@@ -21,4 +21,5 @@ void paintMagnifierHud(
     QPainter& p,
     const QRect& canvasLogicalRect,
     const QImage& snapshotImage,
-    const MagnifierSample& sample);
+    const MagnifierSample& sample,
+    const QImage* blurredBackdrop = nullptr);

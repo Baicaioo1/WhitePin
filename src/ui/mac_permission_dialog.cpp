@@ -41,8 +41,8 @@ void applyStatusPillStyle(QLabel* lbl, bool granted) {
 MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral("WhitePin 系统权限授权"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(500, 390);
-    setMinimumSize(460, 360);
+    resize(520, 420);
+    setMinimumSize(480, 390);
     setStyleSheet(theme::darkDialogQss());
 
     auto* root = new QVBoxLayout(this);
@@ -137,16 +137,32 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
         []() { openAccessibilityPrivacySettings(); }));
     root->addWidget(card);
 
-    auto* restartTip = new QLabel(
-        QStringLiteral("提示：macOS 在“隐私与安全性 -> 屏幕录制”中勾选 WhitePin 后，通常需要关闭并重新打开 WhitePin 才会立即生效。"),
+    m_tipLabel = new QLabel(
+        QStringLiteral("提示：若系统设置中 WhitePin 开关已打开但此处仍显示“未授权”，是因为更新后旧签名记录失效；点击下方「重置旧授权记录」一键清除旧条目，重新勾选并重启应用即可。"),
         this);
-    restartTip->setWordWrap(true);
-    restartTip->setStyleSheet(QStringLiteral("color: #8F98AD; font-size: 11px; padding: 0 2px;"));
-    root->addWidget(restartTip);
+    m_tipLabel->setWordWrap(true);
+    m_tipLabel->setStyleSheet(QStringLiteral("color: #9A9AA6; font-size: 11px; padding: 0 2px; line-height: 1.45;"));
+    root->addWidget(m_tipLabel);
     root->addStretch(1);
 
     auto* footer = new QHBoxLayout();
     footer->setSpacing(8);
+    m_resetBtn = new QPushButton(QStringLiteral("重置旧授权记录"), this);
+    connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
+        const bool ok = resetPlatformPermissions();
+        if (ok) {
+            requestScreenRecordingPermission();
+            openScreenRecordingPrivacySettings();
+            if (m_tipLabel) {
+                m_tipLabel->setText(QStringLiteral("已清除旧授权记录：请在系统设置中重新勾选 WhitePin，再点击“重启应用使权限生效”。"));
+                m_tipLabel->setStyleSheet(QStringLiteral("color: #4CC2FF; font-size: 11px; padding: 0 2px;"));
+            }
+        } else if (m_tipLabel) {
+            m_tipLabel->setText(QStringLiteral("重置未完全成功，请手动在系统设置中用“−”移除旧 WhitePin 后重新添加。"));
+            m_tipLabel->setStyleSheet(QStringLiteral("color: #FFB340; font-size: 11px; padding: 0 2px;"));
+        }
+        refreshStatus();
+    });
     auto* refreshBtn = new QPushButton(QStringLiteral("刷新状态"), this);
     connect(refreshBtn, &QPushButton::clicked, this, &MacPermissionDialog::refreshStatus);
     auto* relaunchBtn = new QPushButton(QStringLiteral("重启应用使权限生效"), this);
@@ -158,6 +174,7 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     auto* doneBtn = new QPushButton(QStringLiteral("完成 / 稍后设置"), this);
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(doneBtn, &QPushButton::clicked, this, &QDialog::accept);
+    footer->addWidget(m_resetBtn);
     footer->addWidget(refreshBtn);
     footer->addWidget(relaunchBtn);
     footer->addStretch(1);

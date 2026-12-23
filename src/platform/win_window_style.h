@@ -20,5 +20,7 @@ bool isProcessElevated();
 bool relaunchElevated();
 double currentProcessWorkingSetMB();
 void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect = QRect());
+void revealCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect, bool makeKey);
+QPoint captureOverlayOriginOffset(const QWidget* w, const QRect& targetLogicalRect);
 void prepareFloatingToolWindow(QWidget* w);
 void activateAppForDialog(QWidget* w);

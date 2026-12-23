@@ -1,5 +1,6 @@
 #include "capture/capture_toolbar.h"
 
+#include "ui/glass_controls.h"
 #include "ui/theme.h"
 
 #include <QEvent>
@@ -7,35 +8,22 @@
 #include <QHBoxLayout>
 #include <QLayout>
 #include <QMouseEvent>
+#include <QMoveEvent>
 #include <QPainter>
-#include <QPushButton>
 #include <QSizePolicy>
 #include <QSpacerItem>
-#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
 
 constexpr int kButtonSize = 28;
-
-class GlassRowPanel : public QWidget {
-public:
-    explicit GlassRowPanel(QWidget* parent = nullptr) : QWidget(parent) {
-        setAttribute(Qt::WA_TranslucentBackground, true);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter p(this);
-        theme::paintMacGlassPanel(p, rect(), 12.0);
-    }
-};
+constexpr qreal kToolbarRadius = 7.0;
 
 QFrame* makeDivider(QWidget* parent) {
     auto* line = new QFrame(parent);
-    line->setFixedSize(1, 18);
-    line->setStyleSheet(QStringLiteral("background-color: rgba(255, 255, 255, 24);"));
+    line->setFixedSize(1, 16);
+    line->setStyleSheet(QStringLiteral("background-color: rgba(255, 255, 255, 26);"));
     return line;
 }
 
@@ -67,14 +55,14 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(6);
+    root->setSpacing(5);
 
     // Row 1: main toolbar rounded container
-    m_mainPanel = new GlassRowPanel(this);
+    m_mainPanel = new GlassPanelWidget(kToolbarRadius, this);
     m_mainPanel->setObjectName(QStringLiteral("ToolbarMainPanel"));
     auto* mainLay = new QHBoxLayout(m_mainPanel);
-    mainLay->setContentsMargins(8, 5, 8, 5);
-    mainLay->setSpacing(3);
+    mainLay->setContentsMargins(7, 5, 7, 5);
+    mainLay->setSpacing(2);
 
     const struct ToolDef {
         ToolType type;
@@ -127,6 +115,7 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
         auto* saveBtn = addActionButton(IconId::Save, QStringLiteral("保存图片 (Ctrl+S)"));
         auto* copyBtn = addActionButton(IconId::Check, QStringLiteral("完成并复制 (Enter / 双击)"), QColor(74, 222, 128));
         auto* closeBtn = addActionButton(IconId::Close, QStringLiteral("退出截图 (Esc)"), theme::kDanger);
+        closeBtn->setDangerHover(true);
 
         connect(ocrBtn, &QToolButton::clicked, this, &CaptureToolbar::ocrClicked);
         connect(m_transBtn, &QToolButton::clicked, this, &CaptureToolbar::translateClicked);
@@ -137,9 +126,12 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
         connect(copyBtn, &QToolButton::clicked, this, &CaptureToolbar::copyClicked);
         connect(closeBtn, &QToolButton::clicked, this, &CaptureToolbar::closeClicked);
 
-        m_cornerBtn = new QToolButton(m_mainPanel);
+        m_cornerBtn = new GlassToolButton(m_mainPanel);
+        m_cornerBtn->setPillTextMode(true);
+        m_cornerBtn->setCheckable(true);
+        m_cornerBtn->setCornerRadius(5.0);
+        m_cornerBtn->setCustomPaddingX(8);
         m_cornerBtn->setFixedHeight(24);
-        m_cornerBtn->setCursor(Qt::PointingHandCursor);
         m_cornerBtn->setToolTip(QStringLiteral("截图圆角（点击切换 0/8/12/16/24 px，可在偏好设置微调）"));
         connect(m_cornerBtn, &QToolButton::clicked, this, [this]() {
             static constexpr int kPresets[] = {0, 8, 12, 16, 24};
@@ -179,25 +171,22 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     m_styleIndentSpacer = new QSpacerItem(0, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
     subWrapLay->addItem(m_styleIndentSpacer);
 
-    m_stylePanel = new GlassRowPanel(this);
+    m_stylePanel = new GlassPanelWidget(kToolbarRadius, this);
     m_stylePanel->setObjectName(QStringLiteral("ToolbarStylePanel"));
     m_stylePanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     auto* styleLay = new QHBoxLayout(m_stylePanel);
     styleLay->setContentsMargins(8, 5, 8, 5);
-    styleLay->setSpacing(6);
+    styleLay->setSpacing(5);
     styleLay->setSizeConstraint(QLayout::SetFixedSize);
 
-    const int dotSizes[3] = {6, 10, 14};
+    const int dotSizes[3] = {5, 8, 12};
     const int widths[3] = {2, 4, 7};
     const int fontSizes[3] = {15, 20, 28};
     const int blockSizes[3] = {7, 11, 16};
 
     for (int i = 0; i < 3; ++i) {
-        auto* sb = new QPushButton(m_stylePanel);
-        sb->setFixedSize(22, 22);
-        sb->setCursor(Qt::PointingHandCursor);
+        auto* sb = new DotSizeButton(dotSizes[i], m_stylePanel);
         sb->setToolTip(i == 0 ? QStringLiteral("细") : (i == 1 ? QStringLiteral("中") : QStringLiteral("粗")));
-        sb->setProperty("dotPx", dotSizes[i]);
         connect(sb, &QPushButton::clicked, this, [this, i, widths, fontSizes, blockSizes]() {
             m_sizeIndex = i;
             m_style.strokeWidth = widths[i];
@@ -216,9 +205,7 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
 
     for (int i = 0; i < m_paletteColors.size(); ++i) {
         const QColor c = m_paletteColors[i];
-        auto* cb = new QPushButton(m_stylePanel);
-        cb->setFixedSize(18, 18);
-        cb->setCursor(Qt::PointingHandCursor);
+        auto* cb = new ColorSwatchButton(c, m_stylePanel);
         cb->setToolTip(c.name().toUpper());
         connect(cb, &QPushButton::clicked, this, [this, c]() {
             m_style.color = c;
@@ -229,10 +216,12 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
         styleLay->addWidget(cb);
     }
 
-    m_fillToggleBtn = new QToolButton(m_stylePanel);
+    m_fillToggleBtn = new GlassToolButton(m_stylePanel);
+    m_fillToggleBtn->setPillTextMode(true);
     m_fillToggleBtn->setCheckable(true);
+    m_fillToggleBtn->setCornerRadius(4.5);
+    m_fillToggleBtn->setCustomPaddingX(8);
     m_fillToggleBtn->setText(QStringLiteral("填充"));
-    m_fillToggleBtn->setCursor(Qt::PointingHandCursor);
     m_fillToggleBtn->setFixedHeight(22);
     connect(m_fillToggleBtn, &QToolButton::toggled, this, [this](bool on) {
         m_style.filled = on;
@@ -241,11 +230,13 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     });
     styleLay->addWidget(m_fillToggleBtn);
 
-    m_mosaicModeBtn = new QToolButton(m_stylePanel);
+    m_mosaicModeBtn = new GlassToolButton(m_stylePanel);
+    m_mosaicModeBtn->setPillTextMode(true);
     m_mosaicModeBtn->setCheckable(true);
+    m_mosaicModeBtn->setCornerRadius(4.5);
+    m_mosaicModeBtn->setCustomPaddingX(8);
     m_mosaicModeBtn->setText(QStringLiteral("涂抹"));
     m_mosaicModeBtn->setToolTip(QStringLiteral("切换矩形框选或画笔涂抹马赛克/模糊"));
-    m_mosaicModeBtn->setCursor(Qt::PointingHandCursor);
     m_mosaicModeBtn->setFixedHeight(22);
     connect(m_mosaicModeBtn, &QToolButton::toggled, this, [this](bool on) {
         m_strokeMosaic = on;
@@ -276,17 +267,28 @@ bool CaptureToolbar::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
-QToolButton* CaptureToolbar::addToolButton(IconId icon, const QString& tooltip, ToolType tool) {
-    auto* btn = new QToolButton(m_mainPanel);
+QWidget* CaptureToolbar::mainPanel() const {
+    return m_mainPanel;
+}
+
+QWidget* CaptureToolbar::stylePanel() const {
+    return m_stylePanel;
+}
+
+void CaptureToolbar::setBackdropSource(
+    const QImage* blurredBackdrop,
+    const QSize& logicalCanvasSize,
+    const QWidget* owner) {
+    if (m_mainPanel) m_mainPanel->setBackdropSource(blurredBackdrop, logicalCanvasSize, owner);
+    if (m_stylePanel) m_stylePanel->setBackdropSource(blurredBackdrop, logicalCanvasSize, owner);
+}
+
+GlassToolButton* CaptureToolbar::addToolButton(IconId icon, const QString& tooltip, ToolType tool) {
+    auto* btn = new GlassToolButton(m_mainPanel);
     btn->setFixedSize(kButtonSize, kButtonSize);
     btn->setCheckable(true);
     btn->setToolTip(tooltip);
-    btn->setCursor(Qt::PointingHandCursor);
     btn->setIconSize(QSize(18, 18));
-    btn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; border-radius: 5px; }"
-        "QToolButton:hover { background: rgba(255, 255, 255, 22); }"
-        "QToolButton:checked { background: rgba(10, 132, 255, 210); }"));
     connect(btn, &QToolButton::clicked, this, [this, tool]() {
         setActiveTool(m_activeTool == tool ? ToolType::Select : tool);
         emit toolChanged(m_activeTool);
@@ -296,17 +298,12 @@ QToolButton* CaptureToolbar::addToolButton(IconId icon, const QString& tooltip, 
     return btn;
 }
 
-QToolButton* CaptureToolbar::addActionButton(IconId icon, const QString& tooltip, const QColor& tint) {
-    auto* btn = new QToolButton(m_mainPanel);
+GlassToolButton* CaptureToolbar::addActionButton(IconId icon, const QString& tooltip, const QColor& tint) {
+    auto* btn = new GlassToolButton(m_mainPanel);
     btn->setFixedSize(kButtonSize, kButtonSize);
     btn->setToolTip(tooltip);
-    btn->setCursor(Qt::PointingHandCursor);
     btn->setIconSize(QSize(18, 18));
     btn->setIcon(makeIcon(icon, tint, 18));
-    btn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; border-radius: 5px; }"
-        "QToolButton:hover { background: rgba(255, 255, 255, 22); }"
-        "QToolButton:disabled { opacity: 0.35; }"));
     return btn;
 }
 
@@ -337,23 +334,18 @@ void CaptureToolbar::setCornerRadius(int radiusPx) {
 void CaptureToolbar::updateCornerButton() {
     if (!m_cornerBtn) return;
     const bool active = (m_cornerRadius > 0);
+    m_cornerBtn->setChecked(active);
     m_cornerBtn->setText(active ? QStringLiteral("R%1").arg(m_cornerRadius) : QStringLiteral("圆角"));
-    m_cornerBtn->setMinimumWidth(active ? 40 : 46);
-    m_cornerBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: %1; color: %2; border: 1px solid %3; border-radius: 5px; padding: 0 8px; font-size: 12px; font-weight: %5; }"
-        "QToolButton:hover { background: %4; }")
-        .arg(active ? QStringLiteral("rgba(10, 132, 255, 200)") : QStringLiteral("rgba(255, 255, 255, 14)"))
-        .arg(active ? QStringLiteral("#FFFFFF") : QStringLiteral("#DCE2F0"))
-        .arg(active ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255, 255, 255, 22)"))
-        .arg(active ? QStringLiteral("#2492FF") : QStringLiteral("rgba(255, 255, 255, 24)"))
-        .arg(active ? QStringLiteral("600") : QStringLiteral("400")));
+    m_cornerBtn->setMinimumWidth(active ? 40 : 44);
+    m_cornerBtn->updateGeometry();
+    m_cornerBtn->update();
 }
 
 void CaptureToolbar::updateToolIcons() {
     for (auto it = m_toolButtons.begin(); it != m_toolButtons.end(); ++it) {
         const bool active = (it.key() == static_cast<int>(m_activeTool));
         const IconId icon = m_toolIcons.value(it.key());
-        it.value()->setIcon(makeIcon(icon, active ? Qt::white : QColor(232, 237, 246), 18));
+        it.value()->setIcon(makeIcon(icon, active ? Qt::white : QColor(232, 234, 242), 18));
     }
 }
 
@@ -404,34 +396,15 @@ void CaptureToolbar::updateStyleBarVisibility() {
 
 void CaptureToolbar::updateStyleButtonHighlights() {
     for (int i = 0; i < m_sizeButtons.size(); ++i) {
-        const int dot = m_sizeButtons[i]->property("dotPx").toInt();
-        const bool sel = (i == m_sizeIndex);
-        m_sizeButtons[i]->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; border: %2; border-radius: 5px; color: #F5F7FC; font-size: %3px; }")
-            .arg(sel ? QStringLiteral("rgba(10, 132, 255, 65)") : QStringLiteral("rgba(255, 255, 255, 12)"))
-            .arg(sel ? QStringLiteral("1px solid #0A84FF") : QStringLiteral("1px solid transparent"))
-            .arg(dot + 4));
-        m_sizeButtons[i]->setText(QStringLiteral("●"));
+        m_sizeButtons[i]->setSelected(i == m_sizeIndex);
     }
 
     for (int i = 0; i < m_colorButtons.size(); ++i) {
-        const QColor c = m_paletteColors[i];
-        const bool sel = (c == m_style.color);
-        m_colorButtons[i]->setStyleSheet(QStringLiteral(
-            "QPushButton { background-color: %1; border-radius: 4px; border: %2; }")
-            .arg(c.name())
-            .arg(sel ? QStringLiteral("2px solid #FFFFFF") : QStringLiteral("1px solid rgba(255,255,255,90)")));
+        m_colorButtons[i]->setSelected(m_paletteColors[i] == m_style.color);
     }
 
-    const auto styleToggleBtn = [](QToolButton* btn, bool on) {
-        btn->setStyleSheet(QStringLiteral(
-            "QToolButton { background: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 0 8px; font-size: 11px; }")
-            .arg(on ? QStringLiteral("rgba(10, 132, 255, 200)") : QStringLiteral("rgba(255, 255, 255, 14)"))
-            .arg(on ? QStringLiteral("#FFFFFF") : QStringLiteral("#DCE2F0"))
-            .arg(on ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255, 255, 255, 24)")));
-    };
-    styleToggleBtn(m_fillToggleBtn, m_fillToggleBtn->isChecked());
-    styleToggleBtn(m_mosaicModeBtn, m_mosaicModeBtn->isChecked());
+    if (m_fillToggleBtn) m_fillToggleBtn->update();
+    if (m_mosaicModeBtn) m_mosaicModeBtn->update();
 }
 
 void CaptureToolbar::positionNear(const QRect& selectionRect, const QRect& boundsRect) {
@@ -456,6 +429,14 @@ void CaptureToolbar::positionNear(const QRect& selectionRect, const QRect& bound
     }
 
     move(x, y);
+    if (m_mainPanel) m_mainPanel->update();
+    if (m_stylePanel) m_stylePanel->update();
+}
+
+void CaptureToolbar::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    if (m_mainPanel) m_mainPanel->update();
+    if (m_stylePanel) m_stylePanel->update();
 }
 
 void CaptureToolbar::paintEvent(QPaintEvent* event) {

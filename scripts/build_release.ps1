@@ -123,7 +123,7 @@ foreach ($dll in $crtDlls) {
 }
 
 $usageText = @"
-WhitePin 便携版 - 使用与分发说明 (v1.3.0 Windows 64-bit)
+WhitePin 便携版 - 使用与分发说明 (v1.3.1 Windows 64-bit)
 ==========================================================
 
 1. 免安装直接使用
@@ -182,7 +182,7 @@ if ($Package) {
     Remove-Item (Join-Path $stageApp "whitepin.ini") -Force -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $stageApp "snappin.ini") -Force -ErrorAction SilentlyContinue
 
-    $zipPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.3.0-win64-portable.zip"
+    $zipPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.3.1-win64-portable.zip"
     if (Test-Path $zipPath) {
         Remove-Item -Force $zipPath
     }
@@ -207,9 +207,9 @@ if ($Package) {
         if ($relSrc.StartsWith($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
             $relSrc = $relSrc.Substring($Root.Length).TrimStart('\')
         }
-        & $iscc "/DMyAppVersion=1.3.0" "/DSourceDistDir=$relSrc" "/DOutputSetupDir=dist" $issPath
+        & $iscc "/DMyAppVersion=1.3.1" "/DSourceDistDir=$relSrc" "/DOutputSetupDir=dist" $issPath
         if ($LASTEXITCODE -ne 0) { throw "ISCC setup compilation failed with exit code $LASTEXITCODE" }
-        $setupPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.3.0-win64-Setup.exe"
+        $setupPath = Join-Path (Join-Path $Root "dist") "WhitePin-v1.3.1-win64-Setup.exe"
         if (Test-Path $setupPath) {
             Write-Host "PACKAGE_SETUP=$setupPath"
             Write-Host "PACKAGE_SETUP_MB=$([math]::Round((Get-Item $setupPath).Length / 1MB, 2))"

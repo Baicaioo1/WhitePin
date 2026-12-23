@@ -3,6 +3,7 @@
 #include "pin/card_renderer.h"
 #include "platform/win_scroll_input.h"
 #include "platform/win_window_style.h"
+#include "ui/glass_controls.h"
 #include "ui/icon_factory.h"
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
@@ -57,7 +58,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        theme::paintMacGlassPanel(p, rect(), 12.0);
+        theme::paintMacGlassPanel(p, rect(), 8.0);
     }
 
     void keyPressEvent(QKeyEvent* e) override {
@@ -141,11 +142,10 @@ ScrollCaptureSession::ScrollCaptureSession(
     m_cropSideRow->setVisible(false);
     root->addWidget(m_cropSideRow);
 
-    m_modeBtn = new QPushButton(QStringLiteral("切换为手动滚动"), m_hudWin);
-    m_modeBtn->setCursor(Qt::PointingHandCursor);
-    m_modeBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background: rgba(255,255,255,14); color: #F2F5FA; border: 1px solid rgba(255,255,255,24); border-radius: 5px; padding: 5px; font-size: 12px; }"
-        "QPushButton:hover { background: rgba(255,255,255,24); }"));
+    auto* modeBtn = new GlassActionButton(QStringLiteral("切换为手动滚动"), GlassActionButton::Variant::Neutral, m_hudWin);
+    modeBtn->setCornerRadius(5.5);
+    modeBtn->setPadding(10, 5);
+    m_modeBtn = modeBtn;
     connect(m_modeBtn, &QPushButton::clicked, this, &ScrollCaptureSession::toggleAutoMode);
     root->addWidget(m_modeBtn);
 
@@ -153,16 +153,13 @@ ScrollCaptureSession::ScrollCaptureSession(
     btnRow->setSpacing(6);
 
     auto makeActBtn = [&](const QString& txt, const QString& tip, bool primary, auto slot) {
-        auto* b = new QPushButton(txt, m_hudWin);
+        auto* b = new GlassActionButton(
+            txt,
+            primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
+            m_hudWin);
+        b->setCornerRadius(5.5);
+        b->setPadding(9, 5);
         b->setToolTip(tip);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: #FFFFFF; border: 1px solid %2; border-radius: 5px; padding: 5px 9px; font-size: 12px; font-weight: %4; }"
-            "QPushButton:hover { background: %3; }")
-            .arg(primary ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255,255,255,14)"))
-            .arg(primary ? QStringLiteral("rgba(255,255,255,35)") : QStringLiteral("rgba(255,255,255,22)"))
-            .arg(primary ? QStringLiteral("#2492FF") : QStringLiteral("rgba(255,255,255,26)"))
-            .arg(primary ? QStringLiteral("600") : QStringLiteral("400")));
         connect(b, &QPushButton::clicked, this, slot);
         return b;
     };

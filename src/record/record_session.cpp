@@ -4,6 +4,7 @@
 #include "record/frame_capturer.h"
 #include "record/gif_encoder.h"
 #include "record/mp4_encoder.h"
+#include "ui/glass_controls.h"
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
 
@@ -59,7 +60,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        theme::paintMacGlassPanel(p, rect(), 12.0);
+        theme::paintMacGlassPanel(p, rect(), 8.0);
     }
 
     void keyPressEvent(QKeyEvent* e) override {
@@ -330,21 +331,18 @@ RecordSession::RecordSession(
         m_barWin);
     m_statusLabel->setStyleSheet(QStringLiteral("color: #F2F5FA; font-family: Consolas; font-size: 12px;"));
 
-    auto makeBtn = [&](const QString& text, const QColor& bg, const QColor& border, auto slot) {
-        auto* b = new QPushButton(text, m_barWin);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: #FFFFFF; border: 1px solid %2; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; }"
-            "QPushButton:hover { opacity: 0.92; }")
-            .arg(bg.name(QColor::HexArgb), border.name(QColor::HexArgb)));
+    auto makeBtn = [&](const QString& text, GlassActionButton::Variant variant, auto slot) {
+        auto* b = new GlassActionButton(text, variant, m_barWin);
+        b->setCornerRadius(6.0);
+        b->setPadding(12, 5);
         connect(b, &QPushButton::clicked, this, slot);
         return b;
     };
 
-    m_startBtn = makeBtn(QStringLiteral("● 开始录制"), theme::kDanger, QColor(255, 255, 255, 52), &RecordSession::startRecording);
-    m_pauseBtn = makeBtn(QStringLiteral("暂停"), QColor(255, 255, 255, 24), QColor(255, 255, 255, 36), &RecordSession::togglePause);
-    m_stopBtn = makeBtn(QStringLiteral("■ 停止保存"), theme::kAccent, QColor(186, 228, 255, 96), &RecordSession::stopAndSave);
-    m_cancelBtn = makeBtn(QStringLiteral("取消"), QColor(255, 255, 255, 22), QColor(255, 255, 255, 32), &RecordSession::stopAndDiscard);
+    m_startBtn = makeBtn(QStringLiteral("● 开始录制"), GlassActionButton::Variant::Danger, &RecordSession::startRecording);
+    m_pauseBtn = makeBtn(QStringLiteral("暂停"), GlassActionButton::Variant::Neutral, &RecordSession::togglePause);
+    m_stopBtn = makeBtn(QStringLiteral("■ 停止保存"), GlassActionButton::Variant::Primary, &RecordSession::stopAndSave);
+    m_cancelBtn = makeBtn(QStringLiteral("取消"), GlassActionButton::Variant::Neutral, &RecordSession::stopAndDiscard);
 
     m_pauseBtn->setVisible(false);
     m_stopBtn->setVisible(false);

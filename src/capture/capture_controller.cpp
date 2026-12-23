@@ -175,20 +175,11 @@ void CaptureController::startCapture(
         prepareCaptureOverlayWindow(ov, mon.logicalRect);
         ov->setGeometry(mon.logicalRect);
         ov->show();
-        prepareCaptureOverlayWindow(ov, mon.logicalRect);
-#ifndef Q_OS_MACOS
-        if (ov->geometry() != mon.logicalRect) {
-            ov->setGeometry(mon.logicalRect);
-        }
-#endif
     }
 
-    if (focusOverlay) {
-        focusOverlay->raise();
-        focusOverlay->activateWindow();
-        activateAppForDialog(focusOverlay);
-        prepareCaptureOverlayWindow(focusOverlay, focusOverlay->monitorLogicalRect());
-        focusOverlay->setFocus();
+    for (size_t i = 0; i < m_overlays.size(); ++i) {
+        CaptureOverlay* ov = m_overlays[i];
+        revealCaptureOverlayWindow(ov, desktop.monitors[i].logicalRect, ov == focusOverlay);
     }
 }
 
@@ -210,14 +201,15 @@ void CaptureController::handleSaveRequested(CaptureOverlay* caller, const QImage
     m_saveDialogOpen = false;
 
     if (chosen.isEmpty()) {
-        // User canceled save: restore capture overlay intact.
+        // User canceled save: restore capture overlay intact without jitter.
         for (CaptureOverlay* ov : m_overlays) {
-            if (ov) ov->show();
+            if (!ov) continue;
+            prepareCaptureOverlayWindow(ov, ov->monitorLogicalRect());
+            ov->show();
         }
-        if (callerGuard) {
-            callerGuard->raise();
-            callerGuard->activateWindow();
-            callerGuard->setFocus();
+        for (CaptureOverlay* ov : m_overlays) {
+            if (!ov) continue;
+            revealCaptureOverlayWindow(ov, ov->monitorLogicalRect(), ov == callerGuard);
         }
         return;
     }
