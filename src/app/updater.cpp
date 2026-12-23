@@ -25,7 +25,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.2.0");
+    return QStringLiteral("1.2.1");
 #endif
 }
 
@@ -168,10 +168,10 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.2.0 更新内容：\n\n"
-        "• 新增双端「应用内热更新」：点击“立即更新并重启”即可在应用内后台静默下载、自动替换旧版本并重启拉起新版（仅只读受保护路径或拒绝授权等需手动场景回退至系统安装向导）。\n"
-        "• 修复 Windows Setup 安装向导中文编码：为 Inno Setup 脚本补充 UTF-8 BOM，避免英文构建环境下选项乱码。\n"
-        "• 优化 macOS 配置持久化：将 whitepin.ini 独立保存于 Application Support 目录（并自动迁移旧版包内配置），避免热更新替换 .app 时丢失设置。");
+        "WhitePin v1.2.1 更新内容：\n\n"
+        "• 修复 macOS 截图遮罩异常位移与点击错位：改用无边框顶层窗口并在显示前后强制同步 Cocoa 全屏帧，消除菜单栏/刘海导致的 25–38pt 偏移，同时补齐遮罩坐标原点不变性与 Retina/ScreenCaptureKit 采样对齐。\n"
+        "• 修复双端贴图与翻译弹窗点击跳动：新增 3px 拖拽防抖死区、左键按压守护与失焦清理，修复 OCR 加载中/标注选择态误拖贴图，以及左上角 (0, 0) 贴图误跳屏幕中心问题。\n"
+        "• 重绘应用图标比例：放大底部磨砂截图画面并加入太阳与双峰剪影，缩小纯白图钉移至右上角，保持与 WhiteDesk 家族一致的 92.2% 蓝底圆角底板。");
 }
 
 bool isInstalledPackage() {
