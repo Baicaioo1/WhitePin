@@ -26,7 +26,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.3");
+    return QStringLiteral("1.3.4");
 #endif
 }
 
@@ -169,11 +169,9 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.3 更新内容：\n\n"
-        "• 修复 macOS 重置权限后设置页未出现 WhitePin：请求屏幕录制时同步触发 ScreenCaptureKit 注册（macOS 14+ 强制入表），重置后延时自动重新发起屏幕录制与辅助功能请求，并新增「定位应用」按钮一键在访达选中 WhitePin.app。\n"
-        "• 大幅提升截图打开与交互流畅度：优化背景模糊下采样速度（6× Fast），预渲染全屏暗化缓存避免每帧全屏 QImage 上传与路径差集计算，缓存窗口原点偏移消除高频 WindowServer IPC，放大镜改用单次近邻贴图并节流 AX 辅助功能探测。\n"
-        "• 放大双端设置界面与字号：偏好设置窗口调整为 960×720（侧栏 198px、控件高 34px、行高 52px、正文 14px、标题 19px），更新弹窗与权限引导同步舒适放大。\n"
-        "• 彻底消除双端按钮边缘毛刺：新增分离式抗锯齿圆角原语与全局 SmoothControlStyle（统一绘制全部对话框/设置页按钮），重构工具栏、开关与分段栏去除 0.75px 小数描边与角部叠线。");
+        "WhitePin v1.3.4 更新内容：\n\n"
+        "• 彻底修复 macOS 热更新退出后未替换成功：放弃易受 App Management 拦截且无法回传错误的异步退出后替换，改为在退出前同步执行 ditto 同目录原子替换（真实写探针失败或直写失败自动弹出管理员授权提权），并在关闭旧进程前直接读取磁盘 Info.plist 强校验版本号，确认已更新成功后再自动重启。\n"
+        "• 替换未通过校验时绝不静默关闭旧程序，改为保留运行并保存安装包至下载目录打开向导；全过程日志写入 ~/Library/Application Support/WhitePin/last_update.log 便于排查。");
 }
 
 QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode) {

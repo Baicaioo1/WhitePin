@@ -2045,7 +2045,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("SmoothControlStyle")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("Info.plist")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2141,9 +2141,9 @@ void testUpdaterAndDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         UpdateInfo previewInfo = parsed;
-        previewInfo.currentVersion = QStringLiteral("1.3.2");
-        previewInfo.latestVersion = QStringLiteral("1.3.3");
-        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.3-win64-Setup.exe");
+        previewInfo.currentVersion = QStringLiteral("1.3.3");
+        previewInfo.latestVersion = QStringLiteral("1.3.4");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.4-win64-Setup.exe");
         previewInfo.releaseNotes = updater_util::currentReleaseNotes();
         updDlg.setCheckResult(previewInfo);
         updDlg.show();
