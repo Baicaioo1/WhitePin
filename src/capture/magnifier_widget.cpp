@@ -54,18 +54,21 @@ void paintMagnifierHud(
 
     const int imgW = snapshotImage.width();
     const int imgH = snapshotImage.height();
-    for (int dy = -kHalfCells; dy <= kHalfCells; ++dy) {
-        const int py = sample.cursorPhysical.y() + dy;
-        for (int dx = -kHalfCells; dx <= kHalfCells; ++dx) {
-            const int px = sample.cursorPhysical.x() + dx;
-            QColor col(20, 22, 28);
-            if (px >= 0 && px < imgW && py >= 0 && py < imgH) {
-                col = snapshotImage.pixelColor(px, py);
-            }
-            const int cx = zoomRect.x() + (dx + kHalfCells) * kCellPx;
-            const int cy = zoomRect.y() + (dy + kHalfCells) * kCellPx;
-            p.fillRect(cx, cy, kCellPx, kCellPx, col);
-        }
+    p.fillRect(zoomRect, QColor(20, 22, 28));
+    const QRect srcWant(
+        sample.cursorPhysical.x() - kHalfCells,
+        sample.cursorPhysical.y() - kHalfCells,
+        kGridCells,
+        kGridCells);
+    const QRect srcValid = srcWant.intersected(QRect(0, 0, imgW, imgH));
+    if (!srcValid.isEmpty()) {
+        const QRect dstValid(
+            zoomRect.x() + (srcValid.x() - srcWant.x()) * kCellPx,
+            zoomRect.y() + (srcValid.y() - srcWant.y()) * kCellPx,
+            srcValid.width() * kCellPx,
+            srcValid.height() * kCellPx);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(dstValid, snapshotImage, srcValid);
     }
 
     // Pixel grid lines

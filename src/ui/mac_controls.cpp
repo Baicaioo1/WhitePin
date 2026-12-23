@@ -15,7 +15,7 @@
 MacSwitch::MacSwitch(QWidget* parent) : QAbstractButton(parent) {
     setCheckable(true);
     setCursor(Qt::PointingHandCursor);
-    setFixedSize(38, 21);
+    setFixedSize(42, 24);
 
     m_anim = new QVariantAnimation(this);
     m_anim->setDuration(165);
@@ -73,25 +73,26 @@ void MacSwitch::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const QRectF track(0.5, 0.5, width() - 1.0, height() - 1.0);
-    const qreal rad = track.height() * 0.5;
+    const QRectF rect(this->rect());
     const qreal t = std::clamp<qreal>(m_pos, 0.0, 1.0);
 
-    // Smooth Liquid Glass track tint interpolation (slate glass -> luminous Apple blue)
-    const int bgR = qRound(48.0 * (1.0 - t) + 14.0 * t + (m_hovered ? 12.0 : 0.0));
+    // Smooth Liquid Glass track tint interpolation (neutral dark -> luminous Apple blue)
+    const int bgR = qRound(52.0 * (1.0 - t) + 14.0 * t + (m_hovered ? 12.0 : 0.0));
     const int bgG = qRound(54.0 * (1.0 - t) + 132.0 * t + (m_hovered ? 12.0 : 0.0));
-    const int bgB = qRound(70.0 * (1.0 - t) + 255.0 * t + (m_hovered ? 10.0 : 0.0));
-    const int bgA = qRound(190.0 * (1.0 - t) + 232.0 * t);
+    const int bgB = qRound(62.0 * (1.0 - t) + 255.0 * t + (m_hovered ? 10.0 : 0.0));
+    const int bgA = qRound(196.0 * (1.0 - t) + 236.0 * t);
 
-    p.setPen(QPen(QColor(255, 255, 255, qRound(30.0 + 48.0 * t + (m_hovered ? 16.0 : 0.0))), 1.0));
-    p.setBrush(QColor(std::clamp(bgR, 0, 255), std::clamp(bgG, 0, 255), std::clamp(bgB, 0, 255), std::clamp(bgA, 0, 255)));
-    p.drawRoundedRect(track, rad, rad);
+    theme::paintSmoothRoundedRect(
+        p, rect, (height() - 2.0) * 0.5,
+        QColor(std::clamp(bgR, 0, 255), std::clamp(bgG, 0, 255), std::clamp(bgB, 0, 255), std::clamp(bgA, 0, 255)),
+        QColor(255, 255, 255, qRound(30.0 + 44.0 * t + (m_hovered ? 14.0 : 0.0))),
+        1.0);
 
     // Subtle elastic thumb stretch while pressed (iOS/macOS Liquid Glass feel)
-    const qreal knobH = 16.5;
-    const qreal knobW = m_pressed ? 20.5 : 16.5;
-    const qreal travel = width() - knobW - 4.0;
-    const qreal knobX = 2.0 + travel * t;
+    const qreal knobH = 18.0;
+    const qreal knobW = m_pressed ? 22.0 : 18.0;
+    const qreal travel = width() - knobW - 6.0;
+    const qreal knobX = 3.0 + travel * t;
     const qreal knobY = (height() - knobH) * 0.5;
 
     p.setPen(Qt::NoPen);
@@ -100,7 +101,7 @@ void MacSwitch::paintEvent(QPaintEvent* event) {
 
     QLinearGradient kg(QPointF(knobX, knobY), QPointF(knobX, knobY + knobH));
     kg.setColorAt(0.0, QColor(255, 255, 255));
-    kg.setColorAt(1.0, QColor(232, 239, 252));
+    kg.setColorAt(1.0, QColor(235, 240, 248));
     p.setBrush(kg);
     p.drawRoundedRect(QRectF(knobX, knobY, knobW, knobH), knobH * 0.5, knobH * 0.5);
 }
@@ -109,7 +110,7 @@ LiquidSegmentedBar::LiquidSegmentedBar(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    setFixedHeight(36);
+    setFixedHeight(40);
 
     m_anim = new QVariantAnimation(this);
     m_anim->setDuration(190);
@@ -162,16 +163,17 @@ void LiquidSegmentedBar::setCurrentIndex(int index, bool animate) {
 
 QSize LiquidSegmentedBar::sizeHint() const {
     QFont f = font();
-    f.setPixelSize(13);
+    f.setFamily(theme::uiFontFamily());
+    f.setPixelSize(13.5);
     f.setWeight(QFont::DemiBold);
     const QFontMetrics fm(f);
-    int maxSegW = 84;
+    int maxSegW = 94;
     for (const auto& t : m_tabs) {
-        const int iconW = t.icon.isNull() ? 0 : 20;
-        maxSegW = std::max(maxSegW, fm.horizontalAdvance(t.text) + iconW + 28);
+        const int iconW = t.icon.isNull() ? 0 : 22;
+        maxSegW = std::max(maxSegW, fm.horizontalAdvance(t.text) + iconW + 30);
     }
-    const int totalW = std::max(120, maxSegW * std::max(1, static_cast<int>(m_tabs.size())) + 8);
-    return QSize(totalW, 36);
+    const int totalW = std::max(132, maxSegW * std::max(1, static_cast<int>(m_tabs.size())) + 10);
+    return QSize(totalW, 40);
 }
 
 QRectF LiquidSegmentedBar::segmentRect(int index) const {
@@ -239,27 +241,34 @@ void LiquidSegmentedBar::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Recessed translucent Liquid Glass capsule track
-    const QRectF track(0.5, 0.5, width() - 1.0, height() - 1.0);
-    const qreal trackRad = track.height() * 0.5;
-    p.setBrush(QColor(8, 11, 20, 148));
-    p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
-    p.drawRoundedRect(track, trackRad, trackRad);
+    // Recessed translucent Liquid Glass capsule track (separated fill + interior stroke)
+    theme::paintSmoothRoundedRect(
+        p, QRectF(rect()), (height() - 2.0) * 0.5,
+        QColor(12, 13, 18, 168), QColor(255, 255, 255, 28), 1.0);
 
     // Subtle hover pill for inactive hovered segment
     if (m_hoverIndex >= 0 && m_hoverIndex != m_currentIndex) {
         const QRectF hr = segmentRect(m_hoverIndex).adjusted(1.5, 1.0, -1.5, -1.0);
-        theme::paintLiquidGlassPill(p, hr, false, 1.0);
+        theme::paintSmoothRoundedRect(
+            p, hr, (hr.height() - 2.0) * 0.5,
+            QColor(255, 255, 255, 18), QColor(255, 255, 255, 22), 1.0);
     }
 
     // Animated sliding active Liquid Glass pill thumb
-    const qreal segW = (width() - 7.0) / static_cast<qreal>(m_tabs.size());
-    const QRectF thumb(3.5 + segW * m_thumbPos, 3.5, segW, height() - 7.0);
-    const qreal pressInset = (m_pressIndex == m_currentIndex) ? 1.2 : 0.0;
-    theme::paintLiquidGlassPill(p, thumb.adjusted(pressInset, pressInset, -pressInset, -pressInset), true, 0.0);
+    const qreal segW = (width() - 8.0) / static_cast<qreal>(m_tabs.size());
+    const QRectF thumb(4.0 + segW * m_thumbPos, 4.0, segW, height() - 8.0);
+    const qreal pressInset = (m_pressIndex == m_currentIndex) ? 1.0 : 0.0;
+    const QRectF tr = thumb.adjusted(pressInset, pressInset, -pressInset, -pressInset);
+    QLinearGradient activeBg(tr.topLeft(), tr.bottomLeft());
+    activeBg.setColorAt(0.0, QColor(42, 152, 255, 232));
+    activeBg.setColorAt(1.0, QColor(10, 118, 238, 238));
+    theme::paintSmoothRoundedRect(
+        p, tr, (tr.height() - 2.0) * 0.5,
+        activeBg, QColor(255, 255, 255, 62), 1.0);
 
     QFont f = font();
-    f.setPixelSize(12.5);
+    f.setFamily(theme::uiFontFamily());
+    f.setPixelSize(13.5);
     const QFontMetrics fm(f);
     for (int i = 0; i < m_tabs.size(); ++i) {
         const QRectF sr = segmentRect(i);
@@ -268,16 +277,18 @@ void LiquidSegmentedBar::paintEvent(QPaintEvent* event) {
         p.setFont(f);
 
         const TabItem& item = m_tabs[i];
-        const int iconSz = item.icon.isNull() ? 0 : 14;
-        const int gap = item.icon.isNull() ? 0 : 5;
+        const int iconSz = item.icon.isNull() ? 0 : 15;
+        const int gap = item.icon.isNull() ? 0 : 6;
         const int textW = fm.horizontalAdvance(item.text);
         const int totalContentW = iconSz + gap + textW;
         const qreal startX = sr.left() + (sr.width() - totalContentW) * 0.5;
 
         if (!item.icon.isNull()) {
-            const QPixmap pm = item.icon.pixmap(iconSz, iconSz);
+            const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+            const QPixmap pm = item.icon.pixmap(QSize(iconSz, iconSz), dpr);
             p.setOpacity(isActive ? 1.0 : (i == m_hoverIndex ? 0.92 : 0.72));
-            p.drawPixmap(QPointF(startX, sr.center().y() - iconSz * 0.5), pm);
+            p.drawPixmap(QRectF(startX, sr.center().y() - iconSz * 0.5, iconSz, iconSz),
+                         pm, QRectF(0, 0, pm.width(), pm.height()));
             p.setOpacity(1.0);
         }
 

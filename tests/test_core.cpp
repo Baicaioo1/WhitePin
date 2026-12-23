@@ -2045,7 +2045,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("prepareForAppExit")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("SmoothControlStyle")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2141,9 +2141,9 @@ void testUpdaterAndDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         UpdateInfo previewInfo = parsed;
-        previewInfo.currentVersion = QStringLiteral("1.3.1");
-        previewInfo.latestVersion = QStringLiteral("1.3.2");
-        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.2-win64-Setup.exe");
+        previewInfo.currentVersion = QStringLiteral("1.3.2");
+        previewInfo.latestVersion = QStringLiteral("1.3.3");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.3-win64-Setup.exe");
         previewInfo.releaseNotes = updater_util::currentReleaseNotes();
         updDlg.setCheckResult(previewInfo);
         updDlg.show();
@@ -2220,9 +2220,13 @@ void testExternalSmartReselect() {
         CHECK(!ov.isExternalHoverActive());
     }
 
-    // Moving back outside via HoverMove re-activates external smart hover
+    // Moving back outside via HoverMove re-activates external smart hover (and duplicate move is safe)
     QHoverEvent hEv2(QEvent::HoverMove, QPointF(480, 200), QPointF(480, 200), QPointF(500, 220));
     QCoreApplication::sendEvent(&ov, &hEv2);
+    CHECK(ov.isExternalHoverActive());
+    ov.syncOriginOffset();
+    QCoreApplication::sendEvent(&ov, &hEv2);
+    sendMouse(QEvent::MouseMove, QPointF(480, 200), Qt::NoButton, Qt::NoButton);
     CHECK(ov.isExternalHoverActive());
 
     // Edge-case blurBackdropImage safety (1x1, 16x16, 800x600)
@@ -2412,13 +2416,13 @@ int main(int argc, char* argv[]) {
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     QApplication app(argc, argv);
     if (auto* st = QStyleFactory::create(QStringLiteral("Fusion"))) {
-        app.setStyle(st);
+        app.setStyle(new SmoothControlStyle(st));
     }
     theme::applyDarkFusionPalette(app);
 #ifdef Q_OS_MACOS
-    app.setFont(QFont(QStringLiteral("PingFang SC"), 12));
+    app.setFont(QFont(QStringLiteral("PingFang SC"), 13));
 #else
-    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 9));
+    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
 #endif
 
     testAnnotationModel();

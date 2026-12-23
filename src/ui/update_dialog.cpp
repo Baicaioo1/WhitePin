@@ -27,12 +27,12 @@ namespace {
 
 QWidget* makeToggleRow(const QString& title, MacSwitch* sw, QWidget* parent) {
     auto* row = new QWidget(parent);
-    row->setMinimumHeight(40);
+    row->setMinimumHeight(44);
     auto* lay = new QHBoxLayout(row);
-    lay->setContentsMargins(14, 6, 14, 6);
+    lay->setContentsMargins(16, 7, 16, 7);
     lay->setSpacing(12);
     auto* lbl = new QLabel(title, row);
-    lbl->setStyleSheet(QStringLiteral("color: #E7ECF6; font-size: 13px;"));
+    lbl->setStyleSheet(QStringLiteral("color: #ECECF2; font-size: 14px;"));
     lay->addWidget(lbl, 1);
     lay->addWidget(sw);
     return row;
@@ -47,8 +47,8 @@ UpdateDialog::UpdateDialog(
     : QDialog(parent) {
     setWindowTitle(QStringLiteral("WhitePin 软件更新"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(500, 520);
-    setMinimumSize(460, 470);
+    resize(540, 560);
+    setMinimumSize(500, 510);
     setStyleSheet(theme::darkDialogQss() + QStringLiteral(
         "QProgressBar { background-color: rgba(10,13,22,180); border: 1px solid rgba(255,255,255,28); "
         "border-radius: 5px; height: 9px; text-align: center; }"
@@ -76,7 +76,7 @@ UpdateDialog::UpdateDialog(
     titleTopRow->setContentsMargins(0, 0, 0, 0);
     titleTopRow->setSpacing(8);
     m_titleLabel = new QLabel(QStringLiteral("正在检查更新..."), this);
-    m_titleLabel->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 16px; font-weight: 700;"));
+    m_titleLabel->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 18px; font-weight: 700;"));
     m_badgeLabel = new QLabel(this);
     m_badgeLabel->setStyleSheet(QStringLiteral(
         "background-color: rgba(10,132,255,44); color: #63E7FB; "
@@ -89,7 +89,7 @@ UpdateDialog::UpdateDialog(
     m_subtitleLabel = new QLabel(
         QStringLiteral("当前版本 v%1").arg(updater_util::currentVersion()),
         this);
-    m_subtitleLabel->setStyleSheet(QStringLiteral("color: #9AA2B2; font-size: 12px;"));
+    m_subtitleLabel->setStyleSheet(QStringLiteral("color: #A4A6B4; font-size: 13px;"));
 
     titleCol->addLayout(titleTopRow);
     titleCol->addWidget(m_subtitleLabel);
@@ -109,8 +109,8 @@ UpdateDialog::UpdateDialog(
     m_notesEdit->setMinimumHeight(175);
     m_notesEdit->setStyleSheet(QStringLiteral(
         "QPlainTextEdit { background-color: #14151B; color: #E7ECF6; "
-        "border: 1px solid rgba(255,255,255,14); border-radius: 5px; "
-        "padding: 8px 10px; font-size: 13px; }"));
+        "border: 1px solid rgba(255,255,255,16); border-radius: 6px; "
+        "padding: 9px 11px; font-size: 13.5px; }"));
     notesLay->addWidget(notesHdr);
     notesLay->addWidget(m_notesEdit, 1);
     root->addWidget(notesCard, 1);
@@ -153,7 +153,7 @@ UpdateDialog::UpdateDialog(
         QStringLiteral("开启“不提示更新”后，启动时不会自动弹出新版本或更新内容提示，仍可在“偏好设置 -> 软件更新”手动检查。"),
         this);
     prefHint->setWordWrap(true);
-    prefHint->setStyleSheet(QStringLiteral("color: #8F98AD; font-size: 11px; padding: 0 2px;"));
+    prefHint->setStyleSheet(QStringLiteral("color: #9A9CA8; font-size: 12.5px; padding: 0 2px;"));
     root->addWidget(prefHint);
 
     // Action bar

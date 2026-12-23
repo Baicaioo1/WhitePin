@@ -78,8 +78,21 @@ CaptureOverlay::CaptureOverlay(
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
     setGeometry(m_snap.logicalRect);
+    syncOriginOffset();
 
-    m_blurredBackdrop = blurBackdropImage(m_snap.image, 4, 5);
+    m_blurredBackdrop = blurBackdropImage(m_snap.image, 6, 4);
+    if (!m_snap.image.isNull()) {
+        m_snapPixmap = QPixmap::fromImage(m_snap.image);
+        QImage dimImg = m_snap.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const qreal origDpr = dimImg.devicePixelRatio();
+        dimImg.setDevicePixelRatio(1.0);
+        {
+            QPainter dp(&dimImg);
+            dp.fillRect(dimImg.rect(), QColor(0, 0, 0, 128));
+        }
+        dimImg.setDevicePixelRatio(origDpr > 0.0 ? origDpr : 1.0);
+        m_dimmedPixmap = QPixmap::fromImage(dimImg);
+    }
     const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
 
     m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
@@ -327,8 +340,12 @@ CaptureOverlay::CaptureOverlay(
     }
 }
 
+void CaptureOverlay::syncOriginOffset() {
+    m_cachedOriginOffset = captureOverlayOriginOffset(this, m_snap.logicalRect);
+}
+
 QPoint CaptureOverlay::monitorOriginOffset() const {
-    return captureOverlayOriginOffset(this, m_snap.logicalRect);
+    return m_cachedOriginOffset;
 }
 
 double CaptureOverlay::scaleX() const {
@@ -976,6 +993,7 @@ void CaptureOverlay::commitDragAnnotation() {
 
 void CaptureOverlay::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    syncOriginOffset();
     m_cursorLogical = mapFromGlobal(QCursor::pos());
     if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
         updateHoverHighlight(m_cursorLogical);
@@ -987,6 +1005,7 @@ void CaptureOverlay::showEvent(QShowEvent* event) {
 
 void CaptureOverlay::moveEvent(QMoveEvent* event) {
     QWidget::moveEvent(event);
+    syncOriginOffset();
     m_cursorLogical = mapFromGlobal(QCursor::pos());
     if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
         updateHoverHighlight(m_cursorLogical);
@@ -998,6 +1017,7 @@ void CaptureOverlay::moveEvent(QMoveEvent* event) {
 
 void CaptureOverlay::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
+    syncOriginOffset();
     m_cursorLogical = mapFromGlobal(QCursor::pos());
     updateRecordModeBarPos();
     if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
@@ -1013,7 +1033,44 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     const QPoint imgOrigin = -monitorOriginOffset();
     const QRect imgTargetRect(imgOrigin, m_snap.logicalRect.size().isEmpty() ? rect().size() : m_snap.logicalRect.size());
-    p.drawImage(imgTargetRect, m_snap.image);
+    const double sx = scaleX();
+    const double sy = scaleY();
+
+    // Draw pre-dimmed GPU/backing pixmap in a single fast blit (no per-frame path subtraction!)
+    if (!m_dimmedPixmap.isNull()) {
+        p.drawPixmap(imgTargetRect, m_dimmedPixmap);
+    } else if (!m_snap.image.isNull()) {
+        p.drawImage(imgTargetRect, m_snap.image);
+        p.fillRect(rect(), QColor(0, 0, 0, 128));
+    }
+
+    auto drawSnapSubRect = [&](const QRectF& targetLogRect, qreal rad) {
+        if (m_snapPixmap.isNull() || targetLogRect.isEmpty()) return;
+        const QRectF localInImg = targetLogRect.translated(-imgOrigin);
+        const QRectF srcPx(
+            localInImg.x() * sx,
+            localInImg.y() * sy,
+            localInImg.width() * sx,
+            localInImg.height() * sy);
+        const QRectF clampedSrc = srcPx.intersected(QRectF(0, 0, m_snapPixmap.width(), m_snapPixmap.height()));
+        if (clampedSrc.isEmpty()) return;
+        const QRectF clampedDst(
+            imgOrigin.x() + clampedSrc.x() / sx,
+            imgOrigin.y() + clampedSrc.y() / sy,
+            clampedSrc.width() / sx,
+            clampedSrc.height() / sy);
+        p.save();
+        if (rad > 0.0) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            QPainterPath clipPath;
+            clipPath.addRoundedRect(targetLogRect, rad, rad);
+            p.setClipPath(clipPath);
+        } else {
+            p.setClipRect(targetLogRect);
+        }
+        p.drawPixmap(clampedDst, m_snapPixmap, clampedSrc);
+        p.restore();
+    };
 
     const QRect highlightPhys = (m_state == State::Hovering) ? m_hoverPhys : m_selectionPhys;
     const QRectF highlightLog = highlightPhys.isEmpty() ? QRectF() : toLocalLogical(QRectF(highlightPhys));
@@ -1021,19 +1078,9 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         ? std::min<qreal>(m_cornerRadius, std::min(highlightLog.width(), highlightLog.height()) * 0.5)
         : 0.0;
 
-    // Dim surround outside active region
-    QPainterPath dimPath;
-    dimPath.addRect(QRectF(rect()));
     if (!highlightLog.isEmpty()) {
-        QPainterPath cut;
-        if (rLog > 0.0) {
-            cut.addRoundedRect(highlightLog, rLog, rLog);
-        } else {
-            cut.addRect(highlightLog);
-        }
-        dimPath = dimPath.subtracted(cut);
+        drawSnapSubRect(highlightLog, rLog);
     }
-    p.fillPath(dimPath, QColor(0, 0, 0, 128));
 
     if (!highlightLog.isEmpty()) {
         if (m_state != State::Hovering && m_inSelectionTransMode && m_showingTranslation && !m_translatedOverlayImg.isNull()) {
@@ -1137,12 +1184,12 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-        // Reveal the hovered external target cleanly above the dark surround
+        // Reveal the hovered external target cleanly via partial pixmap blit
+        drawSnapSubRect(extLog, 4.0);
         QPainterPath extClip;
         extClip.addRoundedRect(extLog, 4.0, 4.0);
         p.save();
         p.setClipPath(extClip);
-        p.drawImage(imgTargetRect, m_snap.image);
         p.fillRect(extLog, QColor(0, 0, 0, 32));
         p.fillRect(extLog, QColor(10, 132, 255, 22));
         p.restore();
@@ -1451,6 +1498,11 @@ bool CaptureOverlay::event(QEvent* event) {
 }
 
 void CaptureOverlay::handleHoverMoveAt(const QPoint& pos) {
+    if (pos == m_lastHoverHandledPos && m_state == m_lastHoverHandledState && !m_suppressHover) {
+        return;
+    }
+    m_lastHoverHandledPos = pos;
+    m_lastHoverHandledState = m_state;
     m_cursorLogical = pos;
     if (m_suppressHover) {
         m_suppressHover = false;
