@@ -99,8 +99,8 @@
 | :--- | :--- | :---: | :--- |
 | **Windows 10/11 (x64)** | 安装向导版（推荐） | `9.58 MB` | [<img src="https://img.shields.io/badge/Setup-v1.3.0-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-win64-Setup.exe) |
 | **Windows 10/11 (x64)** | 免安装便携版 | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.3.0-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-win64-portable.zip) |
-| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | _待上传_ | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.dmg) |
-| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | _待上传_ | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.pkg) |
+| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | `29.7 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.dmg) |
+| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | `26.7 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.pkg) |
 <!-- AUTO:DOWNLOADS:END -->
 
 > [!TIP]
