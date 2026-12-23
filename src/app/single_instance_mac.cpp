@@ -8,7 +8,9 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-SingleInstanceGuard::SingleInstanceGuard(const QString& mutexName) {
+#include <algorithm>
+
+SingleInstanceGuard::SingleInstanceGuard(const QString& mutexName, int retryWaitMs) {
     QString cleanName = mutexName;
     for (QChar& ch : cleanName) {
         if (!ch.isLetterOrNumber() && ch != QLatin1Char('_')) {
@@ -21,12 +23,21 @@ SingleInstanceGuard::SingleInstanceGuard(const QString& mutexName) {
     const QByteArray utf8Path = lockPath.toUtf8();
     const int fd = ::open(utf8Path.constData(), O_CREAT | O_RDWR, 0600);
     if (fd >= 0) {
-        if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
-            m_handle = reinterpret_cast<void*>(static_cast<intptr_t>(fd + 1));
-            m_isPrimary = true;
-        } else {
-            ::close(fd);
-            m_isPrimary = false;
+        int waitedMs = 0;
+        const int maxWaitMs = std::max(0, retryWaitMs);
+        while (true) {
+            if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+                m_handle = reinterpret_cast<void*>(static_cast<intptr_t>(fd + 1));
+                m_isPrimary = true;
+                return;
+            }
+            if (waitedMs >= maxWaitMs) {
+                ::close(fd);
+                m_isPrimary = false;
+                return;
+            }
+            ::usleep(100000);
+            waitedMs += 100;
         }
     } else {
         m_isPrimary = true;

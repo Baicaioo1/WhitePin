@@ -1,5 +1,16 @@
 # WhitePin 更新日志
 
+## v1.3.0 (2026-12-24)
+
+- **选区外智能重选**：完成截图框选后，移动鼠标至选区外仍实时识别窗口与控件并显示液态玻璃虚线高亮，支持 `Tab` / 滚轮切换层级、单击直接切换新目标、拖拽重新绘制选区。
+- **白底蓝标统一图标（对齐 WhiteSee 家族）**：重绘为与 `WhiteSee` 像素级一致的 `82.8%`（`212×212 @ 256`）白色连续圆角底板与底偏微阴影，搭配蓝渐变风景卡片（太阳 + 双峰）与高对比蓝色锚定图钉，双端 `.icns` 与 `.ico` 完全统一规范。
+- **双层设置栏重构与 Apple 液态玻璃 UI**：偏好设置升级为「顶部大类胶囊切换栏 + 下方左侧小类导航」双层架构，全局卡片、按钮、下拉菜单、开关（含弹性按压动画）、分段栏（含滑动玻璃胶囊）、悬浮工具栏与弹窗全面升级液态玻璃质感。
+- **热更新全面升级**：首次启动 1 秒内静默检查最新版本；新增 `auto / mirror / direct` 下载线路策略、并发延迟测速优选（GitHub 直连 + `ghfast` / `gh-proxy` / `wget.la` 加速镜像及 `jsDelivr` 元数据回退）和魔数头校验防坏包覆盖；强化双端进程退出检测与文件锁校验，确保安装/替换完全完成后再带 `--post-update` 自动重启。
+- **启动与权限拉高优化**：Windows 端新增计划任务 `HighestAvailable` 高权限自启（免 UAC，拒绝时自动回退普通自启）与一键「以管理员身份重启」；无关设置保存不再重复触碰自启注册表；macOS 端升级 `LaunchAgents` 交互会话配置（`ProcessType=Interactive` / `Aqua`）与权限页一键重启引导。
+- **高帧率 60 FPS 录屏与 MOV 容器支持**：帧率选项扩展至 `15 / 24 / 30 / 60 FPS`，新增标准 QuickTime `.mov` 格式（macOS `AVFileTypeQuickTimeMovie`，Windows `MF_TRANSCODE_CONTAINERTYPE` + `ftypqt  ` 封装）并将码率上限提升至 28 Mbps。
+- **三大录屏模式**：托盘菜单与录屏覆盖层均新增「框选区域 / App 窗口 / 全局全屏」三模式切换；macOS 端升级 `ScreenCaptureKit SCStream` 原生硬件流水线（App 窗口模式支持被遮挡时独立录制），Windows 端新增独立高精度定时采集线程与窗口边框实时跟随/关闭自动保存。
+- **稳定性与防崩溃全面加固**：修复 `OcrService` / `TranslateService` / `UpdateService` 退出标志数据竞争、修复 macOS `mac_http.mm` 下载超时/取消时的悬垂回调生命周期、为 `CaptureController` 保存弹窗加防重入锁、优化 `SingleInstanceGuard` 重启互斥等待并清理隐藏弹窗轮询定时器。
+
 ## v1.2.1 (2026-12-23)
 
 - **修复 macOS 截图画面异常位移与点击位置跳动**：

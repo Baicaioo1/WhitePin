@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/win_window_detector.h"
+#include "record/record_types.h"
 #include "translate/translator.h"
 
 #include <QImage>
@@ -38,7 +39,8 @@ public:
         CaptureIntent intent = CaptureIntent::Normal,
         int cornerRadius = 0,
         const QString& translateDisplayMode = QStringLiteral("overlay"),
-        const TranslateConfig& translateConfig = TranslateConfig());
+        const TranslateConfig& translateConfig = TranslateConfig(),
+        RecordMode initialRecordMode = RecordMode::Region);
     bool pinActiveSelection();
     void cancelCapture();
 
@@ -49,6 +51,7 @@ signals:
     void captureSaved(const QString& filePath, const QImage& image);
     void scrollCaptureRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
     void recordRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
+    void recordTargetRequested(const RecordTarget& target);
     void translateImageRequested(const QImage& bakedImage, const QPoint& anchorGlobal);
     void translateTextRequested(const QString& text, const QPoint& anchorGlobal);
 
@@ -61,6 +64,7 @@ private:
     UiaElementCache m_uiaCache;
     std::vector<DetectedRect> m_windows;
     std::vector<CaptureOverlay*> m_overlays;
+    bool m_saveDialogOpen = false;
 
     QString m_saveDir;
     QString m_saveFormat = QStringLiteral("png");

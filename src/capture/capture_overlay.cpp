@@ -7,6 +7,8 @@
 #include "ocr/ocr_worker.h"
 #include "pin/card_renderer.h"
 #include "translate/overlay_translator.h"
+#include "ui/icon_factory.h"
+#include "ui/mac_controls.h"
 #include "ui/theme.h"
 
 #include <QApplication>
@@ -25,6 +27,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -44,6 +47,7 @@ CaptureOverlay::CaptureOverlay(
     const QString& translateDisplayMode,
     TranslateService* translateService,
     const TranslateConfig& translateConfig,
+    RecordMode initialRecordMode,
     QWidget* parent)
     : QWidget(parent),
       m_snap(snapshot),
@@ -54,6 +58,7 @@ CaptureOverlay::CaptureOverlay(
       m_translateConfig(translateConfig),
       m_ocrLang(ocrLang),
       m_intent(intent),
+      m_recordMode(initialRecordMode),
       m_cornerRadius(std::clamp(initialCornerRadius, 0, 48)),
       m_translateDisplayMode(translateDisplayMode == QLatin1String("popup")
                                  ? QStringLiteral("popup")
@@ -82,6 +87,27 @@ CaptureOverlay::CaptureOverlay(
     m_transBar = new SelectionTranslateBar(this);
     m_transBar->setTargetLanguage(m_translateConfig.targetLang);
     m_transBar->hide();
+
+    if (m_intent == Intent::Record) {
+        m_recordModeBar = new LiquidSegmentedBar(this);
+        m_recordModeBar->addTab(makeIcon(IconId::Select, Qt::white, 14), QStringLiteral("框选区域"), static_cast<int>(RecordMode::Region));
+        m_recordModeBar->addTab(makeIcon(IconId::Rect, Qt::white, 14), QStringLiteral("App 窗口"), static_cast<int>(RecordMode::Window));
+        m_recordModeBar->addTab(makeIcon(IconId::Record, theme::kDanger, 14), QStringLiteral("全局录制"), static_cast<int>(RecordMode::FullScreen));
+        m_recordModeBar->setCurrentIndex(static_cast<int>(m_recordMode), false);
+        m_recordModeBar->adjustSize();
+        connect(m_recordModeBar, &LiquidSegmentedBar::currentChanged, this, [this](int idx) {
+            const RecordMode nextMode = static_cast<RecordMode>(std::clamp(idx, 0, 2));
+            if (nextMode != m_recordMode) {
+                m_recordMode = nextMode;
+                emit recordModeChanged(nextMode);
+                m_hoverDepthIndex = 0;
+                updateHoverHighlight(m_cursorLogical);
+                update();
+            }
+        });
+        updateRecordModeBarPos();
+        m_recordModeBar->show();
+    }
 
     connect(m_toolbar, &CaptureToolbar::toolChanged, this, [this](ToolType tool) {
         if (m_textEditor->isVisible()) {
@@ -338,40 +364,180 @@ QRect CaptureOverlay::toLocalLogicalInt(const QRect& physRect) const {
 
 void CaptureOverlay::clearHoverState() {
     m_suppressHover = true;
+    m_externalHoverActive = false;
     m_hoverStackPhys.clear();
     m_hoverDepthIndex = 0;
     m_hoverPhys = {};
-    if (m_state == State::Hovering) {
+    m_hoverWindowId = 0;
+    m_hoverWindowTitle.clear();
+    if (m_state == State::Hovering || m_state == State::Selected) {
         update();
     }
+}
+
+void CaptureOverlay::clearSelection() {
+    if (m_state == State::Hovering && m_selectionPhys.isEmpty()) return;
+    if (m_textEditor && m_textEditor->isVisible()) m_textEditor->hide();
+    if (m_ocrLayer.isActive()) {
+        m_activeOcrReq = 0;
+        m_ocrLayer.clear();
+    }
+    if (m_inSelectionTransMode) {
+        m_activeTransOcrReq = 0;
+        m_activeTransReq = 0;
+        m_inSelectionTransMode = false;
+        m_showingTranslation = false;
+        m_translatedOverlayImg = {};
+    }
+    m_state = State::Hovering;
+    m_selectionPhys = {};
+    m_annotations.clear();
+    m_selectedAnnotationIdx = -1;
+    m_externalHoverActive = false;
+    if (m_toolbar) m_toolbar->hide();
+    if (m_ocrBar) m_ocrBar->hide();
+    if (m_transBar) m_transBar->hide();
+    update();
+}
+
+void CaptureOverlay::setRecordMode(RecordMode mode) {
+    if (m_recordMode == mode) return;
+    m_recordMode = mode;
+    if (m_recordModeBar) {
+        const QSignalBlocker b(m_recordModeBar);
+        m_recordModeBar->setCurrentIndex(static_cast<int>(mode), false);
+    }
+    m_hoverDepthIndex = 0;
+    if (m_state == State::Hovering) {
+        updateHoverHighlight(m_cursorLogical);
+    }
+    update();
+}
+
+void CaptureOverlay::updateRecordModeBarPos() {
+    if (!m_recordModeBar) return;
+    const QSize sz = m_recordModeBar->sizeHint();
+    const int bx = std::clamp(width() / 2 - sz.width() / 2, 12, std::max(12, width() - sz.width() - 12));
+    m_recordModeBar->setGeometry(bx, 18, sz.width(), sz.height());
+    m_recordModeBar->raise();
+}
+
+void CaptureOverlay::emitRecordTargetForCurrentHover() {
+    const QRect imgBounds(0, 0, m_snap.image.width(), m_snap.image.height());
+    const QRect localPhys = (m_recordMode == RecordMode::FullScreen)
+        ? imgBounds
+        : m_hoverPhys.intersected(imgBounds);
+    if (localPhys.width() < 16 || localPhys.height() < 16) {
+        showToast(QStringLiteral("请选择有效窗口或区域"));
+        return;
+    }
+    RecordTarget target;
+    target.mode = m_recordMode;
+    target.physicalRect = localPhys.translated(m_snap.physicalRect.topLeft());
+    const QRect localLog = toLocalLogicalInt(localPhys);
+    const QPoint globalTopLeft =
+        m_snap.logicalRect.topLeft() +
+        QPoint(qRound(localPhys.x() / scaleX()), qRound(localPhys.y() / scaleY()));
+    target.logicalRect = QRect(globalTopLeft, localLog.size());
+    target.dpr = m_snap.dpr;
+    if (m_recordMode == RecordMode::Window) {
+        target.windowId = m_hoverWindowId;
+        target.label = m_hoverWindowTitle.isEmpty() ? QStringLiteral("应用窗口") : m_hoverWindowTitle;
+    } else if (m_recordMode == RecordMode::FullScreen) {
+        target.label = m_snap.deviceName.isEmpty() ? QStringLiteral("主屏幕") : m_snap.deviceName;
+    }
+    emit recordTargetRequested(target);
+}
+
+bool CaptureOverlay::isExternalSmartReselectActive(const QPoint& logicalPos) const {
+    if (m_intent != Intent::Normal || m_state != State::Selected || m_activeTool != ToolType::Select) {
+        return false;
+    }
+    if (m_ocrLayer.isActive() || m_inSelectionTransMode || (m_textEditor && m_textEditor->isVisible())) {
+        return false;
+    }
+    if (m_suppressHover || !rect().contains(logicalPos)) {
+        return false;
+    }
+    return hitTestHandle(logicalPos) == Handle::None;
 }
 
 void CaptureOverlay::detachExternalState() {
     m_windows = nullptr;
     m_uiaCache = nullptr;
     m_suppressHover = true;
+    m_externalHoverActive = false;
     m_activeOcrReq = 0;
     m_activeTransOcrReq = 0;
     m_activeTransReq = 0;
     if (m_toolbar) m_toolbar->hide();
+    if (m_recordModeBar) m_recordModeBar->hide();
     if (m_ocrBar) m_ocrBar->hide();
     if (m_transBar) m_transBar->hide();
     if (m_textEditor) m_textEditor->hide();
 }
 
 void CaptureOverlay::refreshDetectedHighlight() {
-    if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
+    const bool allowRefresh =
+        (m_state == State::Hovering) ||
+        (m_state == State::Selected && m_externalHoverActive && isExternalSmartReselectActive(m_cursorLogical));
+    if (allowRefresh && !m_suppressHover && rect().contains(m_cursorLogical)) {
         updateHoverHighlight(m_cursorLogical);
         update();
     }
 }
 
 void CaptureOverlay::updateHoverHighlight(const QPoint& logicalPos) {
+    const QRect imgBounds(0, 0, m_snap.image.width(), m_snap.image.height());
+    if (imgBounds.isEmpty()) return;
+
+    if (m_intent == Intent::Record && m_recordMode == RecordMode::FullScreen) {
+        m_hoverStackPhys = {imgBounds};
+        m_hoverDepthIndex = 0;
+        m_hoverPhys = imgBounds;
+        m_hoverWindowId = 0;
+        m_hoverWindowTitle = m_snap.deviceName;
+        return;
+    }
+
     if (!m_windows) return;
     const QPoint localPhys = toLocalPhysicalInt(logicalPos);
     const QPoint globalPhys = m_snap.physicalRect.topLeft() + localPhys;
 
-    if ((globalPhys - m_lastHoverProbePhys).manhattanLength() > 4) {
+    // App window recording snaps strictly to top-level windows (ignoring sub-controls).
+    if (m_intent == Intent::Record && m_recordMode == RecordMode::Window) {
+        m_hoverStackPhys.clear();
+        m_hoverWindowId = 0;
+        m_hoverWindowTitle.clear();
+        int bestZ = std::numeric_limits<int>::max();
+        QRect bestRect;
+        for (const DetectedRect& dr : *m_windows) {
+            if (dr.isSubElement || !dr.physicalRect.contains(globalPhys)) continue;
+            if (dr.zOrder < bestZ) {
+                const QRect lr = dr.physicalRect.translated(-m_snap.physicalRect.topLeft()).intersected(imgBounds);
+                if (lr.width() >= 24 && lr.height() >= 24) {
+                    bestZ = dr.zOrder;
+                    bestRect = lr;
+                    m_hoverWindowId = dr.hwnd;
+                    m_hoverWindowTitle = dr.title;
+                }
+            }
+        }
+        if (!bestRect.isEmpty()) {
+            m_hoverPhys = bestRect;
+            m_hoverStackPhys.push_back(bestRect);
+        } else {
+            m_hoverPhys = imgBounds;
+            m_hoverWindowId = 0;
+            m_hoverWindowTitle = m_snap.deviceName;
+            m_hoverStackPhys.push_back(imgBounds);
+        }
+        m_hoverDepthIndex = 0;
+        return;
+    }
+
+    const bool isFreshProbe = (globalPhys - m_lastHoverProbePhys).manhattanLength() > 4;
+    if (isFreshProbe) {
         m_lastHoverProbePhys = globalPhys;
         m_hoverDepthIndex = 0;
     }
@@ -393,7 +559,6 @@ void CaptureOverlay::updateHoverHighlight(const QPoint& logicalPos) {
         }
     }
 
-    const QRect imgBounds(0, 0, m_snap.image.width(), m_snap.image.height());
     m_hoverStackPhys.clear();
     if (m_uiaCache) {
         const std::vector<QRect> globalStack = hitTestRectStack(globalPhys, *m_windows, *m_uiaCache);
@@ -409,6 +574,15 @@ void CaptureOverlay::updateHoverHighlight(const QPoint& logicalPos) {
     }
 
     if (!m_hoverStackPhys.empty()) {
+        if (m_state == State::Selected && !m_selectionPhys.isEmpty() && isFreshProbe &&
+            m_hoverStackPhys.size() > 1 && m_hoverStackPhys[0] == m_selectionPhys) {
+            for (size_t i = 1; i < m_hoverStackPhys.size(); ++i) {
+                if (m_hoverStackPhys[i] != m_selectionPhys) {
+                    m_hoverDepthIndex = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
         m_hoverDepthIndex = std::clamp(m_hoverDepthIndex, 0, static_cast<int>(m_hoverStackPhys.size()) - 1);
         m_hoverPhys = m_hoverStackPhys[static_cast<size_t>(m_hoverDepthIndex)];
     } else {
@@ -738,6 +912,12 @@ void CaptureOverlay::triggerRecord() {
         m_snap.logicalRect.topLeft() +
         QPoint(qRound(m_selectionPhys.x() / scaleX()), qRound(m_selectionPhys.y() / scaleY()));
     const QRect globalLog(globalTopLeft, localLog.size());
+    RecordTarget target;
+    target.mode = RecordMode::Region;
+    target.physicalRect = globalPhys;
+    target.logicalRect = globalLog;
+    target.dpr = m_snap.dpr;
+    emit recordTargetRequested(target);
     emit recordRequested(globalPhys, globalLog, m_snap.dpr);
 }
 
@@ -807,6 +987,7 @@ void CaptureOverlay::moveEvent(QMoveEvent* event) {
 void CaptureOverlay::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     m_cursorLogical = mapFromGlobal(QCursor::pos());
+    updateRecordModeBarPos();
     if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
         updateHoverHighlight(m_cursorLogical);
     } else if (m_state == State::Selected) {
@@ -934,12 +1115,45 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         p.restore();
     }
 
+    // External smart re-selection preview while already in Selected state
+    if (m_state == State::Selected && m_externalHoverActive &&
+        !m_hoverPhys.isEmpty() && m_hoverPhys != m_selectionPhys) {
+        const QRectF extLog = toLocalLogical(QRectF(m_hoverPhys));
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(QColor(56, 189, 248, 26));
+        p.setPen(QPen(QColor(92, 208, 255, 228), 2.0, Qt::DashLine));
+        p.drawRoundedRect(extLog.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+
+        QString hint = QStringLiteral("点击重选 · %1×%2").arg(m_hoverPhys.width()).arg(m_hoverPhys.height());
+        if (m_hoverStackPhys.size() > 1) {
+            hint += QStringLiteral("  [%1/%2 · Tab/滚轮]")
+                        .arg(m_hoverDepthIndex + 1)
+                        .arg(m_hoverStackPhys.size());
+        }
+        QFont hf(QStringLiteral("Microsoft YaHei UI"));
+        hf.setPixelSize(11);
+        p.setFont(hf);
+        const QFontMetrics hfm(hf);
+        const int hw = hfm.horizontalAdvance(hint) + 18;
+        const int hh = 24;
+        int hx = std::clamp(qRound(extLog.left()), 4, std::max(4, width() - hw - 4));
+        int hy = qRound(extLog.top()) - hh - 6;
+        if (hy < 4) hy = qRound(extLog.top()) + 6;
+        const QRect hRect(hx, hy, hw, hh);
+        theme::paintMacGlassPanel(p, hRect, 10.0);
+        p.setPen(QColor(224, 244, 255));
+        p.drawText(hRect, Qt::AlignCenter, hint);
+        p.restore();
+    }
+
     // Magnifier HUD during Hovering or DraggingNewSelection / ResizingSelection
     const bool showMag =
-        (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) ||
+        (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical) &&
+         !(m_intent == Intent::Record && m_recordMode != RecordMode::Region)) ||
         m_state == State::DraggingNewSelection ||
         m_state == State::ResizingSelection;
-    if (showMag && !m_ocrLayer.isActive()) {
+    if (showMag && !m_ocrLayer.isActive() && !m_snap.image.isNull()) {
         const QPoint curPhys = toLocalPhysicalInt(m_cursorLogical);
         const int sx = std::clamp(curPhys.x(), 0, std::max(0, m_snap.image.width() - 1));
         const int sy = std::clamp(curPhys.y(), 0, std::max(0, m_snap.image.height() - 1));
@@ -959,9 +1173,22 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     // Transient toast pill or mode prompt
     QString banner = m_toastText;
     if (banner.isEmpty() && m_state == State::Hovering && m_intent != Intent::Normal) {
-        banner = (m_intent == Intent::Scroll)
-            ? QStringLiteral("请点击窗口或拖选要滚动长截图的区域 (Esc 取消)")
-            : QStringLiteral("请点击窗口或拖选要录屏的区域 (Esc 取消)");
+        if (m_intent == Intent::Scroll) {
+            banner = QStringLiteral("请点击窗口或拖选要滚动长截图的区域 (Esc 取消)");
+        } else if (m_recordMode == RecordMode::Window) {
+            const QString appLabel = m_hoverWindowTitle.isEmpty() ? QStringLiteral("当前窗口") : m_hoverWindowTitle;
+            banner = QStringLiteral("App 窗口录制：%1 · %2×%3 · 点击锁定开始 (Esc 取消)")
+                         .arg(appLabel)
+                         .arg(m_hoverPhys.width())
+                         .arg(m_hoverPhys.height());
+        } else if (m_recordMode == RecordMode::FullScreen) {
+            banner = QStringLiteral("全局录制：%1 · %2×%3 · 点击任意处开始 (Esc 取消)")
+                         .arg(m_snap.deviceName.isEmpty() ? QStringLiteral("当前屏幕") : m_snap.deviceName)
+                         .arg(m_snap.image.width())
+                         .arg(m_snap.image.height());
+        } else {
+            banner = QStringLiteral("框选区域录制：点击窗口或拖选区域 (Esc 取消)");
+        }
     }
     if (!banner.isEmpty()) {
         p.save();
@@ -970,8 +1197,9 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         p.setFont(tf);
         const QFontMetrics fm(tf);
         const int tw = fm.horizontalAdvance(banner) + 32;
-        const QRect tr(width() / 2 - tw / 2, 26, tw, 32);
-        theme::paintMacGlassPanel(p, tr, 6.0);
+        const int by = (m_recordModeBar && m_recordModeBar->isVisible()) ? 64 : 26;
+        const QRect tr(width() / 2 - tw / 2, by, tw, 32);
+        theme::paintMacGlassPanel(p, tr, 12.0);
         p.setPen(theme::kTextPrimary);
         p.drawText(tr, Qt::AlignCenter, banner);
         p.restore();
@@ -1042,7 +1270,14 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     const QPoint physPt = toLocalPhysicalInt(event->pos());
 
     if (m_state == State::Hovering) {
+        if (m_intent == Intent::Record && m_recordMode != RecordMode::Region) {
+            updateHoverHighlight(event->pos());
+            emitRecordTargetForCurrentHover();
+            return;
+        }
+        emit selectionStarted(this);
         m_state = State::DraggingNewSelection;
+        m_externalHoverActive = false;
         m_dragOriginPhys = physPt;
         m_dragMoved = false;
         m_selectionPhys = QRect(physPt, physPt);
@@ -1117,24 +1352,33 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
         // Check resize handles or move
         const Handle h = hitTestHandle(event->pos());
         if (h == Handle::Move) {
+            m_externalHoverActive = false;
             m_state = State::MovingSelection;
             m_dragOriginPhys = physPt;
             m_dragInitialSelectionPhys = m_selectionPhys;
-            m_toolbar->hide();
+            if (m_toolbar) m_toolbar->hide();
             update();
             return;
         }
         if (h != Handle::None) {
+            m_externalHoverActive = false;
             m_state = State::ResizingSelection;
             m_activeHandle = h;
             m_dragOriginPhys = physPt;
             m_dragInitialSelectionPhys = m_selectionPhys;
-            m_toolbar->hide();
+            if (m_toolbar) m_toolbar->hide();
             update();
             return;
         }
 
-        // Clicked outside selection when Select tool active: start fresh selection
+        // Clicked outside selection: smart-snap to hovered external element or drag new selection
+        if (!m_externalHoverActive || m_hoverPhys.isEmpty()) {
+            updateHoverHighlight(event->pos());
+        }
+        m_externalHoverActive = false;
+        m_activeTool = ToolType::Select;
+        if (m_toolbar) m_toolbar->setActiveTool(ToolType::Select);
+        emit selectionStarted(this);
         m_state = State::DraggingNewSelection;
         m_annotations.clear();
         m_selectedAnnotationIdx = -1;
@@ -1237,6 +1481,19 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
         }
 
         case State::Selected: {
+            if (isExternalSmartReselectActive(event->pos())) {
+                m_externalHoverActive = true;
+                setCursor(Qt::CrossCursor);
+                updateHoverHighlight(event->pos());
+                update();
+                break;
+            }
+            if (m_externalHoverActive) {
+                m_externalHoverActive = false;
+                m_hoverPhys = {};
+                m_hoverStackPhys.clear();
+                update();
+            }
             const QRect selLog = toLocalLogicalInt(m_selectionPhys);
             if (m_activeTool != ToolType::Select && selLog.contains(event->pos())) {
                 setCursor(m_activeTool == ToolType::Text ? Qt::IBeamCursor : Qt::CrossCursor);
@@ -1332,7 +1589,10 @@ void CaptureOverlay::mouseDoubleClickEvent(QMouseEvent* event) {
 }
 
 void CaptureOverlay::wheelEvent(QWheelEvent* event) {
-    if (m_state == State::Hovering && m_hoverStackPhys.size() > 1) {
+    const bool allowCycle =
+        (m_state == State::Hovering || (m_state == State::Selected && m_externalHoverActive)) &&
+        m_hoverStackPhys.size() > 1;
+    if (allowCycle) {
         const int delta = event->angleDelta().y();
         if (delta != 0) {
             const int maxIdx = static_cast<int>(m_hoverStackPhys.size()) - 1;
@@ -1349,7 +1609,9 @@ void CaptureOverlay::wheelEvent(QWheelEvent* event) {
 }
 
 void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Tab && m_state == State::Hovering && m_hoverStackPhys.size() > 1) {
+    if (event->key() == Qt::Key_Tab &&
+        (m_state == State::Hovering || (m_state == State::Selected && m_externalHoverActive)) &&
+        m_hoverStackPhys.size() > 1) {
         m_hoverDepthIndex = (m_hoverDepthIndex + 1) % static_cast<int>(m_hoverStackPhys.size());
         m_hoverPhys = m_hoverStackPhys[static_cast<size_t>(m_hoverDepthIndex)];
         update();

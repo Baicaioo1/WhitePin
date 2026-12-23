@@ -1,10 +1,9 @@
 #include "record/record_session.h"
 
-#include "platform/win_scroll_input.h"
 #include "platform/win_window_style.h"
+#include "record/frame_capturer.h"
 #include "record/gif_encoder.h"
 #include "record/mp4_encoder.h"
-#include "ui/icon_factory.h"
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
 
@@ -23,6 +22,7 @@
 #include <QScreen>
 #include <QWidget>
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -42,10 +42,10 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, false);
-        p.setPen(QPen(theme::kDanger, 3.0));
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(255, 69, 58, 224), 3.0));
         p.setBrush(Qt::NoBrush);
-        p.drawRect(rect().adjusted(1, 1, -2, -2));
+        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 4.0, 4.0);
     }
 };
 
@@ -59,7 +59,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        theme::paintMacGlassPanel(p, rect(), 8.0);
+        theme::paintMacGlassPanel(p, rect(), 12.0);
     }
 
     void keyPressEvent(QKeyEvent* e) override {
@@ -74,6 +74,13 @@ private:
     std::function<void()> m_onEsc;
 };
 
+QString normalizeRecFormat(const QString& fmt) {
+    const QString f = fmt.trimmed().toLower();
+    if (f == QLatin1String("mov")) return QStringLiteral("mov");
+    if (f == QLatin1String("gif")) return QStringLiteral("gif");
+    return QStringLiteral("mp4");
+}
+
 }  // namespace
 
 struct RecordSession::EncoderWorker {
@@ -87,12 +94,13 @@ struct RecordSession::EncoderWorker {
     std::deque<FrameJob> queue;
     bool finishRequested = false;
     bool discardRequested = false;
+    std::atomic<int> acceptedFrames{0};
 
     QString outPath;
     bool isGif = false;
     int width = 0;
     int height = 0;
-    int fps = 15;
+    int fps = 30;
     std::function<void(bool, const QString&, const QString&)> onDone;
 
     std::thread thread;
@@ -109,6 +117,7 @@ struct RecordSession::EncoderWorker {
         width = w;
         height = h;
         fps = targetFps;
+        acceptedFrames.store(0);
         onDone = std::move(doneCb);
         thread = std::thread([this]() { run(); });
     }
@@ -128,10 +137,11 @@ struct RecordSession::EncoderWorker {
     void enqueue(const QImage& img, qint64 tsMs) {
         std::lock_guard<std::mutex> lock(mutex);
         if (finishRequested || discardRequested) return;
-        if (queue.size() >= 8) {
-            return;  // drop frame gracefully when encoder falls behind
+        if (queue.size() >= 12) {
+            return;  // drop frame gracefully when encoder falls behind at high FPS
         }
         queue.push_back({img, tsMs});
+        acceptedFrames.fetch_add(1);
         cv.notify_one();
     }
 
@@ -240,41 +250,68 @@ RecordSession::RecordSession(
     int defaultFps,
     bool defaultCursor,
     QObject* parent)
+    : RecordSession(
+          RecordTarget{RecordMode::Region, physicalRect, logicalRect, 0, QString(), 1.0},
+          saveDir,
+          defaultFormat,
+          defaultFps,
+          defaultCursor,
+          parent) {}
+
+RecordSession::RecordSession(
+    const RecordTarget& target,
+    const QString& saveDir,
+    const QString& defaultFormat,
+    int defaultFps,
+    bool defaultCursor,
+    QObject* parent)
     : QObject(parent),
-      m_physicalRect(physicalRect),
-      m_logicalRect(logicalRect),
+      m_target(target),
       m_saveDir(saveDir),
-      m_format(defaultFormat.toLower() == QLatin1String("gif") ? QStringLiteral("gif") : QStringLiteral("mp4")),
-      m_fps(std::clamp(defaultFps, 10, 30)),
+      m_format(normalizeRecFormat(defaultFormat)),
+      m_fps(std::clamp(defaultFps, 10, 60)),
       m_recordCursor(defaultCursor) {
     m_frameWin = new RecordBorderWidget();
-    m_frameWin->setGeometry(m_logicalRect.adjusted(-3, -3, 3, 3));
+    const QRect borderGeom = (m_target.mode == RecordMode::FullScreen)
+        ? m_target.logicalRect
+        : m_target.logicalRect.adjusted(-3, -3, 3, 3);
+    m_frameWin->setGeometry(borderGeom);
 
     m_barWin = new RecordControlBar([this]() { stopAndDiscard(); });
     auto* lay = new QHBoxLayout(m_barWin);
-    lay->setContentsMargins(10, 7, 10, 7);
-    lay->setSpacing(6);
+    lay->setContentsMargins(12, 8, 12, 8);
+    lay->setSpacing(7);
+
+    m_modeBadge = new QLabel(recordModeDisplayName(m_target.mode), m_barWin);
+    m_modeBadge->setStyleSheet(QStringLiteral(
+        "background: rgba(10, 132, 255, 68); color: #BCE6FF; "
+        "border: 1px solid rgba(99, 210, 255, 110); border-radius: 7px; "
+        "padding: 2px 8px; font-size: 11px; font-weight: 600;"));
 
     const QString comboQss = QStringLiteral(
-        "QComboBox { background: rgba(255,255,255,14); color: #F5F7FC; border: 1px solid rgba(255,255,255,24); border-radius: 5px; padding: 3px 8px; font-size: 12px; outline: none; }"
+        "QComboBox { background: rgba(255,255,255,16); color: #F5F8FF; border: 1px solid rgba(255,255,255,28); border-radius: 7px; padding: 3px 8px; font-size: 12px; outline: none; }"
+        "QComboBox:hover { background: rgba(255,255,255,26); }"
         "QComboBox::drop-down { border: none; width: 16px; }"
-        "QComboBoxPrivateContainer { background: transparent; border: none; }"
-        "QComboBox QAbstractItemView { background: #1E2028; color: #F5F7FC; border: 1px solid #323644; border-radius: 5px; outline: none; selection-background-color: #0A84FF; }");
+        "QComboBoxPrivateContainer { background: #161B28; border: 1px solid rgba(255,255,255,34); }"
+        "QComboBox QAbstractItemView { background: #161B28; color: #F5F8FF; border: none; outline: none; selection-background-color: #0A84FF; }");
 
     m_fmtCombo = new QComboBox(m_barWin);
     m_fmtCombo->setStyleSheet(comboQss);
+    m_fmtCombo->addItem(QStringLiteral("MOV"), QStringLiteral("mov"));
     m_fmtCombo->addItem(QStringLiteral("MP4"), QStringLiteral("mp4"));
     m_fmtCombo->addItem(QStringLiteral("GIF"), QStringLiteral("gif"));
-    m_fmtCombo->setCurrentIndex(m_format == QLatin1String("gif") ? 1 : 0);
+    const int fmtIdx = m_fmtCombo->findData(m_format);
+    m_fmtCombo->setCurrentIndex(fmtIdx >= 0 ? fmtIdx : 1);
     theme::polishDarkCombo(m_fmtCombo);
 
     m_fpsCombo = new QComboBox(m_barWin);
     m_fpsCombo->setStyleSheet(comboQss);
-    for (int f : {10, 15, 24, 30}) {
+    for (int f : {15, 24, 30, 60}) {
         m_fpsCombo->addItem(QStringLiteral("%1 FPS").arg(f), f);
     }
-    const int fpsIdx = m_fpsCombo->findData(m_fps);
-    m_fpsCombo->setCurrentIndex(fpsIdx >= 0 ? fpsIdx : 1);
+    int fpsIdx = m_fpsCombo->findData(m_fps);
+    if (fpsIdx < 0) fpsIdx = (m_fps >= 45) ? 3 : ((m_fps >= 27) ? 2 : ((m_fps >= 20) ? 1 : 0));
+    m_fpsCombo->setCurrentIndex(fpsIdx);
     theme::polishDarkCombo(m_fpsCombo);
 
     m_cursorWrap = new QWidget(m_barWin);
@@ -288,28 +325,31 @@ RecordSession::RecordSession(
     curLay->addWidget(curLbl);
     curLay->addWidget(m_cursorSwitch);
 
-    m_statusLabel = new QLabel(QStringLiteral("%1×%2").arg(m_physicalRect.width()).arg(m_physicalRect.height()), m_barWin);
+    m_statusLabel = new QLabel(
+        QStringLiteral("%1×%2").arg(m_target.physicalRect.width()).arg(m_target.physicalRect.height()),
+        m_barWin);
     m_statusLabel->setStyleSheet(QStringLiteral("color: #F2F5FA; font-family: Consolas; font-size: 12px;"));
 
     auto makeBtn = [&](const QString& text, const QColor& bg, const QColor& border, auto slot) {
         auto* b = new QPushButton(text, m_barWin);
         b->setCursor(Qt::PointingHandCursor);
         b->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: #FFFFFF; border: 1px solid %2; border-radius: 5px; padding: 5px 11px; font-size: 12px; font-weight: 600; }"
+            "QPushButton { background: %1; color: #FFFFFF; border: 1px solid %2; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; }"
             "QPushButton:hover { opacity: 0.92; }")
             .arg(bg.name(QColor::HexArgb), border.name(QColor::HexArgb)));
         connect(b, &QPushButton::clicked, this, slot);
         return b;
     };
 
-    m_startBtn = makeBtn(QStringLiteral("● 开始录制"), theme::kDanger, QColor(255, 255, 255, 40), &RecordSession::startRecording);
-    m_pauseBtn = makeBtn(QStringLiteral("暂停"), QColor(255, 255, 255, 20), QColor(255, 255, 255, 28), &RecordSession::togglePause);
-    m_stopBtn = makeBtn(QStringLiteral("■ 停止保存"), theme::kAccent, QColor(255, 255, 255, 40), &RecordSession::stopAndSave);
-    m_cancelBtn = makeBtn(QStringLiteral("取消"), QColor(255, 255, 255, 20), QColor(255, 255, 255, 28), &RecordSession::stopAndDiscard);
+    m_startBtn = makeBtn(QStringLiteral("● 开始录制"), theme::kDanger, QColor(255, 255, 255, 52), &RecordSession::startRecording);
+    m_pauseBtn = makeBtn(QStringLiteral("暂停"), QColor(255, 255, 255, 24), QColor(255, 255, 255, 36), &RecordSession::togglePause);
+    m_stopBtn = makeBtn(QStringLiteral("■ 停止保存"), theme::kAccent, QColor(186, 228, 255, 96), &RecordSession::stopAndSave);
+    m_cancelBtn = makeBtn(QStringLiteral("取消"), QColor(255, 255, 255, 22), QColor(255, 255, 255, 32), &RecordSession::stopAndDiscard);
 
     m_pauseBtn->setVisible(false);
     m_stopBtn->setVisible(false);
 
+    lay->addWidget(m_modeBadge);
     lay->addWidget(m_fmtCombo);
     lay->addWidget(m_fpsCombo);
     lay->addWidget(m_cursorWrap);
@@ -320,27 +360,36 @@ RecordSession::RecordSession(
     lay->addWidget(m_cancelBtn);
     m_barWin->adjustSize();
 
-    // Position bar below or above recording frame
-    const QScreen* scr = QGuiApplication::screenAt(m_logicalRect.center());
+    const QScreen* scr = QGuiApplication::screenAt(m_target.logicalRect.center());
     if (!scr) scr = QGuiApplication::primaryScreen();
     const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
 
     const QSize sz = m_barWin->sizeHint();
-    int bx = std::clamp(m_logicalRect.right() - sz.width(), avail.left() + 8, std::max(avail.left() + 8, avail.right() - sz.width() - 8));
-    int by = m_logicalRect.bottom() + 12;
-    if (by + sz.height() > avail.bottom() - 8) {
-        by = m_logicalRect.top() - sz.height() - 12;
+    int bx = std::clamp(m_target.logicalRect.right() - sz.width(),
+                        avail.left() + 8,
+                        std::max(avail.left() + 8, avail.right() - sz.width() - 8));
+    int by = m_target.logicalRect.bottom() + 12;
+    if (m_target.mode == RecordMode::FullScreen) {
+        bx = avail.center().x() - sz.width() / 2;
+        by = avail.bottom() - sz.height() - 18;
+    } else if (by + sz.height() > avail.bottom() - 8) {
+        by = m_target.logicalRect.top() - sz.height() - 12;
     }
     if (by < avail.top() + 8) {
         by = avail.bottom() - sz.height() - 10;
     }
     m_barWin->move(bx, by);
 
-    connect(&m_timer, &QTimer::timeout, this, &RecordSession::captureFrameTick);
+    m_statusTimer.setInterval(120);
+    connect(&m_statusTimer, &QTimer::timeout, this, &RecordSession::updateStatusLabel);
 }
 
 RecordSession::~RecordSession() {
-    m_timer.stop();
+    m_statusTimer.stop();
+    if (m_capturer) {
+        m_capturer->stop();
+        m_capturer.reset();
+    }
     m_worker.reset();
     if (m_frameWin) {
         m_frameWin->hide();
@@ -369,15 +418,14 @@ void RecordSession::showSetup() {
 void RecordSession::startRecording() {
     if (m_recording || m_stopping) return;
 
-    m_format = m_fmtCombo->currentData().toString();
-    m_fps = m_fpsCombo->currentData().toInt();
+    m_format = normalizeRecFormat(m_fmtCombo->currentData().toString());
+    m_fps = std::clamp(m_fpsCombo->currentData().toInt(), 10, 60);
     m_recordCursor = m_cursorSwitch->isChecked();
 
     const QString dir = m_saveDir.isEmpty() ? QDir::homePath() : m_saveDir;
     QDir().mkpath(dir);
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
-    const QString ext = (m_format == QLatin1String("gif")) ? QStringLiteral("gif") : QStringLiteral("mp4");
-    const QString outPath = QDir(dir).filePath(QStringLiteral("WhitePin_Rec_%1.%2").arg(ts, ext));
+    const QString outPath = QDir(dir).filePath(QStringLiteral("WhitePin_Rec_%1.%2").arg(ts, m_format));
 
     m_fmtCombo->setVisible(false);
     m_fpsCombo->setVisible(false);
@@ -398,8 +446,8 @@ void RecordSession::startRecording() {
     m_worker->start(
         outPath,
         m_format == QLatin1String("gif"),
-        m_physicalRect.width(),
-        m_physicalRect.height(),
+        m_target.physicalRect.width(),
+        m_target.physicalRect.height(),
         m_fps,
         [guard](bool ok, const QString& path, const QString& err) {
             if (auto* app = QCoreApplication::instance()) {
@@ -412,8 +460,60 @@ void RecordSession::startRecording() {
             }
         });
 
-    captureFrameTick();
-    m_timer.start(std::max(16, qRound(1000.0 / m_fps)));
+    m_capturer = std::make_unique<PlatformFrameCapturer>();
+    const bool capOk = m_capturer->start(
+        m_target,
+        m_fps,
+        m_recordCursor,
+        [workerPtr = m_worker.get()](const QImage& frame, qint64 activeMs) {
+            if (workerPtr) workerPtr->enqueue(frame, activeMs);
+        },
+        [guard](const QRect& phys, const QRect& log) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [guard, phys, log]() {
+                        if (guard) guard->onWindowBoundsUpdated(phys, log);
+                    },
+                    Qt::QueuedConnection);
+            }
+        },
+        [guard]() {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [guard]() {
+                        if (guard) guard->stopAndSave();
+                    },
+                    Qt::QueuedConnection);
+            }
+        },
+        [guard](const QString& err) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [guard, err]() {
+                        if (guard && guard->m_statusLabel) {
+                            guard->m_statusLabel->setText(err);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            }
+        });
+    if (!capOk) {
+        stopAndDiscard();
+        return;
+    }
+    m_statusTimer.start();
+    updateStatusLabel();
+}
+
+void RecordSession::onWindowBoundsUpdated(const QRect& physRect, const QRect& logRect) {
+    m_target.physicalRect = physRect;
+    m_target.logicalRect = logRect;
+    if (m_frameWin) {
+        m_frameWin->setGeometry(logRect.adjusted(-3, -3, 3, 3));
+    }
 }
 
 void RecordSession::togglePause() {
@@ -427,33 +527,26 @@ void RecordSession::togglePause() {
         m_paused = false;
         m_pauseBtn->setText(QStringLiteral("暂停"));
     }
-    updateStatusLabel();
-}
-
-void RecordSession::captureFrameTick() {
-    if (!m_recording || m_paused || m_stopping || !m_worker) return;
-
-    const qint64 activeMs = std::max<qint64>(0, m_elapsed.elapsed() - m_pausedAccumMs);
-    const QImage frame = capturePhysicalRegion(m_physicalRect, m_recordCursor);
-    if (!frame.isNull()) {
-        m_worker->enqueue(frame, activeMs);
-        ++m_capturedFrames;
-    }
+    if (m_capturer) m_capturer->setPaused(m_paused);
     updateStatusLabel();
 }
 
 void RecordSession::updateStatusLabel() {
+    if (m_worker) {
+        m_capturedFrames = m_worker->acceptedFrames.load();
+    }
     const qint64 activeMs = m_paused
         ? std::max<qint64>(0, m_pauseStartMs - m_pausedAccumMs)
         : std::max<qint64>(0, m_elapsed.elapsed() - m_pausedAccumMs);
     const int sec = static_cast<int>(activeMs / 1000);
-    m_statusLabel->setText(QStringLiteral("%1 %2:%3 · %4帧")
+    m_statusLabel->setText(QStringLiteral("%1 %2:%3 · %4帧 · %5")
                                .arg(m_paused ? QStringLiteral("⏸") : QStringLiteral("●"))
                                .arg(sec / 60, 2, 10, QLatin1Char('0'))
                                .arg(sec % 60, 2, 10, QLatin1Char('0'))
-                               .arg(m_capturedFrames));
+                               .arg(m_capturedFrames)
+                               .arg(m_format.toUpper()));
     m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-family: Consolas; font-size: 12px;")
-                                     .arg(m_paused ? QStringLiteral("#FACC15") : QStringLiteral("#F87171")));
+                                     .arg(m_paused ? QStringLiteral("#FACC15") : QStringLiteral("#FF6961")));
 }
 
 void RecordSession::stopAndSave() {
@@ -463,7 +556,11 @@ void RecordSession::stopAndSave() {
     }
     if (m_stopping) return;
     m_stopping = true;
-    m_timer.stop();
+    m_statusTimer.stop();
+    if (m_capturer) {
+        m_capturer->stop();
+        m_capturer.reset();
+    }
     m_pauseBtn->setEnabled(false);
     m_stopBtn->setEnabled(false);
     m_cancelBtn->setEnabled(false);
@@ -474,7 +571,11 @@ void RecordSession::stopAndSave() {
 }
 
 void RecordSession::stopAndDiscard() {
-    m_timer.stop();
+    m_statusTimer.stop();
+    if (m_capturer) {
+        m_capturer->stop();
+        m_capturer.reset();
+    }
     if (!m_recording) {
         emit canceled();
         return;

@@ -10,6 +10,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -208,6 +209,84 @@ HttpResponse get(
     const std::vector<std::pair<std::wstring, std::wstring>>& extraHeaders,
     int timeoutMs) {
     return request(L"GET", url, {}, {}, extraHeaders, timeoutMs);
+}
+
+ProbeResult probeUrl(const std::wstring& url, int timeoutMs) {
+    ProbeResult pr;
+    if (url.empty()) return pr;
+
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    uc.dwSchemeLength = 1;
+    uc.dwHostNameLength = 1;
+    uc.dwUrlPathLength = 1;
+    uc.dwExtraInfoLength = 1;
+    if (!::WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) {
+        return pr;
+    }
+
+    const std::wstring host(uc.lpszHostName, uc.dwHostNameLength);
+    std::wstring path;
+    if (uc.lpszUrlPath && uc.dwUrlPathLength > 0) {
+        path.assign(uc.lpszUrlPath, uc.dwUrlPathLength);
+    }
+    if (uc.lpszExtraInfo && uc.dwExtraInfoLength > 0) {
+        path.append(uc.lpszExtraInfo, uc.dwExtraInfoLength);
+    }
+    if (path.empty()) path = L"/";
+
+    ScopedInternet session;
+    session.h = ::WinHttpOpen(L"WhitePin/1.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session.h) {
+        session.h = ::WinHttpOpen(L"WhitePin/1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    }
+    if (!session.h) return pr;
+
+    const int tm = std::clamp(timeoutMs, 1000, 15000);
+    ::WinHttpSetTimeouts(session.h, tm, tm, tm, tm);
+
+    ScopedInternet conn;
+    conn.h = ::WinHttpConnect(session.h, host.c_str(), uc.nPort, 0);
+    if (!conn.h) return pr;
+
+    const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+    ScopedInternet req;
+    req.h = ::WinHttpOpenRequest(
+        conn.h, L"GET", path.c_str(), nullptr,
+        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!req.h) return pr;
+
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    ::WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
+    const std::wstring rangeHdr = L"Range: bytes=0-0\r\n";
+    ::WinHttpAddRequestHeaders(req.h, rangeHdr.c_str(), static_cast<DWORD>(rangeHdr.size()),
+                               WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!::WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+        return pr;
+    }
+    if (!::WinHttpReceiveResponse(req.h, nullptr)) {
+        return pr;
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+
+    DWORD status = 0;
+    DWORD statusSize = sizeof(status);
+    ::WinHttpQueryHeaders(
+        req.h,
+        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_HEADER_NAME_BY_INDEX,
+        &status,
+        &statusSize,
+        WINHTTP_NO_HEADER_INDEX);
+    pr.statusCode = static_cast<int>(status);
+    pr.latencyMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
+    pr.ok = (pr.statusCode == 200 || pr.statusCode == 206);
+    return pr;
 }
 
 DownloadResult downloadToFile(

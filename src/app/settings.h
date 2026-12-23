@@ -23,10 +23,12 @@ struct AppSettings {
     QString pinDoubleClickAction = QStringLiteral("close");  // "close" or "thumbnail"
     QString ocrLanguage = QStringLiteral("auto");
     bool autostart = false;
+    bool autostartElevated = true;
 
     // Screen recording defaults
-    QString recordFormat = QStringLiteral("mp4");  // "mp4" or "gif"
-    int recordFps = 15;
+    QString recordMode = QStringLiteral("region");  // "region" | "window" | "fullscreen"
+    QString recordFormat = QStringLiteral("mp4");   // "mov" | "mp4" | "gif"
+    int recordFps = 30;
     bool recordCursor = true;
 
     // API Translation config
@@ -58,6 +60,7 @@ struct AppSettings {
     // Software update preferences
     bool autoCheckUpdates = true;
     bool suppressUpdatePrompts = false;
+    QString updateMirrorMode = QStringLiteral("auto");  // "auto" | "mirror" | "direct"
     QString ignoredUpdateVersion;
     QString lastSeenVersion;
 };
@@ -66,3 +69,4 @@ QString settingsFilePath();
 AppSettings defaultAppSettings();
 AppSettings loadAppSettings();
 void saveAppSettings(const AppSettings& s);
+bool syncPlatformAutostart(bool enabled, bool elevated, QString* statusNoteOut = nullptr);

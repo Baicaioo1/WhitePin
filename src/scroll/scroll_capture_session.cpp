@@ -57,7 +57,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        theme::paintMacGlassPanel(p, rect(), 8.0);
+        theme::paintMacGlassPanel(p, rect(), 12.0);
     }
 
     void keyPressEvent(QKeyEvent* e) override {

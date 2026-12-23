@@ -270,10 +270,16 @@ def sync_repo(root: pathlib.Path, fetch_release: bool = False, check_only: bool 
     if matched and matched.get("date"):
         meta["release_date"] = matched["date"]
 
-    exe_path = root / "dist" / "WhitePin" / "WhitePin.exe"
-    if exe_path.exists():
+    exe_candidates = [
+        root / "build" / "WhitePin.exe",
+        root / "dist" / "WhitePin_new" / "WhitePin.exe",
+        root / "dist" / "WhitePin" / "WhitePin.exe",
+    ]
+    existing_exes = [p for p in exe_candidates if p.exists()]
+    if existing_exes:
+        exe_path = max(existing_exes, key=lambda p: p.stat().st_mtime)
         meta["win_core_mb"] = format_size(exe_path.stat().st_size)
-    meta.setdefault("win_core_mb", "1.18 MB")
+    meta.setdefault("win_core_mb", "1.27 MB")
 
     if fetch_release:
         fetched = fetch_release_sizes(version)

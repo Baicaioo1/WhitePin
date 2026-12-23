@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QRect>
 #include <QTextStream>
 #include <QWidget>
@@ -13,6 +14,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <mach/mach.h>
 #include <cmath>
+#include <unistd.h>
 
 namespace {
 
@@ -136,20 +138,37 @@ void activateAppForDialog(QWidget* w) {
     }
 }
 
-bool setAutostartEnabled(bool enabled) {
+void applyLiquidGlassBackdrop(QWidget* w, bool) {
+    applyWin11DarkWindowChrome(w);
+}
+
+bool isProcessElevated() {
+    return false;
+}
+
+bool isAutostartElevatedEnabled() {
+    return isAutostartEnabled();
+}
+
+bool setAutostartEnabled(bool enabled, bool, QString* errorOut) {
+    if (errorOut) errorOut->clear();
     const QString plistPath = launchAgentPlistPath();
+    const QString domain = QStringLiteral("gui/%1").arg(static_cast<qint64>(::getuid()));
     if (!enabled) {
+        QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
         return !QFileInfo::exists(plistPath) || QFile::remove(plistPath);
     }
 
     const QDir dir = QFileInfo(plistPath).dir();
     if (!dir.exists() && !QDir().mkpath(dir.absolutePath())) {
+        if (errorOut) *errorOut = QStringLiteral("无法创建 LaunchAgents 目录");
         return false;
     }
 
-    const QString exe = QCoreApplication::applicationFilePath();
+    QString targetExe = QCoreApplication::applicationFilePath();
     QFile f(plistPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (errorOut) *errorOut = QStringLiteral("无法写入自启配置 plist");
         return false;
     }
     QTextStream ts(&f);
@@ -162,17 +181,39 @@ bool setAutostartEnabled(bool enabled) {
        << "  <string>local.baicai.whitepin</string>\n"
        << "  <key>ProgramArguments</key>\n"
        << "  <array>\n"
-       << "    <string>" << xmlEscape(exe) << "</string>\n"
+       << "    <string>" << xmlEscape(targetExe) << "</string>\n"
+       << "    <string>--autostart</string>\n"
        << "  </array>\n"
        << "  <key>RunAtLoad</key>\n"
        << "  <true/>\n"
+       << "  <key>ProcessType</key>\n"
+       << "  <string>Interactive</string>\n"
+       << "  <key>LimitLoadToSessionType</key>\n"
+       << "  <string>Aqua</string>\n"
        << "</dict>\n"
        << "</plist>\n";
+    f.flush();
+    f.close();
+
+    QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
     return true;
 }
 
 bool isAutostartEnabled() {
     return QFileInfo::exists(launchAgentPlistPath());
+}
+
+bool relaunchElevated() {
+    @autoreleasepool {
+        NSURL* bundleUrl = [[NSBundle mainBundle] bundleURL];
+        NSString* bundlePath = bundleUrl ? [[bundleUrl URLByStandardizingPath] path] : nil;
+        const QString target = (bundlePath && [bundlePath hasSuffix:@".app"])
+            ? QString::fromNSString(bundlePath)
+            : QCoreApplication::applicationFilePath();
+        return QProcess::startDetached(
+            QStringLiteral("/usr/bin/open"),
+            {QStringLiteral("-n"), target, QStringLiteral("--args"), QStringLiteral("--post-update")});
+    }
 }
 
 double currentProcessWorkingSetMB() {

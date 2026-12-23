@@ -12,6 +12,8 @@
 #include <UIAutomation.h>
 #include <dwmapi.h>
 
+#include <QGuiApplication>
+#include <QScreen>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -154,6 +156,16 @@ struct TopEnumCtx {
     int zCounter = 0;
 };
 
+QString readWindowTitleWin(HWND hwnd) {
+    if (!hwnd || !::IsWindow(hwnd)) return {};
+    wchar_t buf[256]{};
+    const int len = ::GetWindowTextW(hwnd, buf, 255);
+    if (len > 0) {
+        return QString::fromWCharArray(buf, len).trimmed();
+    }
+    return {};
+}
+
 BOOL CALLBACK topEnumProc(HWND hwnd, LPARAM lParam) {
     auto* ctx = reinterpret_cast<TopEnumCtx*>(lParam);
     if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
@@ -173,6 +185,7 @@ BOOL CALLBACK topEnumProc(HWND hwnd, LPARAM lParam) {
     top.hwnd = reinterpret_cast<uintptr_t>(hwnd);
     top.zOrder = z;
     top.isSubElement = false;
+    top.title = readWindowTitleWin(hwnd);
     ctx->out->push_back(top);
 
     ChildEnumCtx cctx{ctx->out, bounds, z, 0};
@@ -188,6 +201,69 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
     TopEnumCtx ctx{&out, excludePid, 0};
     ::EnumWindows(topEnumProc, reinterpret_cast<LPARAM>(&ctx));
     return out;
+}
+
+bool queryWindowBounds(
+    uintptr_t hwndVal,
+    QRect* physRectOut,
+    QRect* logicalRectOut,
+    bool* minimizedOut) {
+    HWND hwnd = reinterpret_cast<HWND>(hwndVal);
+    if (!hwnd || !::IsWindow(hwnd) || !::IsWindowVisible(hwnd)) {
+        return false;
+    }
+    if (minimizedOut) {
+        *minimizedOut = (::IsIconic(hwnd) != FALSE);
+    }
+    if (::IsIconic(hwnd)) {
+        return true;
+    }
+    const QRect phys = getWindowBounds(hwnd);
+    if (phys.width() < kMinValidSize || phys.height() < kMinValidSize) {
+        return false;
+    }
+    if (physRectOut) *physRectOut = phys;
+    if (logicalRectOut) {
+        HMONITOR hMon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        const QScreen* matched = nullptr;
+        QRect monPhys;
+        if (hMon && ::GetMonitorInfoW(hMon, &mi)) {
+            monPhys = toQRect(mi.rcMonitor);
+            const QString dev = QString::fromWCharArray(mi.szDevice);
+            for (const QScreen* s : QGuiApplication::screens()) {
+                if (s && s->name().compare(dev, Qt::CaseInsensitive) == 0) {
+                    matched = s;
+                    break;
+                }
+            }
+        }
+        if (matched && monPhys.width() > 0 && monPhys.height() > 0) {
+            const QRect mg = matched->geometry();
+            const double sx = static_cast<double>(monPhys.width()) / mg.width();
+            const double sy = static_cast<double>(monPhys.height()) / mg.height();
+            *logicalRectOut = QRect(
+                mg.x() + qRound((phys.x() - monPhys.x()) / sx),
+                mg.y() + qRound((phys.y() - monPhys.y()) / sy),
+                std::max(1, qRound(phys.width() / sx)),
+                std::max(1, qRound(phys.height() / sy)));
+        } else {
+            const qreal dpr = QGuiApplication::primaryScreen()
+                ? QGuiApplication::primaryScreen()->devicePixelRatio()
+                : 1.0;
+            *logicalRectOut = QRect(
+                qRound(phys.x() / dpr),
+                qRound(phys.y() / dpr),
+                std::max(1, qRound(phys.width() / dpr)),
+                std::max(1, qRound(phys.height() / dpr)));
+        }
+    }
+    return true;
+}
+
+QString queryWindowTitle(uintptr_t hwndVal) {
+    return readWindowTitleWin(reinterpret_cast<HWND>(hwndVal));
 }
 
 struct UiaElementCache::Impl {

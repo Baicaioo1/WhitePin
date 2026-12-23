@@ -4,40 +4,54 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <chrono>
 #include <dispatch/dispatch.h>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <system_error>
 
+namespace {
+
+struct MacDownloadState {
+    std::mutex mtx;
+    std::ofstream out;
+    win_http::ProgressCallback onProgress;
+    const std::atomic<bool>* cancelFlag = nullptr;
+    bool closed = false;
+    int statusCode = 0;
+    uint64_t expectedBytes = 0;
+    uint64_t bytesWritten = 0;
+    std::string finalUrl;
+    std::string error;
+    dispatch_semaphore_t sema = nullptr;
+
+    void closeStreamLocked() {
+        if (!closed) {
+            closed = true;
+            if (out.is_open()) {
+                out.flush();
+                out.close();
+            }
+        }
+    }
+};
+
+}  // namespace
+
 @interface WhitePinDownloadDelegate : NSObject <NSURLSessionDataDelegate>
-@property (nonatomic, assign) const std::atomic<bool>* cancelFlag;
-@property (nonatomic, assign) int statusCode;
-@property (nonatomic, assign) uint64_t expectedBytes;
-@property (nonatomic, assign) uint64_t bytesWritten;
-@property (nonatomic, copy) NSString* finalUrlString;
-@property (nonatomic, copy) NSString* errorString;
-@property (nonatomic, strong) dispatch_semaphore_t sema;
-- (instancetype)initWithStream:(std::ofstream*)stream
-                      progress:(win_http::ProgressCallback*)progressCb
-                    cancelFlag:(const std::atomic<bool>*)cancel
-                     semaphore:(dispatch_semaphore_t)sema;
+- (instancetype)initWithState:(std::shared_ptr<MacDownloadState>)state;
 @end
 
 @implementation WhitePinDownloadDelegate {
-    std::ofstream* _stream;
-    win_http::ProgressCallback* _progressCb;
+    std::shared_ptr<MacDownloadState> _state;
 }
 
-- (instancetype)initWithStream:(std::ofstream*)stream
-                      progress:(win_http::ProgressCallback*)progressCb
-                    cancelFlag:(const std::atomic<bool>*)cancel
-                     semaphore:(dispatch_semaphore_t)sema {
+- (instancetype)initWithState:(std::shared_ptr<MacDownloadState>)state {
     self = [super init];
     if (self) {
-        _stream = stream;
-        _progressCb = progressCb;
-        _cancelFlag = cancel;
-        _sema = sema;
+        _state = std::move(state);
     }
     return self;
 }
@@ -47,24 +61,34 @@
 didReceiveResponse:(NSURLResponse*)response
  completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
     (void)session;
-    if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
-        NSHTTPURLResponse* httpResp = (NSHTTPURLResponse*)response;
-        self.statusCode = static_cast<int>(httpResp.statusCode);
-        if (httpResp.URL.absoluteString) {
-            self.finalUrlString = httpResp.URL.absoluteString;
-        }
-        const long long cl = httpResp.expectedContentLength;
-        if (cl > 0) {
-            self.expectedBytes = static_cast<uint64_t>(cl);
-        }
-    }
-    if (self.cancelFlag && self.cancelFlag->load()) {
-        self.errorString = @"已取消下载";
+    (void)dataTask;
+    if (!_state) {
         completionHandler(NSURLSessionResponseCancel);
         return;
     }
-    if (self.statusCode < 200 || self.statusCode >= 300) {
-        self.errorString = [NSString stringWithFormat:@"HTTP 状态码 %d", self.statusCode];
+    std::lock_guard<std::mutex> lock(_state->mtx);
+    if (_state->closed) {
+        completionHandler(NSURLSessionResponseCancel);
+        return;
+    }
+    if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+        NSHTTPURLResponse* httpResp = (NSHTTPURLResponse*)response;
+        _state->statusCode = static_cast<int>(httpResp.statusCode);
+        if (httpResp.URL.absoluteString) {
+            _state->finalUrl = QString::fromNSString(httpResp.URL.absoluteString).toStdString();
+        }
+        const long long cl = httpResp.expectedContentLength;
+        if (cl > 0) {
+            _state->expectedBytes = static_cast<uint64_t>(cl);
+        }
+    }
+    if (_state->cancelFlag && _state->cancelFlag->load()) {
+        _state->error = "已取消下载";
+        completionHandler(NSURLSessionResponseCancel);
+        return;
+    }
+    if (_state->statusCode < 200 || _state->statusCode >= 300) {
+        _state->error = "HTTP 状态码 " + std::to_string(_state->statusCode);
         completionHandler(NSURLSessionResponseCancel);
         return;
     }
@@ -75,22 +99,39 @@ didReceiveResponse:(NSURLResponse*)response
           dataTask:(NSURLSessionDataTask*)dataTask
     didReceiveData:(NSData*)data {
     (void)session;
-    if (self.cancelFlag && self.cancelFlag->load()) {
-        self.errorString = @"已取消下载";
+    if (!_state) {
         [dataTask cancel];
         return;
     }
-    if (_stream && data.length > 0) {
-        _stream->write(static_cast<const char*>(data.bytes), static_cast<std::streamsize>(data.length));
-        if (!_stream->good()) {
-            self.errorString = @"磁盘写入失败";
+    win_http::ProgressCallback cb;
+    uint64_t written = 0;
+    uint64_t expected = 0;
+    {
+        std::lock_guard<std::mutex> lock(_state->mtx);
+        if (_state->closed) {
             [dataTask cancel];
             return;
         }
-        self.bytesWritten += static_cast<uint64_t>(data.length);
-        if (_progressCb && *_progressCb) {
-            (*_progressCb)(self.bytesWritten, self.expectedBytes);
+        if (_state->cancelFlag && _state->cancelFlag->load()) {
+            _state->error = "已取消下载";
+            [dataTask cancel];
+            return;
         }
+        if (_state->out.is_open() && data.length > 0) {
+            _state->out.write(static_cast<const char*>(data.bytes), static_cast<std::streamsize>(data.length));
+            if (!_state->out.good()) {
+                _state->error = "磁盘写入失败";
+                [dataTask cancel];
+                return;
+            }
+            _state->bytesWritten += static_cast<uint64_t>(data.length);
+            written = _state->bytesWritten;
+            expected = _state->expectedBytes;
+            cb = _state->onProgress;
+        }
+    }
+    if (cb) {
+        cb(written, expected);
     }
 }
 
@@ -99,15 +140,22 @@ didReceiveResponse:(NSURLResponse*)response
 didCompleteWithError:(NSError*)error {
     (void)session;
     (void)task;
-    if (error && !self.errorString) {
-        if (error.code == NSURLErrorCancelled && self.cancelFlag && self.cancelFlag->load()) {
-            self.errorString = @"已取消下载";
-        } else {
-            self.errorString = error.localizedDescription ?: @"网络下载失败";
+    if (!_state) return;
+    dispatch_semaphore_t sema = nil;
+    {
+        std::lock_guard<std::mutex> lock(_state->mtx);
+        if (error && _state->error.empty()) {
+            if (error.code == NSURLErrorCancelled && _state->cancelFlag && _state->cancelFlag->load()) {
+                _state->error = "已取消下载";
+            } else {
+                _state->error = QString::fromNSString(error.localizedDescription ?: @"网络下载失败").toStdString();
+            }
         }
+        _state->closeStreamLocked();
+        sema = _state->sema;
     }
-    if (self.sema) {
-        dispatch_semaphore_signal(self.sema);
+    if (sema) {
+        dispatch_semaphore_signal(sema);
     }
 }
 
@@ -221,6 +269,56 @@ HttpResponse get(
     return request(L"GET", url, {}, {}, extraHeaders, timeoutMs);
 }
 
+ProbeResult probeUrl(const std::wstring& url, int timeoutMs) {
+    ProbeResult pr;
+    if (url.empty()) return pr;
+
+    @autoreleasepool {
+        NSURL* nsUrl = [NSURL URLWithString:toNsString(url)];
+        if (!nsUrl) return pr;
+
+        const int tm = std::clamp(timeoutMs, 1000, 15000);
+        NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:nsUrl
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:tm / 1000.0];
+        req.HTTPMethod = @"GET";
+        [req setValue:@"bytes=0-0" forHTTPHeaderField:@"Range"];
+
+        NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        cfg.timeoutIntervalForRequest = tm / 1000.0;
+        cfg.timeoutIntervalForResource = tm / 1000.0;
+        NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg];
+
+        __block int code = 0;
+        __block bool got = false;
+        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+        const auto t0 = std::chrono::steady_clock::now();
+
+        NSURLSessionDataTask* task = [session dataTaskWithRequest:req
+                                                completionHandler:^(NSData*, NSURLResponse* response, NSError* error) {
+                                                    if (!error && [response isKindOfClass:[NSHTTPURLResponse class]]) {
+                                                        code = static_cast<int>(((NSHTTPURLResponse*)response).statusCode);
+                                                        got = true;
+                                                    }
+                                                    dispatch_semaphore_signal(sema);
+                                                }];
+        [task resume];
+        [session finishTasksAndInvalidate];
+
+        const long waitRes = dispatch_semaphore_wait(
+            sema, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(tm + 500) * NSEC_PER_MSEC));
+        const auto t1 = std::chrono::steady_clock::now();
+        if (waitRes != 0) {
+            [task cancel];
+            return pr;
+        }
+        pr.statusCode = code;
+        pr.latencyMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
+        pr.ok = got && (code == 200 || code == 206);
+    }
+    return pr;
+}
+
 DownloadResult downloadToFile(
     const std::wstring& url,
     const std::wstring& destPath,
@@ -249,11 +347,15 @@ DownloadResult downloadToFile(
             fs::create_directories(finalPath.parent_path(), ec);
         }
 
-        std::ofstream out(partPath, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) {
+        auto state = std::make_shared<MacDownloadState>();
+        state->out.open(partPath, std::ios::binary | std::ios::trunc);
+        if (!state->out.is_open()) {
             res.error = "无法写入目标文件";
             return res;
         }
+        state->onProgress = std::move(onProgress);
+        state->cancelFlag = cancelFlag;
+        state->sema = dispatch_semaphore_create(0);
 
         const int tm = std::clamp(timeoutMs, 5000, 300000);
         NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:nsUrl
@@ -264,11 +366,7 @@ DownloadResult downloadToFile(
             [req setValue:toNsString(kv.second) forHTTPHeaderField:toNsString(kv.first)];
         }
 
-        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-        WhitePinDownloadDelegate* del = [[WhitePinDownloadDelegate alloc] initWithStream:&out
-                                                                                progress:&onProgress
-                                                                              cancelFlag:cancelFlag
-                                                                               semaphore:sema];
+        WhitePinDownloadDelegate* del = [[WhitePinDownloadDelegate alloc] initWithState:state];
         NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         cfg.timeoutIntervalForRequest = 30.0;
         cfg.timeoutIntervalForResource = tm / 1000.0;
@@ -278,25 +376,36 @@ DownloadResult downloadToFile(
         [session finishTasksAndInvalidate];
 
         const long waitRes = dispatch_semaphore_wait(
-            sema, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(tm + 5000) * NSEC_PER_MSEC));
+            state->sema, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(tm + 5000) * NSEC_PER_MSEC));
         if (waitRes != 0) {
-            [task cancel];
-            out.close();
+            [session invalidateAndCancel];
+            {
+                std::lock_guard<std::mutex> lock(state->mtx);
+                state->error = "下载超时";
+                state->onProgress = {};
+                state->closeStreamLocked();
+            }
             fs::remove(partPath, ec);
             res.error = "下载超时";
             return res;
         }
 
-        out.flush();
-        out.close();
-        res.statusCode = del.statusCode;
-        res.bytesWritten = del.bytesWritten;
-        if (del.finalUrlString) {
-            res.finalUrl = QString::fromNSString(del.finalUrlString).toStdString();
+        win_http::ProgressCallback finalCb;
+        uint64_t expectedBytes = 0;
+        {
+            std::lock_guard<std::mutex> lock(state->mtx);
+            state->closeStreamLocked();
+            res.statusCode = state->statusCode;
+            res.bytesWritten = state->bytesWritten;
+            res.finalUrl = state->finalUrl;
+            res.error = state->error;
+            expectedBytes = state->expectedBytes;
+            finalCb = state->onProgress;
+            state->onProgress = {};
         }
-        if (del.errorString) {
+
+        if (!res.error.empty()) {
             fs::remove(partPath, ec);
-            res.error = QString::fromNSString(del.errorString).toStdString();
             return res;
         }
 
@@ -308,8 +417,8 @@ DownloadResult downloadToFile(
             return res;
         }
 
-        if (onProgress) {
-            onProgress(res.bytesWritten, del.expectedBytes > 0 ? del.expectedBytes : res.bytesWritten);
+        if (finalCb) {
+            finalCb(res.bytesWritten, expectedBytes > 0 ? expectedBytes : res.bytesWritten);
         }
         res.ok = true;
     }

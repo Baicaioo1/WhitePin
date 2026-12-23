@@ -1,5 +1,6 @@
 #include "app/tray_manager.h"
 
+#include "platform/win_window_style.h"
 #include "ui/icon_factory.h"
 #include "ui/theme.h"
 
@@ -16,7 +17,19 @@ TrayManager::TrayManager(QObject* parent) : QObject(parent) {
 
     m_actCapture = m_menu->addAction(makeIcon(IconId::Select), QStringLiteral("截图"), this, &TrayManager::captureRequested);
     m_menu->addAction(makeIcon(IconId::ScrollCapture), QStringLiteral("滚动长截图"), this, &TrayManager::scrollCaptureRequested);
-    m_menu->addAction(makeIcon(IconId::Record, theme::kDanger), QStringLiteral("区域录屏 / GIF"), this, &TrayManager::recordRequested);
+
+    QMenu* recMenu = m_menu->addMenu(makeIcon(IconId::Record, theme::kDanger), QStringLiteral("录屏 / GIF"));
+    theme::polishDarkMenu(recMenu);
+    recMenu->addAction(makeIcon(IconId::Select), QStringLiteral("框选区域录屏"), this, [this]() {
+        emit recordRequested(RecordMode::Region);
+    });
+    recMenu->addAction(makeIcon(IconId::Rect), QStringLiteral("App 窗口录屏"), this, [this]() {
+        emit recordRequested(RecordMode::Window);
+    });
+    recMenu->addAction(makeIcon(IconId::Record, theme::kDanger), QStringLiteral("全局全屏录屏"), this, [this]() {
+        emit recordRequested(RecordMode::FullScreen);
+    });
+
     m_menu->addAction(makeIcon(IconId::Translate, theme::kAccent), QStringLiteral("翻译剪贴板内容"), this, &TrayManager::translateClipboardRequested);
     m_actPin = m_menu->addAction(makeIcon(IconId::Pin), QStringLiteral("剪贴板贴图"), this, &TrayManager::pinClipboardRequested);
     m_menu->addSeparator();
@@ -24,6 +37,11 @@ TrayManager::TrayManager(QObject* parent) : QObject(parent) {
     m_actDisableCt = m_menu->addAction(makeIcon(IconId::MouseThrough), QStringLiteral("解除所有鼠标穿透"), this, &TrayManager::disableClickThroughRequested);
     m_menu->addAction(makeIcon(IconId::Trash), QStringLiteral("关闭全部贴图"), this, &TrayManager::closeAllPinsRequested);
     m_menu->addSeparator();
+#ifdef Q_OS_WIN
+    if (!isProcessElevated()) {
+        m_menu->addAction(makeIcon(IconId::Shield, QColor(255, 179, 64)), QStringLiteral("以管理员身份重启"), this, &TrayManager::elevateRestartRequested);
+    }
+#endif
     m_menu->addAction(makeIcon(IconId::Update, theme::kAccent), QStringLiteral("检查更新..."), this, &TrayManager::checkUpdatesRequested);
     m_menu->addAction(makeIcon(IconId::Settings), QStringLiteral("偏好设置..."), this, &TrayManager::settingsRequested);
     m_menu->addAction(makeIcon(IconId::Close, theme::kDanger), QStringLiteral("退出 WhitePin"), this, &TrayManager::quitRequested);

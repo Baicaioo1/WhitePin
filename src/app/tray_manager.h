@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/settings.h"
+#include "record/record_types.h"
 
 #include <QObject>
 #include <QSystemTrayIcon>
@@ -22,12 +23,13 @@ public:
 signals:
     void captureRequested();
     void scrollCaptureRequested();
-    void recordRequested();
+    void recordRequested(RecordMode mode = RecordMode::Region);
     void translateClipboardRequested();
     void pinClipboardRequested();
     void toggleAllPinsRequested();
     void disableClickThroughRequested();
     void closeAllPinsRequested();
+    void elevateRestartRequested();
     void checkUpdatesRequested();
     void settingsRequested();
     void quitRequested();

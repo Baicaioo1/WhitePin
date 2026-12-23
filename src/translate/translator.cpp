@@ -1036,7 +1036,7 @@ struct TranslateService::Impl {
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> queue;
-    bool stop = false;
+    std::atomic<bool> stop{false};
     std::thread worker;
     std::chrono::steady_clock::time_point lastReqTime{};
 
@@ -1047,7 +1047,7 @@ struct TranslateService::Impl {
     ~Impl() {
         {
             std::lock_guard<std::mutex> lock(mutex);
-            stop = true;
+            stop.store(true);
             queue.clear();
         }
         cv.notify_all();
@@ -1076,8 +1076,8 @@ struct TranslateService::Impl {
             Job job;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                cv.wait(lock, [this]() { return stop || !queue.empty(); });
-                if (stop) break;
+                cv.wait(lock, [this]() { return stop.load() || !queue.empty(); });
+                if (stop.load()) break;
                 job = std::move(queue.front());
                 queue.pop_front();
             }
@@ -1110,7 +1110,9 @@ struct TranslateService::Impl {
                 }
             }
 
-            emit owner->translateFinished(job.reqId, out);
+            if (!stop.load()) {
+                emit owner->translateFinished(job.reqId, out);
+            }
         }
     }
 };

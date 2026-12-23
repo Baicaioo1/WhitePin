@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -25,7 +26,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.2.1");
+    return QStringLiteral("1.3.0");
 #endif
 }
 
@@ -168,10 +169,136 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.2.1 更新内容：\n\n"
-        "• 修复 macOS 截图遮罩异常位移与点击错位：改用无边框顶层窗口并在显示前后强制同步 Cocoa 全屏帧，消除菜单栏/刘海导致的 25–38pt 偏移，同时补齐遮罩坐标原点不变性与 Retina/ScreenCaptureKit 采样对齐。\n"
-        "• 修复双端贴图与翻译弹窗点击跳动：新增 3px 拖拽防抖死区、左键按压守护与失焦清理，修复 OCR 加载中/标注选择态误拖贴图，以及左上角 (0, 0) 贴图误跳屏幕中心问题。\n"
-        "• 重绘应用图标比例：放大底部磨砂截图画面并加入太阳与双峰剪影，缩小纯白图钉移至右上角，保持与 WhiteDesk 家族一致的 92.2% 蓝底圆角底板。");
+        "WhitePin v1.3.0 更新内容：\n\n"
+        "• 选区外智能重选：框选后移动鼠标至选区外仍实时识别窗口与控件并虚线高亮，支持 Tab/滚轮切换层级、单击直切、拖拽重画。\n"
+        "• 统一白底蓝标图标：对齐 WhiteSee 家族规范与 macOS/Windows 82.8% 圆角底板比例，蓝渐变风景卡片搭配高对比蓝色图钉。\n"
+        "• 双层设置栏与 Apple 液态玻璃 UI：顶部大类胶囊切换 + 左侧小类导航，全面升级弹性动画开关、滑动分段栏与毛玻璃质感。\n"
+        "• 热更新全面提速：支持首次启动自动检查、自动测速优选国内镜像（ghfast/gh-proxy/wget.la/jsDelivr）及安装包校验，确保更新完成后再重启。\n"
+        "• 启动与权限拉高：Windows 支持高权限计划任务免 UAC 自启与一键管理员重启；macOS 优化 LaunchAgents 交互会话启动与权限重启引导。\n"
+        "• 高帧率 MOV 与三模式录屏：支持 15/24/30/60 FPS 与 MOV/MP4/GIF 输出；新增框选区域、App 窗口（硬件隔离/实时跟随）、全局全屏三种录制模式。\n"
+        "• 稳定性与防崩溃加固：修复后台线程竞态、macOS 下载回调生命周期、保存弹窗重入及单实例重启窗口。");
+}
+
+QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode) {
+    QVector<DownloadRoute> routes;
+    const QString clean = canonicalUrl.trimmed();
+    if (clean.isEmpty()) return routes;
+
+    const QString mode = mirrorMode.trimmed().toLower();
+    const bool isGitHubUrl = clean.startsWith(QLatin1String("https://github.com/"), Qt::CaseInsensitive) ||
+                             clean.startsWith(QLatin1String("https://objects.githubusercontent.com/"), Qt::CaseInsensitive);
+    const DownloadRoute direct{QStringLiteral("直连 GitHub"), clean, false};
+
+    if (!isGitHubUrl || mode == QLatin1String("direct")) {
+        routes.push_back(direct);
+        return routes;
+    }
+
+    const QVector<DownloadRoute> mirrors = {
+        {QStringLiteral("加速线路 1 (ghfast)"), QStringLiteral("https://ghfast.top/") + clean, true},
+        {QStringLiteral("加速线路 2 (gh-proxy)"), QStringLiteral("https://gh-proxy.com/") + clean, true},
+        {QStringLiteral("加速线路 3 (wget.la)"), QStringLiteral("https://wget.la/") + clean, true},
+    };
+
+    if (mode == QLatin1String("mirror")) {
+        routes = mirrors;
+        routes.push_back(direct);
+    } else {
+        routes.push_back(direct);
+        for (const auto& m : mirrors) routes.push_back(m);
+    }
+    return routes;
+}
+
+bool validateDownloadedPayload(
+    const QString& filePath,
+    const QString& assetName,
+    QString* errorOut,
+    qint64 minBytesOverride) {
+    const QFileInfo fi(filePath);
+    const qint64 minBytes = (minBytesOverride >= 0) ? minBytesOverride : (512LL * 1024LL);
+    if (!fi.exists() || !fi.isFile() || fi.size() < minBytes) {
+        if (errorOut) *errorOut = QStringLiteral("下载文件体积异常（%1 字节）").arg(fi.size());
+        return false;
+    }
+
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errorOut) *errorOut = QStringLiteral("无法读取下载文件进行校验");
+        return false;
+    }
+    const QByteArray head = f.read(64);
+    f.close();
+
+    const QString lowerHead = QString::fromLatin1(head).trimmed().toLower();
+    if (lowerHead.startsWith(QLatin1String("<!doctype")) ||
+        lowerHead.startsWith(QLatin1String("<html")) ||
+        lowerHead.startsWith(QLatin1String("{\"message\""))) {
+        if (errorOut) *errorOut = QStringLiteral("线路返回了网页或错误响应，而非安装包");
+        return false;
+    }
+
+    const QString targetName = assetName.isEmpty() ? fi.fileName() : assetName;
+    if (targetName.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+        if (head.size() < 2 || head[0] != 'M' || head[1] != 'Z') {
+            if (errorOut) *errorOut = QStringLiteral("Windows 安装包头校验失败（非 MZ 可执行文件）");
+            return false;
+        }
+    } else if (targetName.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+        if (head.size() < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04) {
+            if (errorOut) *errorOut = QStringLiteral("便携压缩包头校验失败（非 ZIP 文件）");
+            return false;
+        }
+    } else if (targetName.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive)) {
+        if (head.size() < 4 || head.left(4) != QByteArrayLiteral("xar!")) {
+            if (errorOut) *errorOut = QStringLiteral("macOS 安装包头校验失败（非 xar/pkg 文件）");
+            return false;
+        }
+    }
+    return true;
+}
+
+UpdateInfo parseReleaseMetaFallback(
+    const QByteArray& metaJson,
+    const QByteArray& changelogMd,
+    const QString& currentVer,
+    bool preferWindowsInstaller) {
+    UpdateInfo info;
+    info.currentVersion = currentVer;
+    info.releaseUrl = QString::fromUtf8(kReleasesListUrl);
+
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(metaJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        info.error = QStringLiteral("镜像元数据解析失败");
+        return info;
+    }
+    QString ver = doc.object().value(QStringLiteral("version")).toString().trimmed();
+    if (ver.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) ver = ver.mid(1);
+    if (ver.isEmpty()) {
+        info.error = QStringLiteral("镜像元数据缺少版本号");
+        return info;
+    }
+
+    info.latestVersion = ver;
+    info.hasUpdate = isNewerVersion(ver, currentVer);
+    info.releaseUrl = QStringLiteral("https://github.com/%1/releases/tag/v%2")
+                          .arg(QString::fromUtf8(kGitHubRepo), ver);
+    if (info.hasUpdate) {
+        fillFallbackAssetForVersion(info, preferWindowsInstaller);
+        const QString cl = QString::fromUtf8(changelogMd);
+        const QRegularExpression secRe(
+            QStringLiteral("^##\\s+v?%1\\b[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s+v?\\d|\\Z)")
+                .arg(QRegularExpression::escape(ver)),
+            QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch m = secRe.match(cl);
+        info.releaseNotes = m.hasMatch()
+            ? extractCleanReleaseNotes(m.captured(1))
+            : QStringLiteral("检测到新版本 v%1，点击下方“立即更新并重启”即可通过加速线路自动升级。").arg(ver);
+    } else {
+        info.releaseNotes = currentReleaseNotes();
+    }
+    return info;
 }
 
 bool isInstalledPackage() {
@@ -317,6 +444,81 @@ UpdateInfo checkViaWebFallback(const QString& currentVer) {
     return info;
 }
 
+UpdateInfo checkViaMirrorMetadata(const QString& currentVer) {
+    const std::vector<std::pair<std::wstring, std::wstring>> headers = {
+        {L"User-Agent", (QStringLiteral("WhitePin/") + currentVer).toStdWString()},
+        {L"Accept", L"application/json,text/plain,*/*"},
+    };
+    const QStringList bases = {
+        QStringLiteral("https://cdn.jsdelivr.net/gh/Baicaioo1/WhitePin@main"),
+        QStringLiteral("https://fastly.jsdelivr.net/gh/Baicaioo1/WhitePin@main"),
+    };
+    UpdateInfo lastErr;
+    lastErr.currentVersion = currentVer;
+    lastErr.error = QStringLiteral("镜像检查更新不可用");
+    for (const QString& base : bases) {
+        const win_http::HttpResponse metaResp = win_http::get(
+            (base + QStringLiteral("/docs/release_meta.json")).toStdWString(),
+            headers,
+            6000);
+        if (!metaResp.error.empty() || metaResp.statusCode < 200 || metaResp.statusCode >= 300) {
+            continue;
+        }
+        const win_http::HttpResponse clResp = win_http::get(
+            (base + QStringLiteral("/CHANGELOG.md")).toStdWString(),
+            headers,
+            6000);
+        UpdateInfo parsed = updater_util::parseReleaseMetaFallback(
+            QByteArray(metaResp.body.data(), static_cast<int>(metaResp.body.size())),
+            (clResp.error.empty() && clResp.statusCode >= 200 && clResp.statusCode < 300)
+                ? QByteArray(clResp.body.data(), static_cast<int>(clResp.body.size()))
+                : QByteArray(),
+            currentVer,
+            updater_util::isInstalledPackage());
+        if (parsed.error.isEmpty()) {
+            return parsed;
+        }
+        lastErr = parsed;
+    }
+    return lastErr;
+}
+
+UpdateInfo checkViaGitHubApi(const QString& curr, int timeoutMs) {
+    const std::vector<std::pair<std::wstring, std::wstring>> headers = {
+        {L"User-Agent", (QStringLiteral("WhitePin/") + curr).toStdWString()},
+        {L"Accept", L"application/vnd.github+json"},
+    };
+    const win_http::HttpResponse resp = win_http::get(
+        QString::fromUtf8(updater_util::kReleasesApiUrl).toStdWString(),
+        headers,
+        timeoutMs);
+
+    UpdateInfo info;
+    info.currentVersion = curr;
+    if (!resp.error.empty()) {
+        info.error = QString::fromUtf8(resp.error.c_str());
+        return info;
+    }
+    if (resp.statusCode == 404) {
+        info.latestVersion = curr;
+        info.hasUpdate = false;
+        info.releaseUrl = QString::fromUtf8(updater_util::kReleasesListUrl);
+        info.releaseNotes = updater_util::currentReleaseNotes();
+        return info;
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        info.error = QStringLiteral("HTTP %1").arg(resp.statusCode);
+        return info;
+    }
+    info = updater_util::parseGitHubReleaseJson(
+        QByteArray(resp.body.data(), static_cast<int>(resp.body.size())),
+        curr);
+    if (!info.hasUpdate && info.error.isEmpty()) {
+        info.releaseNotes = updater_util::currentReleaseNotes();
+    }
+    return info;
+}
+
 }  // namespace
 
 struct UpdateService::Impl {
@@ -326,13 +528,14 @@ struct UpdateService::Impl {
         quint64 reqId = 0;
         QString url;
         QString filename;
+        QString mirrorMode;
     };
 
     UpdateService* owner = nullptr;
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> queue;
-    bool stop = false;
+    std::atomic<bool> stop{false};
     std::atomic<bool> cancelDownload{false};
     std::thread worker;
 
@@ -344,7 +547,7 @@ struct UpdateService::Impl {
         cancelDownload.store(true);
         {
             std::lock_guard<std::mutex> lock(mutex);
-            stop = true;
+            stop.store(true);
             queue.clear();
         }
         cv.notify_all();
@@ -358,47 +561,44 @@ struct UpdateService::Impl {
             Job job;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                cv.wait(lock, [this]() { return stop || !queue.empty(); });
-                if (stop) break;
+                cv.wait(lock, [this]() { return stop.load() || !queue.empty(); });
+                if (stop.load()) break;
                 job = std::move(queue.front());
                 queue.pop_front();
             }
 
             if (job.kind == JobKind::CheckLatest) {
                 const QString curr = updater_util::currentVersion();
-                const std::vector<std::pair<std::wstring, std::wstring>> headers = {
-                    {L"User-Agent", (QStringLiteral("WhitePin/") + curr).toStdWString()},
-                    {L"Accept", L"application/vnd.github+json"},
-                };
-                const win_http::HttpResponse resp = win_http::get(
-                    QString::fromUtf8(updater_util::kReleasesApiUrl).toStdWString(),
-                    headers,
-                    15000);
-
+                const QString mode = job.mirrorMode.trimmed().toLower();
                 UpdateInfo info;
-                info.currentVersion = curr;
-                if (!resp.error.empty()) {
-                    info = checkViaWebFallback(curr);
-                } else if (resp.statusCode == 404) {
-                    // Repository has no published GitHub Release tag yet: treat cleanly as up-to-date.
-                    info.latestVersion = curr;
-                    info.hasUpdate = false;
-                    info.releaseUrl = QString::fromUtf8(updater_util::kReleasesListUrl);
-                    info.releaseNotes = updater_util::currentReleaseNotes();
-                } else if (resp.statusCode == 403 || resp.statusCode == 429) {
-                    info = checkViaWebFallback(curr);
-                } else if (resp.statusCode >= 200 && resp.statusCode < 300) {
-                    info = updater_util::parseGitHubReleaseJson(
-                        QByteArray(resp.body.data(), static_cast<int>(resp.body.size())),
-                        curr);
-                    if (!info.hasUpdate && info.error.isEmpty()) {
-                        info.releaseNotes = updater_util::currentReleaseNotes();
+
+                if (mode == QLatin1String("mirror")) {
+                    info = checkViaMirrorMetadata(curr);
+                    if (!info.error.isEmpty()) {
+                        info = checkViaGitHubApi(curr, 8000);
+                    }
+                    if (!info.error.isEmpty()) {
+                        info = checkViaWebFallback(curr);
+                    }
+                } else if (mode == QLatin1String("direct")) {
+                    info = checkViaGitHubApi(curr, 10000);
+                    if (!info.error.isEmpty()) {
+                        info = checkViaWebFallback(curr);
                     }
                 } else {
-                    info.error = QStringLiteral("检查更新失败 (HTTP %1)").arg(resp.statusCode);
+                    info = checkViaGitHubApi(curr, 7000);
+                    if (!info.error.isEmpty()) {
+                        info = checkViaWebFallback(curr);
+                    }
+                    if (!info.error.isEmpty()) {
+                        UpdateInfo mirrorInfo = checkViaMirrorMetadata(curr);
+                        if (mirrorInfo.error.isEmpty()) {
+                            info = mirrorInfo;
+                        }
+                    }
                 }
 
-                if (!stop) {
+                if (!stop.load()) {
                     emit owner->checkFinished(job.reqId, info);
                 }
             } else {
@@ -415,45 +615,125 @@ struct UpdateService::Impl {
                     {L"Accept", L"application/octet-stream"},
                 };
 
-                auto lastEmit = std::chrono::steady_clock::now();
-                const quint64 reqId = job.reqId;
-                const win_http::DownloadResult dl = win_http::downloadToFile(
-                    job.url.toStdWString(),
-                    destPath.toStdWString(),
-                    headers,
-                    [this, reqId, &lastEmit](uint64_t received, uint64_t total) {
-                        if (stop) return;
-                        const auto now = std::chrono::steady_clock::now();
-                        if ((received < total || total == 0) &&
-                            std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() < 120) {
-                            return;
-                        }
-                        lastEmit = now;
-                        emit owner->downloadProgress(
-                            reqId,
-                            static_cast<qint64>(received),
-                            static_cast<qint64>(total));
-                    },
-                    &cancelDownload,
-                    120000);
+                QVector<updater_util::DownloadRoute> routes =
+                    updater_util::buildDownloadRoutes(job.url, job.mirrorMode);
+                QVector<int> latencies(routes.size(), 99999);
 
-                if (!stop) {
+                const quint64 reqId = job.reqId;
+                if (job.mirrorMode.trimmed().toLower() == QLatin1String("auto") && routes.size() > 1 && !cancelDownload.load()) {
+                    if (!stop.load()) {
+                        emit owner->routeStatusChanged(reqId, QStringLiteral("正在测速优选最快下载线路…"));
+                    }
+                    std::vector<std::thread> probes;
+                    probes.reserve(static_cast<size_t>(routes.size()));
+                    for (int i = 0; i < routes.size(); ++i) {
+                        const std::wstring wUrl = routes[i].url.toStdWString();
+                        probes.emplace_back([&latencies, i, wUrl]() {
+                            const win_http::ProbeResult pr = win_http::probeUrl(wUrl, 3200);
+                            if (pr.ok) {
+                                latencies[i] = pr.latencyMs;
+                            }
+                        });
+                    }
+                    for (auto& t : probes) {
+                        if (t.joinable()) t.join();
+                    }
+
+                    QVector<int> order(routes.size());
+                    for (int i = 0; i < routes.size(); ++i) order[i] = i;
+                    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+                        return latencies[a] < latencies[b];
+                    });
+                    QVector<updater_util::DownloadRoute> sortedRoutes;
+                    QVector<int> sortedLat;
+                    sortedRoutes.reserve(routes.size());
+                    sortedLat.reserve(routes.size());
+                    for (int idx : order) {
+                        sortedRoutes.push_back(routes[idx]);
+                        sortedLat.push_back(latencies[idx]);
+                    }
+                    routes = std::move(sortedRoutes);
+                    latencies = std::move(sortedLat);
+                }
+
+                win_http::DownloadResult dl;
+                QString lastError = QStringLiteral("所有下载线路均不可用");
+                for (int i = 0; i < routes.size(); ++i) {
+                    if (stop.load() || cancelDownload.load()) {
+                        lastError = QStringLiteral("已取消下载");
+                        break;
+                    }
+                    const auto& route = routes[i];
+                    if (!stop.load()) {
+                        const QString latTxt = (latencies[i] < 99999)
+                            ? QStringLiteral(" (%1 ms)").arg(latencies[i])
+                            : QString();
+                        emit owner->routeStatusChanged(
+                            reqId, QStringLiteral("正在使用：%1%2").arg(route.label, latTxt));
+                    }
+
+                    QFile::remove(destPath);
+                    auto lastEmit = std::chrono::steady_clock::now();
+                    dl = win_http::downloadToFile(
+                        route.url.toStdWString(),
+                        destPath.toStdWString(),
+                        headers,
+                        [this, reqId, &lastEmit](uint64_t received, uint64_t total) {
+                            if (stop.load()) return;
+                            const auto now = std::chrono::steady_clock::now();
+                            if ((received < total || total == 0) &&
+                                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() < 120) {
+                                return;
+                            }
+                            lastEmit = now;
+                            emit owner->downloadProgress(
+                                reqId,
+                                static_cast<qint64>(received),
+                                static_cast<qint64>(total));
+                        },
+                        &cancelDownload,
+                        120000);
+
+                    if (cancelDownload.load() || QString::fromUtf8(dl.error.c_str()) == QLatin1String("已取消下载")) {
+                        dl.ok = false;
+                        lastError = QStringLiteral("已取消下载");
+                        break;
+                    }
+
+                    if (dl.ok) {
+                        QString validErr;
+                        if (updater_util::validateDownloadedPayload(destPath, safeName, &validErr)) {
+                            break;
+                        }
+                        dl.ok = false;
+                        QFile::remove(destPath);
+                        lastError = validErr;
+                    } else {
+                        lastError = QString::fromUtf8(dl.error.c_str());
+                    }
+
+                    if (i + 1 < routes.size() && !stop.load() && !cancelDownload.load()) {
+                        emit owner->routeStatusChanged(reqId, QStringLiteral("线路不可用，正在切换下一加速线路…"));
+                    }
+                }
+
+                if (!stop.load()) {
                     if (!dl.ok) {
                         update_installer::InstallResult failedRes;
                         failedRes.outcome = update_installer::InstallOutcome::Failed;
-                        failedRes.message = QString::fromUtf8(dl.error.c_str());
+                        failedRes.message = lastError;
                         emit owner->updateApplied(job.reqId, failedRes);
                     } else {
-                        emit owner->installStatusChanged(job.reqId, QStringLiteral("下载完成，正在准备自动更新…"));
+                        emit owner->installStatusChanged(job.reqId, QStringLiteral("校验通过，正在准备自动替换并重启…"));
                         const update_installer::InstallResult res = update_installer::prepareAndApplyUpdate(
                             destPath,
                             safeName,
                             [this, reqId](const QString& statusText) {
-                                if (!stop && !statusText.isEmpty()) {
+                                if (!stop.load() && !statusText.isEmpty()) {
                                     emit owner->installStatusChanged(reqId, statusText);
                                 }
                             });
-                        if (!stop) {
+                        if (!stop.load()) {
                             emit owner->updateApplied(job.reqId, res);
                         }
                     }
@@ -471,22 +751,25 @@ UpdateService::UpdateService(QObject* parent) : QObject(parent) {
 
 UpdateService::~UpdateService() = default;
 
-quint64 UpdateService::checkLatestAsync() {
+quint64 UpdateService::checkLatestAsync(const QString& mirrorMode) {
     const quint64 id = m_nextId.fetch_add(1);
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
-        m_impl->queue.push_back({Impl::JobKind::CheckLatest, id, {}, {}});
+        m_impl->queue.push_back({Impl::JobKind::CheckLatest, id, {}, {}, mirrorMode});
     }
     m_impl->cv.notify_one();
     return id;
 }
 
-quint64 UpdateService::downloadAndInstallAsync(const QString& url, const QString& suggestedFilename) {
+quint64 UpdateService::downloadAndInstallAsync(
+    const QString& url,
+    const QString& suggestedFilename,
+    const QString& mirrorMode) {
     m_impl->cancelDownload.store(false);
     const quint64 id = m_nextId.fetch_add(1);
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
-        m_impl->queue.push_back({Impl::JobKind::DownloadAsset, id, url, suggestedFilename});
+        m_impl->queue.push_back({Impl::JobKind::DownloadAsset, id, url, suggestedFilename, mirrorMode});
     }
     m_impl->cv.notify_one();
     return id;

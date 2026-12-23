@@ -2,6 +2,7 @@
 
 #include <QPoint>
 #include <QRect>
+#include <QString>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -12,9 +13,16 @@ struct DetectedRect {
     uintptr_t hwnd = 0;
     int zOrder = 0;
     bool isSubElement = false;
+    QString title;
 };
 
 std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid);
+bool queryWindowBounds(
+    uintptr_t hwnd,
+    QRect* physRectOut,
+    QRect* logicalRectOut = nullptr,
+    bool* minimizedOut = nullptr);
+QString queryWindowTitle(uintptr_t hwnd);
 
 uintptr_t topmostWindowAt(const QPoint& physPt, const std::vector<DetectedRect>& windows);
 
