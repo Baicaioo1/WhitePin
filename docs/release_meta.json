@@ -1,9 +1,9 @@
 {
-  "version": "1.2.0",
-  "release_date": "2026-12-17",
-  "win_core_mb": "1.18 MB",
-  "win_setup_size": "9.59 MB",
-  "win_portable_size": "11.2 MB",
-  "mac_dmg_size": "29.9 MB",
-  "mac_pkg_size": "26.9 MB"
+  "version": "1.2.1",
+  "release_date": "2026-12-23",
+  "win_core_mb": "1.19 MB",
+  "win_setup_size": "",
+  "win_portable_size": "",
+  "mac_dmg_size": "",
+  "mac_pkg_size": ""
 }

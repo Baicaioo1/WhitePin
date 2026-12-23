@@ -9,9 +9,9 @@
 [简体中文](../README.md) | **English (Current)**
 
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/release-v1.2.0-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.2.0" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.1"><img src="https://img.shields.io/badge/release-v1.2.1-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.2.1" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2014%2B-64748B?style=flat-square&labelColor=0F172A" alt="Platform" />
-  <img src="https://img.shields.io/badge/core-1.18%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
+  <img src="https://img.shields.io/badge/core-1.19%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
   <img src="https://img.shields.io/badge/tests-24%2F24%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>
@@ -35,11 +35,24 @@
 
 | Core Size | Runtime Dependencies | Translation Engines | Automated Tests |
 | :---: | :---: | :---: | :---: |
-| **1.18 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 Heavy Frameworks**<br><sub>No Electron / WebEngine / Qml / Svg</sub> | **16 Providers**<br><sub>Free Google · Gemini · In-Place</sub> | **24 / 24 PASS**<br><sub>Desktop & offscreen CI gates</sub> |
+| **1.19 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 Heavy Frameworks**<br><sub>No Electron / WebEngine / Qml / Svg</sub> | **16 Providers**<br><sub>Free Google · Gemini · In-Place</sub> | **24 / 24 PASS**<br><sub>Desktop & offscreen CI gates</sub> |
 
 ---
 
-### What's New · `v1.2.0` (2026-12-17)
+### What's New · `v1.2.1` (2026-12-23)
+
+- **Fixed macOS Capture Overlay Displacement & Click Offset**:
+  - Switched the macOS capture overlay from a `Qt::Tool` panel to a frameless `Qt::Window`, enforcing `NSScreenSaverWindowLevel` Cocoa frame sync before/after showing and disabling background window dragging to eliminate the 25–38pt menu-bar/notch shift.
+  - Added monitor origin-offset invariance and per-axis scale mapping in `CaptureOverlay`, and aligned `mac_coords.h` / `mac_capture.mm` with `NSScreen.backingScaleFactor` and `SCStreamConfiguration` `sourceRect` / `scalesToFit`.
+- **Fixed Cross-Platform Pin & Translation Popup Click-Jump Edge Cases**:
+  - Added a `3px` drag deadzone, `LeftButton` state guard, and focus-out/hide cleanup to `PinWindow` and `TranslatePopup`, blocking drag fallthrough while OCR is loading or in annotation select mode.
+  - Fixed `PinManager` treating an explicit `(0, 0)` position as unset (jumping to screen center) and scaled the capture overlay click-to-select-window drag threshold for HiDPI screens.
+- **Refined App Icon Proportions**: Enlarged the frosted screenshot card with a minimalist sun and twin-mountain scene, shrank the white pushpin to the upper-right corner, and kept the `92.2%` blue gradient squircle matched with `WhiteDesk`.
+
+<details>
+<summary>View recent version history (from CHANGELOG.md)</summary>
+
+#### v1.2.0 (2026-12-17)
 
 - **Dual-Platform In-App Hot Update (one-click replace & relaunch)**:
   - **Windows Installer**: Downloads `Setup.exe` in-app, validates the PE header, spawns a detached updater that waits for exit, runs a silent overwrite upgrade, and relaunches the new `WhitePin.exe`.
@@ -48,9 +61,6 @@
   - **Rate-Limit Fallback**: Parses GitHub Release HTML when API rate limits are hit so release notes and matching installers still load reliably.
 - **Fixed Windows Installer Chinese Encoding**: Added UTF-8 BOM to `packaging/WhitePin.iss` to resolve garbled checkbox labels when built on English CI runners.
 - **Persistent macOS Settings**: Stores `whitepin.ini` inside `~/Library/Application Support/WhitePin/` (auto-migrating legacy in-bundle configs) so in-app upgrades never lose settings.
-
-<details>
-<summary>View recent version history (from CHANGELOG.md)</summary>
 
 #### v1.1.1 (2026-12-17)
 
@@ -77,12 +87,12 @@ Full history: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Download & Install
 
-| Platform | Variant | Size | Direct Download (latest `v1.2.0`) |
+| Platform | Variant | Size | Direct Download (latest `v1.2.1`) |
 | :--- | :--- | :---: | :--- |
-| **Windows 10/11 (x64)** | Setup Installer (Recommended) | `9.59 MB` | [<img src="https://img.shields.io/badge/Setup-v1.2.0-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-Setup.exe) |
-| **Windows 10/11 (x64)** | Portable Archive | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.2.0-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-win64-portable.zip) |
-| **macOS 14+ (Apple / Intel)** | DMG Image | `29.9 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.dmg) |
-| **macOS 14+ (Apple / Intel)** | PKG Installer (Hot-Update Default) | `26.9 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.0/WhitePin-v1.2.0-macos.pkg) |
+| **Windows 10/11 (x64)** | Setup Installer (Recommended) | `9.59 MB` | [<img src="https://img.shields.io/badge/Setup-v1.2.1-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-win64-Setup.exe) |
+| **Windows 10/11 (x64)** | Portable Archive | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.2.1-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-win64-portable.zip) |
+| **macOS 14+ (Apple / Intel)** | DMG Image | `29.9 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-macos.dmg) |
+| **macOS 14+ (Apple / Intel)** | PKG Installer (Hot-Update Default) | `26.9 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-macos.pkg) |
 
 > [!TIP]
 > **In-App Hot Update**: Starting with `v1.2.0`, click **Update & Restart** inside the update prompt to download, verify, replace the old version, and relaunch automatically while preserving `whitepin.ini` and all API keys.
@@ -205,7 +215,7 @@ Detailed notes (Chinese): [macos/使用说明.txt](../macos/使用说明.txt).
 
 #### macOS (build, test, install & upload)
 ```bash
-./macos/upload_release.sh v1.2.0
+./macos/upload_release.sh v1.2.1
 # Local build only:
 ./macos/build_macos.sh --install-deps --install
 ```
@@ -217,8 +227,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 
 #### Release & README Auto-Sync
 ```bash
-git tag -a v1.2.0 -m "WhitePin v1.2.0"
-git push origin v1.2.0
+git tag -a v1.2.1 -m "WhitePin v1.2.1"
+git push origin v1.2.1
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check
 ```

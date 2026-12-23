@@ -1993,9 +1993,10 @@ void testUpdaterAndDialog() {
     // 4. UpdateDialog states + SettingsDialog Page 4 bidirectional toggle sync
     UpdateDialog updDlg(true, false);
     updDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
-    updDlg.setWhatsNewState(QStringLiteral("1.2.0"), updater_util::currentReleaseNotes());
+    updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
-    CHECK(updDlg.notesText().contains(QStringLiteral("热更新")));
+    CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
+    CHECK(updDlg.notesText().contains(QStringLiteral("位移")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
