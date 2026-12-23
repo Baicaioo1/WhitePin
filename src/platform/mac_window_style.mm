@@ -5,11 +5,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QRect>
 #include <QTextStream>
 #include <QWidget>
 
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <mach/mach.h>
+#include <cmath>
 
 namespace {
 
@@ -71,17 +74,38 @@ void applyWin11DarkWindowChrome(QWidget* w, const QColor&, const QColor&) {
     }
 }
 
-void prepareCaptureOverlayWindow(QWidget* w) {
+void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect) {
     @autoreleasepool {
         NSWindow* nsWin = cocoaWindowFromWidget(w);
         if (!nsWin) return;
         [nsWin setLevel:NSScreenSaverWindowLevel];
         [nsWin setHidesOnDeactivate:NO];
+        [nsWin setMovable:NO];
+        [nsWin setMovableByWindowBackground:NO];
+        [nsWin setHasShadow:NO];
+        [nsWin setIgnoresMouseEvents:NO];
         NSWindowCollectionBehavior behavior = nsWin.collectionBehavior;
         behavior &= ~NSWindowCollectionBehaviorMoveToActiveSpace;
         behavior |= (NSWindowCollectionBehaviorCanJoinAllSpaces |
-                     NSWindowCollectionBehaviorFullScreenAuxiliary);
+                     NSWindowCollectionBehaviorFullScreenAuxiliary |
+                     NSWindowCollectionBehaviorStationary |
+                     NSWindowCollectionBehaviorIgnoresCycle);
         [nsWin setCollectionBehavior:behavior];
+        if (!targetLogicalRect.isEmpty()) {
+            // Convert Qt global top-left coordinates to Cocoa bottom-left screen coordinates.
+            const CGFloat primaryH = CGDisplayBounds(CGMainDisplayID()).size.height;
+            const NSRect cocoaFrame = NSMakeRect(
+                targetLogicalRect.x(),
+                primaryH - (targetLogicalRect.y() + targetLogicalRect.height()),
+                targetLogicalRect.width(),
+                targetLogicalRect.height());
+            [nsWin setFrame:cocoaFrame display:YES animate:NO];
+            const NSRect actual = nsWin.frame;
+            if (std::abs(actual.origin.x - cocoaFrame.origin.x) > 0.5 ||
+                std::abs(actual.origin.y - cocoaFrame.origin.y) > 0.5) {
+                [nsWin setFrameOrigin:cocoaFrame.origin];
+            }
+        }
     }
 }
 
@@ -91,6 +115,7 @@ void prepareFloatingToolWindow(QWidget* w) {
         if (!nsWin) return;
         [nsWin setLevel:NSFloatingWindowLevel];
         [nsWin setHidesOnDeactivate:NO];
+        [nsWin setMovableByWindowBackground:NO];
         NSWindowCollectionBehavior behavior = nsWin.collectionBehavior;
         behavior &= ~NSWindowCollectionBehaviorCanJoinAllSpaces;
         behavior |= (NSWindowCollectionBehaviorMoveToActiveSpace |

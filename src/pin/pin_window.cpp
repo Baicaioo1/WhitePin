@@ -10,7 +10,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QFocusEvent>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
@@ -354,11 +356,13 @@ void PinWindow::positionFloatingBars() {
     if (m_annotateMode && m_toolbar) {
         m_toolbar->positionNear(globalWinRect, avail);
         m_toolbar->show();
+        prepareFloatingToolWindow(m_toolbar);
         m_toolbar->raise();
     }
     if (m_ocrLayer.isActive() && m_ocrBar) {
         m_ocrBar->positionNear(globalWinRect, avail);
         m_ocrBar->show();
+        prepareFloatingToolWindow(m_ocrBar);
         m_ocrBar->raise();
     }
 }
@@ -690,14 +694,26 @@ void PinWindow::leaveEvent(QEvent* event) {
     m_hoverHideTimer.start(180);
 }
 
+void PinWindow::hideEvent(QHideEvent* event) {
+    m_dragPressed = false;
+    m_draggingWindow = false;
+    QWidget::hideEvent(event);
+}
+
+void PinWindow::focusOutEvent(QFocusEvent* event) {
+    m_dragPressed = false;
+    m_draggingWindow = false;
+    QWidget::focusOutEvent(event);
+}
+
 void PinWindow::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return;
 
     if (m_ocrLayer.isActive()) {
         if (m_ocrLayer.handleMousePress(event->position(), QRectF(rect()))) {
             update();
-            return;
         }
+        return;
     }
 
     if (m_annotateMode) {
@@ -720,6 +736,9 @@ void PinWindow::mousePressEvent(QMouseEvent* event) {
                 update();
                 return;
             }
+            m_selectedAnnotationIdx = -1;
+            update();
+            return;
         } else {
             AnnotationStyle eff = m_style;
             eff.strokeWidth = std::max(1, qRound(m_style.strokeWidth * scale));
@@ -760,8 +779,10 @@ void PinWindow::mousePressEvent(QMouseEvent* event) {
         }
     }
 
-    m_draggingWindow = true;
-    m_dragOffsetGlobal = event->globalPosition().toPoint() - pos();
+    m_dragPressed = true;
+    m_draggingWindow = false;
+    m_dragPressGlobal = event->globalPosition();
+    m_dragInitialWinPos = frameGeometry().topLeft();
 }
 
 void PinWindow::mouseMoveEvent(QMouseEvent* event) {
@@ -798,8 +819,18 @@ void PinWindow::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
 
-    if (m_draggingWindow) {
-        move(event->globalPosition().toPoint() - m_dragOffsetGlobal);
+    if (m_dragPressed || m_draggingWindow) {
+        if (!(event->buttons() & Qt::LeftButton)) {
+            m_dragPressed = false;
+            m_draggingWindow = false;
+            return;
+        }
+        const QPointF delta = event->globalPosition() - m_dragPressGlobal;
+        if (!m_draggingWindow && std::hypot(delta.x(), delta.y()) < 3.0) {
+            return;
+        }
+        m_draggingWindow = true;
+        move(m_dragInitialWinPos + delta.toPoint());
         positionFloatingBars();
     }
 }
@@ -834,6 +865,7 @@ void PinWindow::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
 
+    m_dragPressed = false;
     m_draggingWindow = false;
 }
 
@@ -974,6 +1006,8 @@ void PinWindow::keyPressEvent(QKeyEvent* event) {
 }
 
 void PinWindow::contextMenuEvent(QContextMenuEvent* event) {
+    m_dragPressed = false;
+    m_draggingWindow = false;
     QMenu menu(this);
     theme::polishDarkMenu(&menu);
 

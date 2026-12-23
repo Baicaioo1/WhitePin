@@ -68,7 +68,8 @@ PinWindow* PinManager::pinImage(
     const QImage& image,
     const QPoint& globalLogicalPos,
     double sourceDpr,
-    const QString& sourceText) {
+    const QString& sourceText,
+    bool hasExplicitPos) {
     if (image.isNull()) return nullptr;
     pruneDead();
 
@@ -86,7 +87,7 @@ PinWindow* PinManager::pinImage(
         m_pins.removeAll(QPointer<PinWindow>(closedPin));
     });
 
-    if (!globalLogicalPos.isNull()) {
+    if (hasExplicitPos || !globalLogicalPos.isNull()) {
         pin->move(globalLogicalPos);
     } else {
         pin->move(nextCascadePosition(pin->size()));

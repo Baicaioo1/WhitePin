@@ -15,10 +15,13 @@
 #include <QCursor>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QPointer>
+#include <QResizeEvent>
+#include <QShowEvent>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -55,7 +58,11 @@ CaptureOverlay::CaptureOverlay(
       m_translateDisplayMode(translateDisplayMode == QLatin1String("popup")
                                  ? QStringLiteral("popup")
                                  : QStringLiteral("overlay")) {
+#ifdef Q_OS_MACOS
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+#else
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
+#endif
     setAttribute(Qt::WA_DeleteOnClose, false);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
@@ -282,24 +289,47 @@ CaptureOverlay::CaptureOverlay(
     }
 }
 
+QPoint CaptureOverlay::monitorOriginOffset() const {
+    return pos() - m_snap.logicalRect.topLeft();
+}
+
+double CaptureOverlay::scaleX() const {
+    if (m_snap.logicalRect.width() > 0 && m_snap.image.width() > 0) {
+        return static_cast<double>(m_snap.image.width()) / m_snap.logicalRect.width();
+    }
+    return m_snap.dpr > 0.0 ? m_snap.dpr : 1.0;
+}
+
+double CaptureOverlay::scaleY() const {
+    if (m_snap.logicalRect.height() > 0 && m_snap.image.height() > 0) {
+        return static_cast<double>(m_snap.image.height()) / m_snap.logicalRect.height();
+    }
+    return m_snap.dpr > 0.0 ? m_snap.dpr : 1.0;
+}
+
 QPointF CaptureOverlay::toLocalPhysical(const QPointF& logicalPt) const {
-    const qreal px = std::clamp(logicalPt.x() * m_snap.dpr, 0.0, static_cast<qreal>(m_snap.image.width()));
-    const qreal py = std::clamp(logicalPt.y() * m_snap.dpr, 0.0, static_cast<qreal>(m_snap.image.height()));
+    const QPoint off = monitorOriginOffset();
+    const qreal px = std::clamp((logicalPt.x() + off.x()) * scaleX(), 0.0, static_cast<qreal>(m_snap.image.width()));
+    const qreal py = std::clamp((logicalPt.y() + off.y()) * scaleY(), 0.0, static_cast<qreal>(m_snap.image.height()));
     return QPointF(px, py);
 }
 
 QPoint CaptureOverlay::toLocalPhysicalInt(const QPoint& logicalPt) const {
-    const int px = std::clamp(qRound(logicalPt.x() * m_snap.dpr), 0, m_snap.image.width());
-    const int py = std::clamp(qRound(logicalPt.y() * m_snap.dpr), 0, m_snap.image.height());
+    const QPoint off = monitorOriginOffset();
+    const int px = std::clamp(qRound((logicalPt.x() + off.x()) * scaleX()), 0, m_snap.image.width());
+    const int py = std::clamp(qRound((logicalPt.y() + off.y()) * scaleY()), 0, m_snap.image.height());
     return QPoint(px, py);
 }
 
 QRectF CaptureOverlay::toLocalLogical(const QRectF& physRect) const {
+    const QPoint off = monitorOriginOffset();
+    const double sx = scaleX();
+    const double sy = scaleY();
     return QRectF(
-        physRect.x() / m_snap.dpr,
-        physRect.y() / m_snap.dpr,
-        physRect.width() / m_snap.dpr,
-        physRect.height() / m_snap.dpr);
+        physRect.x() / sx - off.x(),
+        physRect.y() / sy - off.y(),
+        physRect.width() / sx,
+        physRect.height() / sy);
 }
 
 QRect CaptureOverlay::toLocalLogicalInt(const QRect& physRect) const {
@@ -504,7 +534,9 @@ void CaptureOverlay::triggerPin() {
     }
     const QImage baked = bakeSelection();
     if (!baked.isNull()) {
-        const QPoint globalTopLeft = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topLeft());
+        const QPoint globalTopLeft =
+            m_snap.logicalRect.topLeft() +
+            QPoint(qRound(m_selectionPhys.x() / scaleX()), qRound(m_selectionPhys.y() / scaleY()));
         emit pinAndCloseRequested(baked, globalTopLeft, m_snap.dpr);
     }
 }
@@ -687,7 +719,10 @@ void CaptureOverlay::triggerScrollCapture() {
     }
     const QRect globalPhys = m_selectionPhys.translated(m_snap.physicalRect.topLeft());
     const QRect localLog = toLocalLogicalInt(m_selectionPhys);
-    const QRect globalLog(mapToGlobal(localLog.topLeft()), localLog.size());
+    const QPoint globalTopLeft =
+        m_snap.logicalRect.topLeft() +
+        QPoint(qRound(m_selectionPhys.x() / scaleX()), qRound(m_selectionPhys.y() / scaleY()));
+    const QRect globalLog(globalTopLeft, localLog.size());
     emit scrollCaptureRequested(globalPhys, globalLog, m_snap.dpr);
 }
 
@@ -699,7 +734,10 @@ void CaptureOverlay::triggerRecord() {
     }
     const QRect globalPhys = m_selectionPhys.translated(m_snap.physicalRect.topLeft());
     const QRect localLog = toLocalLogicalInt(m_selectionPhys);
-    const QRect globalLog(mapToGlobal(localLog.topLeft()), localLog.size());
+    const QPoint globalTopLeft =
+        m_snap.logicalRect.topLeft() +
+        QPoint(qRound(m_selectionPhys.x() / scaleX()), qRound(m_selectionPhys.y() / scaleY()));
+    const QRect globalLog(globalTopLeft, localLog.size());
     emit recordRequested(globalPhys, globalLog, m_snap.dpr);
 }
 
@@ -744,10 +782,45 @@ void CaptureOverlay::commitDragAnnotation() {
     syncToolbar();
 }
 
+void CaptureOverlay::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    m_cursorLogical = mapFromGlobal(QCursor::pos());
+    if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+    } else if (m_state == State::Selected) {
+        syncToolbar();
+    }
+    update();
+}
+
+void CaptureOverlay::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    m_cursorLogical = mapFromGlobal(QCursor::pos());
+    if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+    } else if (m_state == State::Selected) {
+        syncToolbar();
+    }
+    update();
+}
+
+void CaptureOverlay::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    m_cursorLogical = mapFromGlobal(QCursor::pos());
+    if (m_state == State::Hovering && !m_suppressHover && rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+    } else if (m_state == State::Selected) {
+        syncToolbar();
+    }
+    update();
+}
+
 void CaptureOverlay::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
     QPainter p(this);
-    p.drawImage(rect(), m_snap.image);
+    const QPoint imgOrigin = -monitorOriginOffset();
+    const QRect imgTargetRect(imgOrigin, m_snap.logicalRect.size().isEmpty() ? rect().size() : m_snap.logicalRect.size());
+    p.drawImage(imgTargetRect, m_snap.image);
 
     const QRect highlightPhys = (m_state == State::Hovering) ? m_hoverPhys : m_selectionPhys;
     const QRectF highlightLog = highlightPhys.isEmpty() ? QRectF() : toLocalLogical(QRectF(highlightPhys));
@@ -792,7 +865,8 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
             } else {
                 p.setClipRect(highlightLog);
             }
-            p.scale(1.0 / m_snap.dpr, 1.0 / m_snap.dpr);
+            p.translate(imgOrigin);
+            p.scale(1.0 / scaleX(), 1.0 / scaleY());
             QImage rawBase = m_snap.image;
             rawBase.setDevicePixelRatio(1.0);
             m_annotations.render(p, rawBase, m_selectedAnnotationIdx);
@@ -1098,7 +1172,8 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
             break;
 
         case State::DraggingNewSelection: {
-            if ((physPt - m_dragOriginPhys).manhattanLength() >= 4) {
+            const int dragThreshPhys = std::max(4, qRound(4.0 * std::max(scaleX(), scaleY())));
+            if ((physPt - m_dragOriginPhys).manhattanLength() >= dragThreshPhys) {
                 m_dragMoved = true;
             }
             m_selectionPhys = QRect(m_dragOriginPhys, physPt).normalized();

@@ -50,6 +50,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
@@ -111,8 +113,10 @@ private:
     bool m_hasTransparentCorners = false;
 
     // Window dragging
+    bool m_dragPressed = false;
     bool m_draggingWindow = false;
-    QPoint m_dragOffsetGlobal;
+    QPointF m_dragPressGlobal;
+    QPoint m_dragInitialWinPos;
 
     // Secondary annotation
     AnnotationModel m_annotations;

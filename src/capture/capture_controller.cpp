@@ -155,14 +155,22 @@ void CaptureController::startCapture(
                 }
             }
         }
+        prepareCaptureOverlayWindow(ov, mon.logicalRect);
         ov->setGeometry(mon.logicalRect);
         ov->show();
-        prepareCaptureOverlayWindow(ov);
+        prepareCaptureOverlayWindow(ov, mon.logicalRect);
+#ifndef Q_OS_MACOS
+        if (ov->geometry() != mon.logicalRect) {
+            ov->setGeometry(mon.logicalRect);
+        }
+#endif
     }
 
     if (focusOverlay) {
         focusOverlay->raise();
         focusOverlay->activateWindow();
+        activateAppForDialog(focusOverlay);
+        prepareCaptureOverlayWindow(focusOverlay, focusOverlay->monitorLogicalRect());
         focusOverlay->setFocus();
     }
 }

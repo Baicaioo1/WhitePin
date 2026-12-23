@@ -42,6 +42,7 @@
 #include "capture/color_utils.h"
 #include "ocr/ocr_worker.h"
 #include "pin/card_renderer.h"
+#include "pin/pin_manager.h"
 #include "pin/pin_window.h"
 #include "platform/win_capture.h"
 #include "platform/win_hotkey.h"
@@ -1541,6 +1542,94 @@ void testInSelectionTranslateAndExternalPinHoverBar() {
 
     ov.close();
     QCoreApplication::processEvents();
+
+    // Regression: CaptureOverlay stays coordinate-invariant if OS clamps/shifts window by menu bar (e.g. macOS 38pt)
+    {
+        MonitorSnapshot shiftedSnap;
+        shiftedSnap.image = QImage(1200, 800, QImage::Format_ARGB32_Premultiplied);
+        shiftedSnap.image.fill(QColor(240, 242, 246));
+        {
+            QPainter mp(&shiftedSnap.image);
+            mp.fillRect(100, 200, 80, 80, QColor(255, 0, 128));
+        }
+        shiftedSnap.image.setDevicePixelRatio(2.0);
+        shiftedSnap.logicalRect = QRect(0, 0, 600, 400);
+        shiftedSnap.physicalRect = QRect(0, 0, 1200, 800);
+        shiftedSnap.dpr = 2.0;
+
+        CaptureOverlay shiftedOv(shiftedSnap, &wins, &uiaCache, nullptr, QStringLiteral("auto"));
+        shiftedOv.setAttribute(Qt::WA_DontShowOnScreen, true);
+        shiftedOv.show();
+        shiftedOv.move(0, 38);
+        QCoreApplication::processEvents();
+        CHECK(shiftedOv.monitorOriginOffset() == QPoint(0, 38));
+
+        const QPointF sp1(50.0, 62.0);   // monitor logical (50, 100) -> phys (100, 200)
+        const QPointF sp2(250.0, 162.0); // monitor logical (250, 200) -> phys (500, 400)
+        QMouseEvent sPress(QEvent::MouseButtonPress, sp1, shiftedOv.mapToGlobal(sp1.toPoint()),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent sMove(QEvent::MouseMove, sp2, shiftedOv.mapToGlobal(sp2.toPoint()),
+                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent sRel(QEvent::MouseButtonRelease, sp2, shiftedOv.mapToGlobal(sp2.toPoint()),
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&shiftedOv, &sPress);
+        QCoreApplication::sendEvent(&shiftedOv, &sMove);
+        QCoreApplication::sendEvent(&shiftedOv, &sRel);
+        QCoreApplication::processEvents();
+
+        const QImage cropped = shiftedOv.bakeSelection(false);
+        CHECK(cropped.size() == QSize(401, 201)); // QRect(topLeft, bottomRight) is inclusive
+        CHECK(cropped.pixelColor(20, 20) == QColor(255, 0, 128));
+        shiftedOv.close();
+        QCoreApplication::processEvents();
+    }
+
+    // Regression: PinWindow click deadzone + LeftButton guard + PinManager explicit (0,0)
+    {
+        QImage pinImg(160, 120, QImage::Format_ARGB32_Premultiplied);
+        pinImg.fill(QColor(80, 140, 240));
+        PinManager mgr(nullptr);
+        PinWindow* pin = mgr.pinImage(pinImg, QPoint(0, 0), 1.0, QString(), true);
+        CHECK(pin != nullptr);
+        CHECK(pin->pos() == QPoint(0, 0));
+        pin->setAttribute(Qt::WA_DontShowOnScreen, true);
+        pin->move(200, 150);
+        QCoreApplication::processEvents();
+        const QPoint basePos = pin->pos();
+
+        // Construct and dispatch each event sequentially so Qt 6 does not overwrite shared QEventPoint coords.
+        auto sendMouse = [&](QEvent::Type type, const QPointF& localPt, const QPointF& globalPt,
+                             Qt::MouseButton btn, Qt::MouseButtons btns) {
+            QMouseEvent ev(type, localPt, localPt, globalPt, btn, btns, Qt::NoModifier);
+            QCoreApplication::sendEvent(pin, &ev);
+        };
+
+        // 1) Micro-jitter click (<3px) must not shift pin
+        const QPointF c0(50.0, 50.0);
+        const QPointF cJit(51.5, 51.0);
+        sendMouse(QEvent::MouseButtonPress, c0, basePos + c0, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, cJit, basePos + cJit, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, cJit, basePos + cJit, Qt::LeftButton, Qt::NoButton);
+        CHECK(pin->pos() == basePos);
+
+        // 2) Stray move with no LeftButton held after press must cancel drag instead of sticking
+        sendMouse(QEvent::MouseButtonPress, c0, basePos + c0, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(90.0, 90.0), basePos + QPointF(90.0, 90.0),
+                  Qt::NoButton, Qt::NoButton);
+        CHECK(pin->pos() == basePos);
+
+        // 3) Intentional drag (>=3px) moves pin cleanly by exact delta
+        const QPointF dEnd(70.0, 65.0);
+        sendMouse(QEvent::MouseButtonPress, c0, basePos + c0, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, dEnd, basePos + dEnd, Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, dEnd, basePos + dEnd, Qt::LeftButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+        CHECK(pin->pos() == basePos + QPoint(20, 15));
+
+        mgr.closeAll();
+        QCoreApplication::processEvents();
+    }
+
     std::printf("[PASS] testInSelectionTranslateAndExternalPinHoverBar\n");
 }
 
