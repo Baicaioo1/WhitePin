@@ -43,6 +43,7 @@ public:
     void setDownloadFailed(const QString& error);
     void restoreUpdateAvailable();
     void syncUpdatePreferences(bool autoCheckUpdates, bool suppressUpdatePrompts);
+    void prepareForAppExit();
 
     Mode mode() const { return m_mode; }
     QString titleText() const;
@@ -75,6 +76,7 @@ private:
     QString m_routeStatus;
     QString m_manualReason;
     bool m_styled = false;
+    bool m_allowExit = false;
 
     QLabel* m_titleLabel = nullptr;
     QLabel* m_subtitleLabel = nullptr;

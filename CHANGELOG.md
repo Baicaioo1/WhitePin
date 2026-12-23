@@ -1,5 +1,14 @@
 # WhitePin 更新日志
 
+## v1.3.2 (2026-12-24)
+
+- **修复应用内热更新授权后卡死不退出（双端严重问题）**：`UpdateDialog::closeEvent` 在 `Mode::Installing` 态拦截了 `QApplication::quit()` 触发的 `closeAllWindows()`，导致旧进程永远停留在“已获得授权，正在自动替换安装并重启 WhitePin...”。现新增受控退出方法 `prepareForAppExit()`，保留用户误触拦截的同时允许程序更新/重启/退出直接放行，并统一改用 `QApplication::exit(0)` 可靠终止事件循环。
+- **修复 macOS 更新后多出一个 WhitePin（双端严重问题）**：
+  - `macos/build_macos.sh` 生成 `.pkg` 时强制设置 `BundleIsRelocatable = false`，杜绝 macOS 安装器将新应用重定位到额外目录。
+  - `update_installer_mac.mm` 管理员热更新改用统一解包校验 + 原子替换当前 `.app`（不再调用 `installer -pkg`），使用 `nohup` 独立后台运行并记录日志至 `last_update.log`，先等待并清理残留 `WhitePin` 进程后再去掉 `open -n` 单实例拉起；`mac_window_style.mm` 权限重启同样去掉 `-n`。
+  - `single_instance_mac.cpp` 将锁文件路径固定为 `/tmp/WhitePin_<UID>_*.lock`（不再依赖跨会话不一致的 `$TMPDIR`）并写入当前 PID。
+- **加固 Windows 热更新退出兜底**：`update_installer_win.cpp` 的 Setup 与便携版替换脚本在等待旧进程 `12s` 后自动 `Stop-Process -Force` 清理残留旧进程再进行覆盖替换。
+
 ## v1.3.1 (2026-12-24)
 
 - **修复 macOS 点击截图桌面抖动**：在 `NSWindow` 显示前设为透明并锁定 `NSScreenSaverWindowLevel` 与精确 Cocoa 全屏帧，禁用系统窗口动画并在首帧绘制完毕后一次性原子显现；`CaptureOverlay` 直接读取 AppKit 真实窗口原点，彻底消除菜单栏钳位与异步 `moveEvent` 造成的跳动。

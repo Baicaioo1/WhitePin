@@ -236,8 +236,14 @@ void UpdateDialog::showEvent(QShowEvent* event) {
     activateAppForDialog(this);
 }
 
+void UpdateDialog::prepareForAppExit() {
+    m_allowExit = true;
+    hide();
+    close();
+}
+
 void UpdateDialog::closeEvent(QCloseEvent* event) {
-    if (m_mode == Mode::Installing) {
+    if (m_mode == Mode::Installing && !m_allowExit) {
         event->ignore();
         return;
     }
@@ -248,7 +254,7 @@ void UpdateDialog::closeEvent(QCloseEvent* event) {
 }
 
 void UpdateDialog::reject() {
-    if (m_mode == Mode::Installing) {
+    if (m_mode == Mode::Installing && !m_allowExit) {
         return;
     }
     if (m_mode == Mode::Downloading) {

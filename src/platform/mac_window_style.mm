@@ -295,8 +295,11 @@ bool relaunchElevated() {
             ? QString::fromNSString(bundlePath)
             : QCoreApplication::applicationFilePath();
         return QProcess::startDetached(
-            QStringLiteral("/usr/bin/open"),
-            {QStringLiteral("-n"), target, QStringLiteral("--args"), QStringLiteral("--post-update")});
+            QStringLiteral("/bin/sh"),
+            {QStringLiteral("-c"),
+             QStringLiteral("sleep 0.5; /usr/bin/open \"$1\" --args --post-update"),
+             QStringLiteral("_"),
+             target});
     }
 }
 

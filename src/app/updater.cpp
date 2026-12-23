@@ -26,7 +26,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.1");
+    return QStringLiteral("1.3.2");
 #endif
 }
 
@@ -169,13 +169,12 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.1 更新内容：\n\n"
-        "• 修复 macOS 点击截图桌面抖动：改为隐藏完成帧锁定与首帧绘制后无动画原子显示，并直接读取 AppKit 坐标原点。\n"
-        "• 修复 macOS 选取后识别其它区域：启用 mouseMoved 追踪与 HoverMove 兜底、修正后台窗口辅助功能裁剪并增亮外选区预览。\n"
-        "• 修复 macOS 图标未全部更新：备份改存 tar.gz 避免 LaunchServices 污染、自动刷新 Dock 与图标缓存并裁剪菜单栏高清托盘图标。\n"
-        "• 解决 macOS 更新后权限失效：构建脚本自动创建并使用持久化本地签名证书（WhitePin Local Signing），权限弹窗新增「重置旧授权记录」一键恢复。\n"
-        "• 双端工具栏毛玻璃与质感重构：去除廉价深蓝底色，升级为真实桌面高斯模糊 + 中性烟熏石墨灰 HUD，圆角收紧至 7px。\n"
-        "• 消除按钮粗糙锯齿边缘：工具栏、OCR、翻译栏、贴图悬浮条与录屏/滚屏浮窗全面切换 QPainter 抗锯齿矢量绘制（含圆点与双环色板）及 3× 高清图标。");
+        "WhitePin v1.3.2 更新内容：\n\n"
+        "• 修复应用内热更新授权后卡死不退出：UpdateDialog 在“安装中”保留误触拦截的同时新增受控退出开关 prepareForAppExit()，更新重启与退出改用 QApplication::exit(0) 确保旧进程可靠退出。\n"
+        "• 修复 macOS 更新后多出一个 WhitePin：构建 .pkg 禁用 BundleIsRelocatable 防止系统重定位多份副本；直写与管理员热更新统一在临时目录解包并原子替换当前 .app，去掉 open -n 并通过 nohup 后台执行。\n"
+        "• 统一 macOS 跨会话单实例锁：锁文件改用固定 /tmp/WhitePin_<UID>_*.lock，消除 Aqua 会话与 root/osascript $TMPDIR 不同导致的双开问题。\n"
+        "• 加固 Windows 热更新退出兜底：Setup 与便携版更新脚本在等待 12 秒后自动强制结束残留旧进程再执行覆盖替换。\n"
+        "• 包含 v1.3.1 全部修复（macOS 零抖动、选取后外选区重选、图标刷新、持久化签名、中性毛玻璃 7px 圆角与全量抗锯齿矢量按钮）。");
 }
 
 QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode) {
