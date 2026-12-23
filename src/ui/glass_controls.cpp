@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
+#include <QStyleOptionButton>
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -86,7 +87,7 @@ QImage blurBackdropImage(const QImage& source, int downscale, int radius) {
     const int ds = std::max(1, downscale);
     const int sw = std::max(1, source.width() / ds);
     const int sh = std::max(1, source.height() / ds);
-    QImage small = source.scaled(sw, sh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+    QImage small = source.scaled(sw, sh, Qt::IgnoreAspectRatio, Qt::FastTransformation)
                        .convertToFormat(QImage::Format_ARGB32_Premultiplied);
     small.setDevicePixelRatio(1.0);
     const int r = std::max(0, radius);
@@ -260,33 +261,29 @@ void GlassToolButton::paintEvent(QPaintEvent* event) {
         p.setOpacity(0.34);
     }
 
-    const QRectF r = QRectF(rect()).adjusted(0.6, 0.6, -0.6, -0.6);
+    const QRectF r(rect());
     const bool checked = isChecked();
 
     if (checked) {
-        QLinearGradient bg(r.topLeft(), r.bottomLeft());
+        QLinearGradient bg(0.0, 1.0, 0.0, height() - 1.0);
         bg.setColorAt(0.0, m_pressed ? m_activeBottom : m_activeTop);
         bg.setColorAt(1.0, m_activeBottom);
-        p.setBrush(bg);
-        p.setPen(QPen(QColor(255, 255, 255, 62), 0.75));
-        p.drawRoundedRect(r, m_radius, m_radius);
-
-        p.setPen(QPen(QColor(255, 255, 255, 58), 0.75));
-        p.drawLine(
-            QPointF(r.left() + m_radius * 0.7, r.top() + 0.8),
-            QPointF(r.right() - m_radius * 0.7, r.top() + 0.8));
+        theme::paintSmoothRoundedRect(p, r, m_radius, bg, QColor(255, 255, 255, 58), 1.0);
     } else if (enabled && m_hovered && m_dangerHover) {
-        p.setBrush(QColor(255, 69, 58, m_pressed ? 215 : 186));
-        p.setPen(QPen(QColor(255, 160, 154, 72), 0.75));
-        p.drawRoundedRect(r, m_radius, m_radius);
+        theme::paintSmoothRoundedRect(
+            p, r, m_radius,
+            QColor(255, 69, 58, m_pressed ? 215 : 186),
+            QColor(255, 160, 154, 64), 1.0);
     } else if (enabled && m_hovered) {
-        p.setBrush(QColor(255, 255, 255, m_pressed ? 14 : 25));
-        p.setPen(QPen(QColor(255, 255, 255, m_pressed ? 18 : 30), 0.75));
-        p.drawRoundedRect(r, m_radius, m_radius);
+        theme::paintSmoothRoundedRect(
+            p, r, m_radius,
+            QColor(255, 255, 255, m_pressed ? 14 : 26),
+            QColor(255, 255, 255, m_pressed ? 20 : 32), 1.0);
     } else if (m_pillTextMode) {
-        p.setBrush(QColor(255, 255, 255, 12));
-        p.setPen(QPen(QColor(255, 255, 255, 24), 0.75));
-        p.drawRoundedRect(r, m_radius, m_radius);
+        theme::paintSmoothRoundedRect(
+            p, r, m_radius,
+            QColor(255, 255, 255, 14),
+            QColor(255, 255, 255, 26), 1.0);
     }
 
     if (m_pillTextMode && !text().isEmpty()) {
@@ -307,7 +304,7 @@ void GlassToolButton::paintEvent(QPaintEvent* event) {
         const QSize icSz = iconSize().isValid() ? iconSize() : QSize(18, 18);
         const QIcon::Mode mode = enabled ? QIcon::Normal : QIcon::Disabled;
         const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
-        QPixmap pm = icon().pixmap(icSz * dpr, mode, checked ? QIcon::On : QIcon::Off);
+        QPixmap pm = icon().pixmap(icSz, dpr, mode, checked ? QIcon::On : QIcon::Off);
         if (!pm.isNull()) {
             const qreal x = (width() - icSz.width()) * 0.5;
             const qreal y = (height() - icSz.height()) * 0.5;
@@ -397,9 +394,9 @@ void GlassActionButton::paintEvent(QPaintEvent* event) {
         p.setOpacity(0.42);
     }
 
-    const QRectF r = QRectF(rect()).adjusted(0.6, 0.6, -0.6, -0.6);
-    QLinearGradient bg(r.topLeft(), r.bottomLeft());
-    QColor rim(255, 255, 255, 26);
+    const QRectF r(rect());
+    QLinearGradient bg(0.0, 1.0, 0.0, height() - 1.0);
+    QColor rim(255, 255, 255, 28);
 
     if (m_variant == Variant::Primary) {
         if (m_pressed) {
@@ -412,7 +409,7 @@ void GlassActionButton::paintEvent(QPaintEvent* event) {
             bg.setColorAt(0.0, QColor(34, 148, 255));
             bg.setColorAt(1.0, QColor(10, 122, 238));
         }
-        rim = QColor(255, 255, 255, 62);
+        rim = QColor(255, 255, 255, 58);
     } else if (m_variant == Variant::Danger) {
         if (m_pressed) {
             bg.setColorAt(0.0, QColor(224, 52, 44));
@@ -424,24 +421,15 @@ void GlassActionButton::paintEvent(QPaintEvent* event) {
             bg.setColorAt(0.0, QColor(255, 76, 66));
             bg.setColorAt(1.0, QColor(226, 52, 42));
         }
-        rim = QColor(255, 200, 196, 58);
+        rim = QColor(255, 200, 196, 54);
     } else {
         const int a = (m_pressed && enabled) ? 14 : ((m_hovered && enabled) ? 28 : 15);
         bg.setColorAt(0.0, QColor(255, 255, 255, a));
         bg.setColorAt(1.0, QColor(255, 255, 255, std::max(8, a - 4)));
-        rim = QColor(255, 255, 255, (m_hovered && enabled) ? 40 : 24);
+        rim = QColor(255, 255, 255, (m_hovered && enabled) ? 40 : 26);
     }
 
-    p.setBrush(bg);
-    p.setPen(QPen(rim, 0.75));
-    p.drawRoundedRect(r, m_radius, m_radius);
-
-    if (m_variant != Variant::Neutral) {
-        p.setPen(QPen(QColor(255, 255, 255, 58), 0.75));
-        p.drawLine(
-            QPointF(r.left() + m_radius * 0.7, r.top() + 0.8),
-            QPointF(r.right() - m_radius * 0.7, r.top() + 0.8));
-    }
+    theme::paintSmoothRoundedRect(p, r, m_radius, bg, rim, 1.0);
 
     QFont f = font();
     f.setFamily(theme::uiFontFamily());
@@ -506,15 +494,12 @@ void DotSizeButton::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const QRectF r = QRectF(rect()).adjusted(0.6, 0.6, -0.6, -0.6);
+    const QRectF r(rect());
     if (m_selected) {
-        p.setBrush(QColor(10, 132, 255, 58));
-        p.setPen(QPen(QColor(46, 156, 255, 220), 0.9));
-        p.drawRoundedRect(r, 5.0, 5.0);
+        theme::paintSmoothRoundedRect(p, r, 5.0, QColor(10, 132, 255, 62), QColor(46, 156, 255, 224), 1.0);
     } else if (m_hovered) {
-        p.setBrush(QColor(255, 255, 255, m_pressed ? 12 : 20));
-        p.setPen(QPen(QColor(255, 255, 255, 26), 0.75));
-        p.drawRoundedRect(r, 5.0, 5.0);
+        theme::paintSmoothRoundedRect(
+            p, r, 5.0, QColor(255, 255, 255, m_pressed ? 12 : 22), QColor(255, 255, 255, 28), 1.0);
     }
 
     const qreal d = std::min<qreal>(m_dotPx, std::min(width(), height()) - 8.0);
@@ -595,6 +580,116 @@ void ColorSwatchButton::paintEvent(QPaintEvent* event) {
     p.setBrush(m_color);
     p.setPen(QPen(
         isVeryDark ? QColor(255, 255, 255, 92) : QColor(0, 0, 0, 56),
-        0.75));
+        1.0));
     p.drawEllipse(center, dotRadius, dotRadius);
+}
+
+// ============================================================================
+// SmoothControlStyle — Antialiased zero-burr QPushButton rendering
+// ============================================================================
+
+SmoothControlStyle::SmoothControlStyle(QStyle* baseStyle) : QProxyStyle(baseStyle) {}
+
+QSize SmoothControlStyle::sizeFromContents(
+    ContentsType type,
+    const QStyleOption* option,
+    const QSize& size,
+    const QWidget* widget) const {
+    if (type == CT_PushButton && widget &&
+        !dynamic_cast<const GlassActionButton*>(widget) &&
+        !dynamic_cast<const DotSizeButton*>(widget) &&
+        !dynamic_cast<const ColorSwatchButton*>(widget)) {
+        const bool mini = widget->property("miniBtn").toBool();
+        const int padX = mini ? 10 : 15;
+        const int padY = mini ? 3 : 6;
+        const int minH = mini ? 24 : 32;
+        if (const auto* btn = qstyleoption_cast<const QStyleOptionButton*>(option)) {
+            QFont f = widget->font();
+            f.setFamily(theme::uiFontFamily());
+            f.setPixelSize(mini ? 12 : 13);
+            const QFontMetrics fm(f);
+            const int tw = fm.horizontalAdvance(btn->text);
+            const int iconW = btn->icon.isNull() ? 0 : (btn->iconSize.width() + 6);
+            return QSize(std::max(size.width(), tw + iconW + padX * 2),
+                         std::max({size.height(), fm.height() + padY * 2, minH}));
+        }
+    }
+    return QProxyStyle::sizeFromContents(type, option, size, widget);
+}
+
+void SmoothControlStyle::drawControl(
+    ControlElement element,
+    const QStyleOption* option,
+    QPainter* painter,
+    const QWidget* widget) const {
+    if ((element == CE_PushButtonBevel || element == CE_PushButtonLabel) && widget &&
+        !dynamic_cast<const GlassActionButton*>(widget) &&
+        !dynamic_cast<const DotSizeButton*>(widget) &&
+        !dynamic_cast<const ColorSwatchButton*>(widget)) {
+        const auto* btn = qstyleoption_cast<const QStyleOptionButton*>(option);
+        if (!btn) {
+            QProxyStyle::drawControl(element, option, painter, widget);
+            return;
+        }
+        if (element == CE_PushButtonBevel) {
+            const bool primary = (widget->objectName() == QLatin1String("PrimaryBtn"));
+            const bool mini = widget->property("miniBtn").toBool();
+            const bool enabled = (btn->state & State_Enabled) != 0;
+            const bool hovered = (btn->state & State_MouseOver) != 0;
+            const bool sunken = (btn->state & State_Sunken) != 0;
+            const bool checked = (btn->state & State_On) != 0;
+
+            const QRectF r(btn->rect);
+            QLinearGradient bg(0.0, 1.0, 0.0, r.height() - 1.0);
+            QColor rim;
+            if (!enabled) {
+                bg.setColorAt(0.0, QColor(255, 255, 255, 8));
+                bg.setColorAt(1.0, QColor(255, 255, 255, 6));
+                rim = QColor(255, 255, 255, 14);
+            } else if (primary) {
+                if (sunken) {
+                    bg.setColorAt(0.0, QColor(12, 114, 226));
+                    bg.setColorAt(1.0, QColor(8, 100, 206));
+                } else if (hovered) {
+                    bg.setColorAt(0.0, QColor(56, 162, 255));
+                    bg.setColorAt(1.0, QColor(22, 134, 248));
+                } else {
+                    bg.setColorAt(0.0, QColor(36, 148, 255));
+                    bg.setColorAt(1.0, QColor(10, 120, 236));
+                }
+                rim = QColor(255, 255, 255, 58);
+            } else if (checked) {
+                bg.setColorAt(0.0, QColor(20, 138, 255, hovered ? 128 : 104));
+                bg.setColorAt(1.0, QColor(10, 116, 232, hovered ? 118 : 96));
+                rim = QColor(110, 192, 255, 175);
+            } else {
+                const int topA = sunken ? 12 : (hovered ? 32 : 19);
+                const int botA = sunken ? 9 : (hovered ? 24 : 13);
+                bg.setColorAt(0.0, QColor(255, 255, 255, topA));
+                bg.setColorAt(1.0, QColor(255, 255, 255, botA));
+                rim = QColor(255, 255, 255, hovered ? 44 : 26);
+            }
+            theme::paintSmoothRoundedRect(*painter, r, mini ? 5.5 : 6.5, bg, rim, 1.0);
+            return;
+        }
+        // CE_PushButtonLabel
+        const bool primary = (widget->objectName() == QLatin1String("PrimaryBtn"));
+        const bool mini = widget->property("miniBtn").toBool();
+        const bool enabled = (btn->state & State_Enabled) != 0;
+        const bool checked = (btn->state & State_On) != 0;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setRenderHint(QPainter::TextAntialiasing, true);
+        QFont f = widget->font();
+        f.setFamily(theme::uiFontFamily());
+        f.setPixelSize(mini ? 12 : 13);
+        f.setWeight((primary || checked) ? QFont::DemiBold : QFont::Medium);
+        painter->setFont(f);
+        painter->setPen(!enabled ? QColor(126, 128, 138)
+                                 : ((primary || checked) ? QColor(255, 255, 255) : QColor(242, 243, 247)));
+        painter->drawText(btn->rect, Qt::AlignCenter, btn->text);
+        painter->restore();
+        return;
+    }
+    QProxyStyle::drawControl(element, option, painter, widget);
 }

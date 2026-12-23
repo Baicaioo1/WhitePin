@@ -4,6 +4,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 bool isMacPermissionFlowSupported() {
     return true;
@@ -17,7 +18,15 @@ PlatformPermissionStatus queryPlatformPermissions() {
 }
 
 bool requestScreenRecordingPermission() {
-    return CGRequestScreenCaptureAccess();
+    const bool granted = CGRequestScreenCaptureAccess();
+    // On macOS 14+, triggering ScreenCaptureKit forces tccd to register WhitePin in
+    // System Settings -> Privacy & Security -> Screen & System Audio Recording.
+    @autoreleasepool {
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                  onScreenWindowsOnly:YES
+                                                    completionHandler:^(SCShareableContent*, NSError*) {}];
+    }
+    return granted;
 }
 
 bool requestAccessibilityPermission() {
@@ -46,5 +55,14 @@ void openAccessibilityPrivacySettings() {
     @autoreleasepool {
         NSURL* url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
         [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+void revealAppBundleInFinder() {
+    @autoreleasepool {
+        NSURL* bundleUrl = [[NSBundle mainBundle] bundleURL];
+        if (bundleUrl) {
+            [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[bundleUrl]];
+        }
     }
 }

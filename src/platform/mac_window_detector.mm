@@ -430,6 +430,7 @@ struct UiaElementCache::Impl {
     bool hasPendingProbe = false;
     std::unordered_map<uintptr_t, std::vector<QRect>> cache;
     std::unordered_map<uintptr_t, QPoint> lastProbedPt;
+    std::unordered_map<uintptr_t, std::chrono::steady_clock::time_point> lastProbeTime;
     uint64_t generation = 1;
     bool stop = false;
     std::thread worker;
@@ -488,6 +489,7 @@ void UiaElementCache::reset() {
     m_impl->hasPendingProbe = false;
     m_impl->cache.clear();
     m_impl->lastProbedPt.clear();
+    m_impl->lastProbeTime.clear();
 }
 
 void UiaElementCache::requestForWindow(uintptr_t hwnd, std::function<void()> onReady) {
@@ -505,13 +507,19 @@ void UiaElementCache::requestAtPoint(uintptr_t hwnd, const QPoint& globalPhysPt,
     if (hwnd == 0) return;
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
+        const auto now = std::chrono::steady_clock::now();
         auto it = m_impl->lastProbedPt.find(hwnd);
-        if (it != m_impl->lastProbedPt.end() &&
-            (it->second - globalPhysPt).manhattanLength() < 4 &&
-            m_impl->cache.contains(hwnd)) {
+        auto tIt = m_impl->lastProbeTime.find(hwnd);
+        const bool tooClose = (it != m_impl->lastProbedPt.end()) &&
+                              ((it->second - globalPhysPt).manhattanLength() < 10) &&
+                              m_impl->cache.contains(hwnd);
+        const bool tooSoon = (tIt != m_impl->lastProbeTime.end()) &&
+                             (std::chrono::duration_cast<std::chrono::milliseconds>(now - tIt->second).count() < 45);
+        if (tooClose || tooSoon) {
             return;
         }
         m_impl->lastProbedPt[hwnd] = globalPhysPt;
+        m_impl->lastProbeTime[hwnd] = now;
         m_impl->pendingProbe = {hwnd, globalPhysPt, true, m_impl->generation, std::move(onReady)};
         m_impl->hasPendingProbe = true;
     }

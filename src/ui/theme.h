@@ -50,6 +50,36 @@ inline QString monoFontFamily() {
 #endif
 }
 
+inline void paintSmoothRoundedRect(
+    QPainter& p,
+    const QRectF& rect,
+    qreal radius,
+    const QBrush& fill,
+    const QColor& borderColor = QColor(),
+    qreal borderWidth = 1.0) {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    // Inset fill by 1.0px from widget edge so AA fringe never clips at boundaries.
+    const QRectF fillRect = rect.adjusted(1.0, 1.0, -1.0, -1.0);
+    if (fillRect.width() > 0.0 && fillRect.height() > 0.0) {
+        const qreal r = std::clamp<qreal>(radius, 1.0, std::min(fillRect.width(), fillRect.height()) * 0.5);
+        if (fill.style() != Qt::NoBrush) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawRoundedRect(fillRect, r, r);
+        }
+        if (borderColor.isValid() && borderColor.alpha() > 0 && borderWidth > 0.0) {
+            const qreal bw = std::max<qreal>(1.0, borderWidth);
+            const QRectF strokeRect = fillRect.adjusted(bw * 0.5, bw * 0.5, -bw * 0.5, -bw * 0.5);
+            const qreal rStroke = std::max<qreal>(1.0, r - bw * 0.5);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(borderColor, bw));
+            p.drawRoundedRect(strokeRect, rStroke, rStroke);
+        }
+    }
+    p.restore();
+}
+
 inline void paintMacGlassPanel(
     QPainter& p,
     const QRectF& rect,
@@ -63,9 +93,9 @@ inline void paintMacGlassPanel(
     const QRectF outer = rect.adjusted(0.5, 0.5, -0.5, -0.5);
     const qreal rOuter = std::max<qreal>(3.0, radius);
 
-    // Subtle dark outer hairline for crisp separation over white/light wallpapers
+    // Separate outer dark hairline for crisp separation over bright wallpapers
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(0, 0, 0, 96), 0.85));
+    p.setPen(QPen(QColor(0, 0, 0, 96), 1.0));
     p.drawRoundedRect(outer, rOuter, rOuter);
 
     const QRectF body = rect.adjusted(1.0, 1.0, -1.0, -1.0);
@@ -75,6 +105,7 @@ inline void paintMacGlassPanel(
     clip.addRoundedRect(body, rInner, rInner);
     p.save();
     p.setClipPath(clip);
+    p.setPen(Qt::NoPen);
 
     const bool hasBlur = blurredBackdrop && !blurredBackdrop->isNull() &&
                          backdropSrcRect.isValid() && !backdropSrcRect.isEmpty();
@@ -92,18 +123,12 @@ inline void paintMacGlassPanel(
         glaze.setColorAt(1.0, QColor(23, 23, 26, 244));
     }
     p.fillRect(body, glaze);
-
-    // Subtle neutral top specular hairline
-    p.setPen(QPen(QColor(255, 255, 255, 42), 0.8));
-    p.drawLine(
-        QPointF(body.left() + rInner * 0.7, body.top() + 0.65),
-        QPointF(body.right() - rInner * 0.7, body.top() + 0.65));
     p.restore();
 
-    // Crisp inner neutral rim
+    // Clean interior 1.0px neutral rim (no corner-colliding horizontal drawLine ears)
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(255, 255, 255, 28), 0.75));
-    p.drawRoundedRect(body.adjusted(0.25, 0.25, -0.25, -0.25), rInner, rInner);
+    p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
+    p.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), std::max<qreal>(2.0, rInner - 0.5), std::max<qreal>(2.0, rInner - 0.5));
 
     p.restore();
 }
@@ -230,7 +255,7 @@ inline QString darkDialogQss() {
                 stop:0 #17171B, stop:1 #141418);
             color: #F4F4F8;
             font-family: "-apple-system", "PingFang SC", "Helvetica Neue", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            font-size: 13px;
+            font-size: 14px;
         }
         QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QSlider, QAbstractButton,
         QKeySequenceEdit, QLineEdit, QPlainTextEdit, QListWidget, QTreeView, QListView {
@@ -264,9 +289,10 @@ inline QString darkDialogQss() {
         }
         QListWidget#MacSidebar::item, QListWidget#MacSubSidebar::item {
             color: #B4B6C2;
-            padding: 7px 11px;
+            padding: 8px 12px;
             border-radius: 7px;
             margin: 2px 0;
+            font-size: 13.5px;
             font-weight: 500;
             border: 1px solid transparent;
         }
@@ -286,8 +312,8 @@ inline QString darkDialogQss() {
             background: transparent;
         }
         QLabel#SectionHeader {
-            color: #96A5C0;
-            font-size: 11px;
+            color: #9A9CA8;
+            font-size: 12.5px;
             font-weight: 600;
             padding-left: 4px;
         }
@@ -307,18 +333,20 @@ inline QString darkDialogQss() {
             background-color: rgba(10, 13, 22, 168);
             color: #F5F8FF;
             border: 1px solid rgba(255, 255, 255, 26);
-            border-radius: 8px;
-            padding: 4px 10px;
-            min-height: 22px;
+            border-radius: 7px;
+            padding: 5px 10px;
+            font-size: 13.5px;
+            min-height: 24px;
             selection-background-color: #0A84FF;
         }
         QComboBox {
             background-color: rgba(14, 18, 28, 178);
             color: #F5F8FF;
             border: 1px solid rgba(255, 255, 255, 28);
-            border-radius: 8px;
-            padding: 4px 26px 4px 10px;
-            min-height: 22px;
+            border-radius: 7px;
+            padding: 5px 28px 5px 10px;
+            font-size: 13.5px;
+            min-height: 24px;
             selection-background-color: #0A84FF;
         }
         QComboBox:hover {
@@ -329,9 +357,10 @@ inline QString darkDialogQss() {
             background-color: rgba(14, 18, 28, 178);
             color: #F5F8FF;
             border: 1px solid rgba(255, 255, 255, 28);
-            border-radius: 8px;
-            padding: 3px 24px 3px 8px;
-            min-height: 22px;
+            border-radius: 7px;
+            padding: 4px 24px 4px 9px;
+            font-size: 13.5px;
+            min-height: 24px;
             selection-background-color: #0A84FF;
         }
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
@@ -420,11 +449,12 @@ inline QString darkDialogQss() {
             padding: 4px 8px;
         }
         QToolTip {
-            background-color: rgba(20, 25, 38, 240);
+            background-color: rgba(24, 24, 28, 244);
             color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 40);
+            border: 1px solid rgba(255, 255, 255, 34);
             border-radius: 7px;
-            padding: 5px 9px;
+            padding: 5px 10px;
+            font-size: 12.5px;
         }
         QSlider::groove:horizontal {
             height: 5px;
@@ -444,44 +474,8 @@ inline QString darkDialogQss() {
             border: 1px solid rgba(0, 0, 0, 52);
         }
         QPushButton {
-            background: rgba(255, 255, 255, 15);
-            color: #F4F4F8;
-            border: 1px solid rgba(255, 255, 255, 22);
-            border-radius: 6px;
-            padding: 5px 14px;
-            min-height: 20px;
-        }
-        QPushButton:hover {
-            background: rgba(255, 255, 255, 26);
-            border-color: rgba(255, 255, 255, 36);
-        }
-        QPushButton:pressed {
-            background: rgba(255, 255, 255, 10);
-        }
-        QPushButton:checked {
-            background: rgba(10, 132, 255, 96);
-            border-color: rgba(96, 184, 255, 170);
-            color: #FFFFFF;
-            font-weight: 600;
-        }
-        QPushButton#PrimaryBtn {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #2694FF, stop:1 #0A78EC);
-            border: 1px solid rgba(255, 255, 255, 58);
-            color: #FFFFFF;
-            font-weight: 600;
-        }
-        QPushButton#PrimaryBtn:hover {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #3CA2FF, stop:1 #1686F8);
-        }
-        QPushButton#PrimaryBtn:pressed {
-            background: #0868D8;
-        }
-        QPushButton:disabled {
-            background: rgba(255, 255, 255, 6);
-            color: #6B6D78;
-            border-color: rgba(255, 255, 255, 12);
+            outline: none;
+            font-size: 13.5px;
         }
         QScrollBar:vertical {
             background: transparent;
@@ -512,7 +506,7 @@ inline QString darkMenuQss() {
             padding: 4px;
             outline: none;
             font-family: "-apple-system", "PingFang SC", "Helvetica Neue", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            font-size: 13px;
+            font-size: 13.5px;
         }
         QMenu::item {
             padding: 6px 24px 6px 11px;

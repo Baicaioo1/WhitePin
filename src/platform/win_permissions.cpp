@@ -23,3 +23,5 @@ bool resetPlatformPermissions() {
 void openScreenRecordingPrivacySettings() {}
 
 void openAccessibilityPrivacySettings() {}
+
+void revealAppBundleInFinder() {}

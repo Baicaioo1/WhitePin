@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QRectF>
 #include <QSize>
@@ -14,7 +15,7 @@ struct GlassBackdropSource {
     const QWidget* owner = nullptr;
 };
 
-QImage blurBackdropImage(const QImage& source, int downscale = 4, int radius = 5);
+QImage blurBackdropImage(const QImage& source, int downscale = 6, int radius = 4);
 QRectF mapBackdropSourceRect(
     const QRectF& logicalRectInOwner,
     const QImage* blurred,
@@ -155,4 +156,20 @@ private:
     bool m_selected = false;
     bool m_hovered = false;
     bool m_pressed = false;
+};
+
+class SmoothControlStyle : public QProxyStyle {
+public:
+    explicit SmoothControlStyle(QStyle* baseStyle = nullptr);
+
+    void drawControl(
+        ControlElement element,
+        const QStyleOption* option,
+        QPainter* painter,
+        const QWidget* widget = nullptr) const override;
+    QSize sizeFromContents(
+        ContentsType type,
+        const QStyleOption* option,
+        const QSize& size,
+        const QWidget* widget = nullptr) const override;
 };

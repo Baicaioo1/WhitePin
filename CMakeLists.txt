@@ -4,7 +4,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(WhitePin VERSION 1.3.2 LANGUAGES CXX)
+project(WhitePin VERSION 1.3.3 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)

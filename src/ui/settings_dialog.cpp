@@ -39,8 +39,8 @@
 
 namespace {
 
-constexpr int kControlHeight = 30;
-constexpr int kRowMinHeight = 46;
+constexpr int kControlHeight = 34;
+constexpr int kRowMinHeight = 52;
 
 QKeySequenceEdit* makeHotkeyEdit(QWidget* parent) {
     auto* ed = new QKeySequenceEdit(parent);
@@ -63,12 +63,12 @@ QWidget* makeSettingRow(const QString& title, QWidget* control, QWidget* parent,
     row->setObjectName(QStringLiteral("SettingRow"));
     row->setMinimumHeight(minH);
     auto* lay = new QHBoxLayout(row);
-    lay->setContentsMargins(16, 7, 16, 7);
-    lay->setSpacing(12);
+    lay->setContentsMargins(18, 8, 18, 8);
+    lay->setSpacing(14);
     auto* lbl = new QLabel(title, row);
-    lbl->setFixedWidth(136);
+    lbl->setFixedWidth(156);
     lbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    lbl->setStyleSheet(QStringLiteral("color: #ECF2FC; font-size: 13px;"));
+    lbl->setStyleSheet(QStringLiteral("color: #ECF2FC; font-size: 14px;"));
     lay->addWidget(lbl);
     lay->addWidget(control, 1);
     return row;
@@ -96,14 +96,14 @@ QWidget* makeSwitchWrap(MacSwitch* sw, QWidget* parent) {
 
 QLabel* makePageTitle(const QString& text, QWidget* parent) {
     auto* lbl = new QLabel(text, parent);
-    lbl->setMinimumHeight(26);
-    lbl->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 16px; font-weight: 700; padding-bottom: 2px;"));
+    lbl->setMinimumHeight(30);
+    lbl->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 19px; font-weight: 700; padding-bottom: 2px;"));
     return lbl;
 }
 
 QLabel* makeHintLabel(const QString& text, QWidget* parent) {
     auto* lbl = new QLabel(text, parent);
-    lbl->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11.5px; padding: 2px 4px 4px 4px;"));
+    lbl->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12.5px; padding: 2px 4px 4px 4px;"));
     lbl->setWordWrap(true);
     lbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     return lbl;
@@ -149,8 +149,8 @@ SettingsDialog::SettingsDialog(
     : QDialog(parent), m_translateService(translateService) {
     setWindowTitle(QStringLiteral("WhitePin 偏好设置"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(860, 656);
-    setMinimumSize(780, 560);
+    resize(960, 720);
+    setMinimumSize(860, 620);
     setStyleSheet(theme::darkDialogQss());
 
     auto* outer = new QVBoxLayout(this);
@@ -162,27 +162,27 @@ SettingsDialog::SettingsDialog(
     // =========================================================================
     auto* topBar = new QFrame(this);
     topBar->setObjectName(QStringLiteral("SettingsTopBar"));
-    topBar->setFixedHeight(58);
+    topBar->setFixedHeight(66);
     auto* topLay = new QHBoxLayout(topBar);
-    topLay->setContentsMargins(18, 8, 18, 8);
-    topLay->setSpacing(16);
+    topLay->setContentsMargins(20, 10, 20, 10);
+    topLay->setSpacing(18);
 
     auto* brandRow = new QHBoxLayout();
     brandRow->setContentsMargins(0, 0, 0, 0);
-    brandRow->setSpacing(9);
+    brandRow->setSpacing(10);
     auto* iconLbl = new QLabel(topBar);
-    iconLbl->setFixedSize(28, 28);
+    iconLbl->setFixedSize(32, 32);
     const QPixmap appPm(QStringLiteral(":/app_icon.png"));
     if (!appPm.isNull()) {
-        iconLbl->setPixmap(appPm.scaled(28, 28, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        iconLbl->setPixmap(appPm.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
     auto* brandTextCol = new QVBoxLayout();
     brandTextCol->setContentsMargins(0, 0, 0, 0);
     brandTextCol->setSpacing(0);
     auto* brandTitle = new QLabel(QStringLiteral("WhitePin"), topBar);
-    brandTitle->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 14px; font-weight: 700;"));
+    brandTitle->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 15px; font-weight: 700;"));
     auto* brandSub = new QLabel(QStringLiteral("偏好设置"), topBar);
-    brandSub->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11px;"));
+    brandSub->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12px;"));
     brandTextCol->addWidget(brandTitle);
     brandTextCol->addWidget(brandSub);
     brandRow->addWidget(iconLbl);
@@ -192,10 +192,10 @@ SettingsDialog::SettingsDialog(
 
     m_topCategoryBar = new LiquidSegmentedBar(topBar);
     m_topCategoryBar->setObjectName(QStringLiteral("MajorCategoryBar"));
-    m_topCategoryBar->addTab(makeIcon(IconId::Settings, Qt::white, 14), QStringLiteral("常规设置"), 0);
-    m_topCategoryBar->addTab(makeIcon(IconId::Translate, Qt::white, 14), QStringLiteral("翻译引擎"), 1);
-    m_topCategoryBar->addTab(makeIcon(IconId::Record, Qt::white, 14), QStringLiteral("录屏与保存"), 2);
-    m_topCategoryBar->addTab(makeIcon(IconId::Update, Qt::white, 14), QStringLiteral("软件更新"), 3);
+    m_topCategoryBar->addTab(makeIcon(IconId::Settings, Qt::white, 15), QStringLiteral("常规设置"), 0);
+    m_topCategoryBar->addTab(makeIcon(IconId::Translate, Qt::white, 15), QStringLiteral("翻译引擎"), 1);
+    m_topCategoryBar->addTab(makeIcon(IconId::Record, Qt::white, 15), QStringLiteral("录屏与保存"), 2);
+    m_topCategoryBar->addTab(makeIcon(IconId::Update, Qt::white, 15), QStringLiteral("软件更新"), 3);
     topLay->addWidget(m_topCategoryBar);
     topLay->addStretch(1);
 
@@ -210,21 +210,21 @@ SettingsDialog::SettingsDialog(
 
     auto* sidebarHost = new QWidget(this);
     sidebarHost->setObjectName(QStringLiteral("SidebarHost"));
-    sidebarHost->setFixedWidth(172);
+    sidebarHost->setFixedWidth(198);
     auto* sideLay = new QVBoxLayout(sidebarHost);
-    sideLay->setContentsMargins(0, 14, 0, 12);
-    sideLay->setSpacing(6);
+    sideLay->setContentsMargins(0, 16, 0, 14);
+    sideLay->setSpacing(8);
 
     m_subGroupTitle = new QLabel(QStringLiteral("常规设置"), sidebarHost);
     m_subGroupTitle->setStyleSheet(QStringLiteral(
-        "color: #8F9EB8; font-size: 11px; font-weight: 700; padding: 0 18px 2px 18px;"));
+        "color: #9A9CA8; font-size: 12.5px; font-weight: 700; padding: 0 20px 2px 20px;"));
     sideLay->addWidget(m_subGroupTitle);
 
     m_subSidebar = new QListWidget(sidebarHost);
     m_subSidebar->setObjectName(QStringLiteral("MacSubSidebar"));
     m_subSidebar->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_subSidebar->setIconSize(QSize(15, 15));
-    m_subSidebar->setSpacing(2);
+    m_subSidebar->setIconSize(QSize(16, 16));
+    m_subSidebar->setSpacing(3);
     sideLay->addWidget(m_subSidebar, 1);
 
     auto* rightPane = new QWidget(this);
@@ -266,7 +266,7 @@ SettingsDialog::SettingsDialog(
             hl->setSpacing(6);
             hl->addWidget(ed, 1);
             auto* clr = new QPushButton(QStringLiteral("清除"), w);
-            clr->setFixedSize(60, kControlHeight);
+            clr->setFixedSize(68, kControlHeight);
             connect(clr, &QPushButton::clicked, ed, &QKeySequenceEdit::clear);
             hl->addWidget(clr);
             return w;
@@ -472,7 +472,7 @@ SettingsDialog::SettingsDialog(
         m_transKeyEdit->setPlaceholderText(QStringLiteral("填入 API Key（Ollama / DeepLX 可留空）"));
         m_transKeyShowBtn = new QPushButton(QStringLiteral("显示"), keyWrap);
         m_transKeyShowBtn->setCheckable(true);
-        m_transKeyShowBtn->setFixedSize(60, kControlHeight);
+        m_transKeyShowBtn->setFixedSize(68, kControlHeight);
         connect(m_transKeyShowBtn, &QPushButton::toggled, this, [this](bool show) {
             m_transKeyEdit->setEchoMode(show ? QLineEdit::Normal : QLineEdit::Password);
             m_transKeyShowBtn->setText(show ? QStringLiteral("隐藏") : QStringLiteral("显示"));
@@ -496,7 +496,7 @@ SettingsDialog::SettingsDialog(
         m_transCustomModelEdit->setVisible(false);
         m_transCustomModelBtn = new QPushButton(QStringLiteral("自定义"), modelWrap);
         m_transCustomModelBtn->setCheckable(true);
-        m_transCustomModelBtn->setFixedSize(64, kControlHeight);
+        m_transCustomModelBtn->setFixedSize(72, kControlHeight);
         connect(m_transCustomModelBtn, &QPushButton::toggled, this, [this](bool custom) {
             if (custom && m_transCustomModelEdit->text().trimmed().isEmpty()) {
                 m_transCustomModelEdit->setText(m_transModelCombo->currentText().trimmed());
@@ -539,7 +539,7 @@ SettingsDialog::SettingsDialog(
         testBtn->setFixedHeight(kControlHeight);
         connect(testBtn, &QPushButton::clicked, this, &SettingsDialog::testTranslationConnection);
         m_transTestStatus = new QLabel(QStringLiteral("点击按钮可立即发送 \"Hello WhitePin\" 验证当前配置"), page);
-        m_transTestStatus->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11.5px;"));
+        m_transTestStatus->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12.5px;"));
         m_transTestStatus->setWordWrap(true);
         testRow->addWidget(testBtn);
         testRow->addWidget(m_transTestStatus, 1);
@@ -619,12 +619,9 @@ SettingsDialog::SettingsDialog(
 
         auto makeMiniBtn = [](const QString& txt, QWidget* p) {
             auto* b = new QPushButton(txt, p);
-            b->setFixedHeight(22);
+            b->setProperty("miniBtn", true);
+            b->setFixedHeight(26);
             b->setCursor(Qt::PointingHandCursor);
-            b->setStyleSheet(QStringLiteral(
-                "QPushButton { background: rgba(255,255,255,16); color: #DCE6F8; border: 1px solid rgba(255,255,255,26); "
-                "border-radius: 6px; padding: 1px 8px; font-size: 11px; min-height: 0px; }"
-                "QPushButton:hover { background: rgba(255,255,255,28); }"));
             return b;
         };
 
@@ -636,7 +633,7 @@ SettingsDialog::SettingsDialog(
         ebTop->setContentsMargins(0, 0, 0, 0);
         ebTop->setSpacing(6);
         auto* ebHint = new QLabel(QStringLiteral("深度合并进官方请求体（如 thinkingConfig）"), extraBodyWrap);
-        ebHint->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11px;"));
+        ebHint->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12px;"));
         auto* ebFillBtn = makeMiniBtn(QStringLiteral("填入示例"), extraBodyWrap);
         auto* ebClearBtn = makeMiniBtn(QStringLiteral("清空"), extraBodyWrap);
         connect(ebFillBtn, &QPushButton::clicked, this, [this]() {
@@ -651,8 +648,8 @@ SettingsDialog::SettingsDialog(
         ebTop->addWidget(ebFillBtn);
         ebTop->addWidget(ebClearBtn);
         m_transExtraBodyEdit = new QPlainTextEdit(extraBodyWrap);
-        m_transExtraBodyEdit->setFixedHeight(88);
-        m_transExtraBodyEdit->setStyleSheet(QStringLiteral("font-family: Consolas, \"Courier New\", monospace; font-size: 12px;"));
+        m_transExtraBodyEdit->setFixedHeight(92);
+        m_transExtraBodyEdit->setStyleSheet(QStringLiteral("font-family: Consolas, Menlo, \"Courier New\", monospace; font-size: 13px;"));
         extraBodyLay->addLayout(ebTop);
         extraBodyLay->addWidget(m_transExtraBodyEdit);
 
@@ -664,7 +661,7 @@ SettingsDialog::SettingsDialog(
         sysTop->setContentsMargins(0, 0, 0, 0);
         sysTop->setSpacing(6);
         auto* sysHint = new QLabel(QStringLiteral("变量：{{to}} / {{target_name}} / {{target}}"), sysWrap);
-        sysHint->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11px;"));
+        sysHint->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12px;"));
         auto* sysResetBtn = makeMiniBtn(QStringLiteral("恢复角色默认"), sysWrap);
         connect(sysResetBtn, &QPushButton::clicked, this, [this]() {
             const QString presetId = m_transPromptCombo->currentData().toString();
@@ -673,7 +670,7 @@ SettingsDialog::SettingsDialog(
         sysTop->addWidget(sysHint, 1);
         sysTop->addWidget(sysResetBtn);
         m_transSystemPromptEdit = new QPlainTextEdit(sysWrap);
-        m_transSystemPromptEdit->setFixedHeight(98);
+        m_transSystemPromptEdit->setFixedHeight(102);
         sysLay->addLayout(sysTop);
         sysLay->addWidget(m_transSystemPromptEdit);
 
@@ -685,7 +682,7 @@ SettingsDialog::SettingsDialog(
         usrTop->setContentsMargins(0, 0, 0, 0);
         usrTop->setSpacing(6);
         auto* usrHint = new QLabel(QStringLiteral("变量：{{to}} 与 {{text}}"), usrWrap);
-        usrHint->setStyleSheet(QStringLiteral("color: #93A2BC; font-size: 11px;"));
+        usrHint->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12px;"));
         auto* usrResetBtn = makeMiniBtn(QStringLiteral("恢复默认"), usrWrap);
         connect(usrResetBtn, &QPushButton::clicked, this, [this]() {
             m_transUserPromptEdit->setPlainText(translator_util::defaultUserPromptTemplate());
@@ -693,13 +690,13 @@ SettingsDialog::SettingsDialog(
         usrTop->addWidget(usrHint, 1);
         usrTop->addWidget(usrResetBtn);
         m_transUserPromptEdit = new QPlainTextEdit(usrWrap);
-        m_transUserPromptEdit->setFixedHeight(64);
+        m_transUserPromptEdit->setFixedHeight(68);
         usrLay->addLayout(usrTop);
         usrLay->addWidget(m_transUserPromptEdit);
 
         m_transExtraHeadersEdit = new QPlainTextEdit(aiCard);
-        m_transExtraHeadersEdit->setFixedHeight(56);
-        m_transExtraHeadersEdit->setStyleSheet(QStringLiteral("font-family: Consolas, \"Courier New\", monospace; font-size: 12px;"));
+        m_transExtraHeadersEdit->setFixedHeight(60);
+        m_transExtraHeadersEdit->setStyleSheet(QStringLiteral("font-family: Consolas, Menlo, \"Courier New\", monospace; font-size: 13px;"));
 
         aiLay->addWidget(makeSettingRow(QStringLiteral("AI 专家角色"), m_transPromptCombo, aiCard));
         aiLay->addWidget(makeHairline(aiCard));
@@ -715,13 +712,13 @@ SettingsDialog::SettingsDialog(
         aiLay->addWidget(makeHairline(aiCard));
         aiLay->addWidget(makeSettingRow(QStringLiteral("每秒最大请求数"), m_transMaxRpsSpin, aiCard));
         aiLay->addWidget(makeHairline(aiCard));
-        aiLay->addWidget(makeSettingRow(QStringLiteral("请求体 Extra Body"), extraBodyWrap, aiCard, 134));
+        aiLay->addWidget(makeSettingRow(QStringLiteral("请求体 Extra Body"), extraBodyWrap, aiCard, 140));
         aiLay->addWidget(makeHairline(aiCard));
-        aiLay->addWidget(makeSettingRow(QStringLiteral("系统提示词"), sysWrap, aiCard, 144));
+        aiLay->addWidget(makeSettingRow(QStringLiteral("系统提示词"), sysWrap, aiCard, 152));
         aiLay->addWidget(makeHairline(aiCard));
-        aiLay->addWidget(makeSettingRow(QStringLiteral("用户提示词"), usrWrap, aiCard, 108));
+        aiLay->addWidget(makeSettingRow(QStringLiteral("用户提示词"), usrWrap, aiCard, 116));
         aiLay->addWidget(makeHairline(aiCard));
-        aiLay->addWidget(makeSettingRow(QStringLiteral("自定义请求头"), m_transExtraHeadersEdit, aiCard, 74));
+        aiLay->addWidget(makeSettingRow(QStringLiteral("自定义请求头"), m_transExtraHeadersEdit, aiCard, 82));
         lay->addWidget(aiCard);
         lay->addStretch(1);
         m_stack->addWidget(wrapScrollPage(page));
@@ -1083,8 +1080,8 @@ void SettingsDialog::rebuildSubSidebarForMajor(int majorIdx, int preferredSub) {
     m_subSidebar->clear();
     const auto& subs = m_categoryTree[majorIdx];
     for (const SubItemDef& def : subs) {
-        auto* item = new QListWidgetItem(makeIcon(static_cast<IconId>(def.iconId), QColor(225, 236, 255), 15), def.label);
-        item->setSizeHint(QSize(152, 36));
+        auto* item = new QListWidgetItem(makeIcon(static_cast<IconId>(def.iconId), QColor(232, 234, 242), 16), def.label);
+        item->setSizeHint(QSize(176, 40));
         m_subSidebar->addItem(item);
     }
     const int target = std::clamp(preferredSub, 0, std::max(0, static_cast<int>(subs.size()) - 1));

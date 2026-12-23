@@ -27,6 +27,7 @@
 #include "platform/win_capture.h"
 #include "platform/win_window_detector.h"
 #include "platform/win_window_style.h"
+#include "ui/glass_controls.h"
 #include "ui/theme.h"
 
 namespace {
@@ -145,15 +146,15 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
     if (auto* st = QStyleFactory::create(QStringLiteral("Fusion"))) {
-        app.setStyle(st);
+        app.setStyle(new SmoothControlStyle(st));
     }
     theme::applyDarkFusionPalette(app);
     QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
     QApplication::setEffectEnabled(Qt::UI_AnimateMenu, false);
 #ifdef Q_OS_MACOS
-    app.setFont(QFont(QStringLiteral("PingFang SC"), 12));
+    app.setFont(QFont(QStringLiteral("PingFang SC"), 13));
 #else
-    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 9));
+    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
 #endif
     app.setApplicationName(QStringLiteral("WhitePin"));
     app.setOrganizationName(QStringLiteral("WhitePin"));

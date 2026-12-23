@@ -180,6 +180,7 @@ void CaptureController::startCapture(
     for (size_t i = 0; i < m_overlays.size(); ++i) {
         CaptureOverlay* ov = m_overlays[i];
         revealCaptureOverlayWindow(ov, desktop.monitors[i].logicalRect, ov == focusOverlay);
+        ov->syncOriginOffset();
     }
 }
 
@@ -210,6 +211,7 @@ void CaptureController::handleSaveRequested(CaptureOverlay* caller, const QImage
         for (CaptureOverlay* ov : m_overlays) {
             if (!ov) continue;
             revealCaptureOverlayWindow(ov, ov->monitorLogicalRect(), ov == callerGuard);
+            ov->syncOriginOffset();
         }
         return;
     }

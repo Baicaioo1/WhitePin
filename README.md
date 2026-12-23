@@ -10,9 +10,9 @@
 
 <!-- AUTO:BADGES:START -->
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.2"><img src="https://img.shields.io/badge/release-v1.3.2-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.3.2" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.3"><img src="https://img.shields.io/badge/release-v1.3.3-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.3.3" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2014%2B-64748B?style=flat-square&labelColor=0F172A" alt="Platform" />
-  <img src="https://img.shields.io/badge/core-1.27%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
+  <img src="https://img.shields.io/badge/core-1.28%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
   <img src="https://img.shields.io/badge/tests-29%2F29%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>
@@ -38,13 +38,23 @@
 <!-- AUTO:KPI:START -->
 | 核心体积 | 运行时依赖 | 翻译引擎 | 自动化测试 |
 | :---: | :---: | :---: | :---: |
-| **1.27 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 重型框架**<br><sub>无 Electron / WebEngine / Qml / Svg</sub> | **16 家接口**<br><sub>含免费 Google · Gemini · 原位译</sub> | **29 / 29 PASS**<br><sub>桌面与 offscreen 双模式门禁</sub> |
+| **1.28 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 重型框架**<br><sub>无 Electron / WebEngine / Qml / Svg</sub> | **16 家接口**<br><sub>含免费 Google · Gemini · 原位译</sub> | **29 / 29 PASS**<br><sub>桌面与 offscreen 双模式门禁</sub> |
 <!-- AUTO:KPI:END -->
 
 ---
 
 <!-- AUTO:WHATS_NEW:START -->
-### 最新更新 · `v1.3.2` （2026-12-24）
+### 最新更新 · `v1.3.3` （2026-12-24）
+
+- **修复 macOS 重置权限后系统设置页未自动出现 WhitePin**：`requestScreenRecordingPermission()` 在调用 `CGRequestScreenCaptureAccess()` 时同步触发 `ScreenCaptureKit`（`SCShareableContent`）强制 `tccd` 入表（适配 macOS 14+）；点击「重置旧授权记录」后延时 `250ms` 重新请求屏幕录制与辅助功能权限、`650ms` 打开设置页，并新增「定位应用」按钮一键在访达中选中 `WhitePin.app`。
+- **大幅提升 macOS / Windows 截图启动与交互流畅度**：背景模糊优化为 `6× Fast` 下采样（4K/5K 启动耗时大幅下降）；`CaptureOverlay` 预渲染 `m_snapPixmap` 与 `m_dimmedPixmap` 缓存消除每帧全屏 `QImage` 上传与 `QPainterPath::subtracted()` 差集计算；缓存 `monitorOriginOffset()` 消除高频 `CGDisplayBounds` IPC 并去重 `HoverMove` / `MouseMove`；放大镜改用单次近邻贴图绘制；macOS `UiaElementCache` 增加 `10px / 45ms` 节流。
+- **放大双端设置界面 UI 与字号**：偏好设置放大至 `960×720`（顶栏 `66px`、侧栏 `198px`、控件高 `34px`、行高 `52px`、正文 `14px`、页面标题 `19px`），更新弹窗（`540×560`）与权限引导（`560×450`）同步放大提升可读性；应用基础字号提升至 Windows `10pt` / macOS `13pt`。
+- **彻底消除双端按钮边缘毛刺**：`theme.h` 新增分离式抗锯齿圆角原语 `paintSmoothRoundedRect()`（外留 `1.0px` 防裁切、填充与内缩 `1.0px` 描边彻底分离），新增全局 `SmoothControlStyle`（接管设置页、更新弹窗等全部 `QPushButton`），同步重构 `GlassToolButton`、`GlassActionButton`、`DotSizeButton`、`MacSwitch` 与 `LiquidSegmentedBar`，去除小数描边与角部水平高光叠线。
+
+<details>
+<summary>查看近期历史版本变更（来自 CHANGELOG.md）</summary>
+
+#### v1.3.2 (2026-12-24)
 
 - **修复应用内热更新授权后卡死不退出（双端严重问题）**：`UpdateDialog::closeEvent` 在 `Mode::Installing` 态拦截了 `QApplication::quit()` 触发的 `closeAllWindows()`，导致旧进程永远停留在“已获得授权，正在自动替换安装并重启 WhitePin...”。现新增受控退出方法 `prepareForAppExit()`，保留用户误触拦截的同时允许程序更新/重启/退出直接放行，并统一改用 `QApplication::exit(0)` 可靠终止事件循环。
 - **修复 macOS 更新后多出一个 WhitePin（双端严重问题）**：
@@ -52,9 +62,6 @@
   - `update_installer_mac.mm` 管理员热更新改用统一解包校验 + 原子替换当前 `.app`（不再调用 `installer -pkg`），使用 `nohup` 独立后台运行并记录日志至 `last_update.log`，先等待并清理残留 `WhitePin` 进程后再去掉 `open -n` 单实例拉起；`mac_window_style.mm` 权限重启同样去掉 `-n`。
   - `single_instance_mac.cpp` 将锁文件路径固定为 `/tmp/WhitePin_<UID>_*.lock`（不再依赖跨会话不一致的 `$TMPDIR`）并写入当前 PID。
 - **加固 Windows 热更新退出兜底**：`update_installer_win.cpp` 的 Setup 与便携版替换脚本在等待旧进程 `12s` 后自动 `Stop-Process -Force` 清理残留旧进程再进行覆盖替换。
-
-<details>
-<summary>查看近期历史版本变更（来自 CHANGELOG.md）</summary>
 
 #### v1.3.1 (2026-12-24)
 
@@ -76,16 +83,6 @@
 - **三大录屏模式**：托盘菜单与录屏覆盖层均新增「框选区域 / App 窗口 / 全局全屏」三模式切换；macOS 端升级 `ScreenCaptureKit SCStream` 原生硬件流水线（App 窗口模式支持被遮挡时独立录制），Windows 端新增独立高精度定时采集线程与窗口边框实时跟随/关闭自动保存。
 - **稳定性与防崩溃全面加固**：修复 `OcrService` / `TranslateService` / `UpdateService` 退出标志数据竞争、修复 macOS `mac_http.mm` 下载超时/取消时的悬垂回调生命周期、为 `CaptureController` 保存弹窗加防重入锁、优化 `SingleInstanceGuard` 重启互斥等待并清理隐藏弹窗轮询定时器。
 
-#### v1.2.1 (2026-12-23)
-
-- **修复 macOS 截图画面异常位移与点击位置跳动**：
-  - 将 macOS 截图遮罩由 `Qt::Tool` 面板切换为纯无边框 `Qt::Window`，在显示前后强制按 Cocoa 坐标同步至 `NSScreenSaverWindowLevel` 全屏帧并禁用系统背景拖拽，彻底消除菜单栏/刘海钳位造成的 25–38pt 偏移。
-  - 为 `CaptureOverlay` 增加坐标原点偏移不变性与分轴比例换算，并将 `mac_coords.h` / `mac_capture.mm` 与 `NSScreen.backingScaleFactor` 及 ScreenCaptureKit 源区域对齐。
-- **修复双端贴图与翻译弹窗点击抖动及边界问题**：
-  - 为 `PinWindow` 与 `TranslatePopup` 补齐 `3px` 拖拽死区、左键状态守护与失焦/隐藏清理，阻止 OCR 加载或标注选择态点击穿透误拖贴图。
-  - 修复 `PinManager` 将左上角 `(0, 0)` 坐标误判为空导致贴图跳回屏幕中心的问题，并按高分屏比例调整点击选窗防抖阈值。
-- **优化应用图标构图比例**：放大底部磨砂截图卡片（新增太阳与双峰极简画面），缩小纯白图钉移至右上角，继续保持与 `WhiteDesk` 统一的 `92.2%` 蓝底渐变圆角底板。
-
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 </details>
 <!-- AUTO:WHATS_NEW:END -->
@@ -99,10 +96,10 @@
 <!-- AUTO:DOWNLOADS:START -->
 | 平台 | 推荐版本 | 体积 | 直接下载（自动同步至最新正式版） |
 | :--- | :--- | :---: | :--- |
-| **Windows 10/11 (x64)** | 安装向导版（推荐） | `9.58 MB` | [<img src="https://img.shields.io/badge/Setup-v1.3.2-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.2/WhitePin-v1.3.2-win64-Setup.exe) |
-| **Windows 10/11 (x64)** | 免安装便携版 | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.3.2-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.2/WhitePin-v1.3.2-win64-portable.zip) |
-| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | `30.1 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.2/WhitePin-v1.3.2-macos.dmg) |
-| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | `26.7 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.2/WhitePin-v1.3.2-macos.pkg) |
+| **Windows 10/11 (x64)** | 安装向导版（推荐） | _待上传_ | [<img src="https://img.shields.io/badge/Setup-v1.3.3-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.3/WhitePin-v1.3.3-win64-Setup.exe) |
+| **Windows 10/11 (x64)** | 免安装便携版 | _待上传_ | [<img src="https://img.shields.io/badge/Portable-v1.3.3-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.3/WhitePin-v1.3.3-win64-portable.zip) |
+| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | _待上传_ | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.3/WhitePin-v1.3.3-macos.dmg) |
+| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | _待上传_ | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.3/WhitePin-v1.3.3-macos.pkg) |
 <!-- AUTO:DOWNLOADS:END -->
 
 > [!TIP]
@@ -228,22 +225,22 @@
 <!-- AUTO:BUILD_CMD:START -->
 #### macOS（Mac mini 一键编译、测试、安装并上传）
 ```bash
-./macos/upload_release.sh v1.3.2
+./macos/upload_release.sh v1.3.3
 # 仅本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
-产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.2-macos.dmg`、`dist/WhitePin-v1.3.2-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.3-macos.dmg`、`dist/WhitePin-v1.3.3-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 #### Windows（VS 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
-产物：`dist/WhitePin`、`dist/WhitePin-v1.3.2-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.2-win64-Setup.exe`）。
+产物：`dist/WhitePin`、`dist/WhitePin-v1.3.3-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.3-win64-Setup.exe`）。
 
 #### 发版与 README 自动同步
 ```bash
-git tag -a v1.3.2 -m "WhitePin v1.3.2"
-git push origin v1.3.2
+git tag -a v1.3.3 -m "WhitePin v1.3.3"
+git push origin v1.3.3
 # 本地预览/校验同步结果：
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check

@@ -41,21 +41,21 @@ void applyStatusPillStyle(QLabel* lbl, bool granted) {
 MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral("WhitePin 系统权限授权"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(520, 420);
-    setMinimumSize(480, 390);
+    resize(560, 450);
+    setMinimumSize(520, 420);
     setStyleSheet(theme::darkDialogQss());
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(20, 18, 20, 16);
-    root->setSpacing(12);
+    root->setContentsMargins(22, 20, 22, 18);
+    root->setSpacing(14);
 
     auto* title = new QLabel(QStringLiteral("macOS 系统权限引导"), this);
-    title->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 16px; font-weight: 700;"));
+    title->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 18px; font-weight: 700;"));
     auto* sub = new QLabel(
         QStringLiteral("为保证截图采集、4×4px 窗口元素吸附与滚动长截图正常工作，请在系统设置中授权以下权限："),
         this);
     sub->setWordWrap(true);
-    sub->setStyleSheet(QStringLiteral("color: #9AA2B2; font-size: 12px;"));
+    sub->setStyleSheet(QStringLiteral("color: #A4AABB; font-size: 13px;"));
     root->addWidget(title);
     root->addWidget(sub);
 
@@ -83,7 +83,7 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
         top->setContentsMargins(0, 0, 0, 0);
         top->setSpacing(8);
         auto* nameLbl = new QLabel(permName, row);
-        nameLbl->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 13px; font-weight: 600;"));
+        nameLbl->setStyleSheet(QStringLiteral("color: #F5F7FC; font-size: 14px; font-weight: 600;"));
         auto* statusLbl = new QLabel(row);
         *statusOut = statusLbl;
         top->addWidget(nameLbl);
@@ -92,7 +92,7 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
 
         auto* descLbl = new QLabel(desc, row);
         descLbl->setWordWrap(true);
-        descLbl->setStyleSheet(QStringLiteral("color: #8F98AD; font-size: 11px;"));
+        descLbl->setStyleSheet(QStringLiteral("color: #9EA4B4; font-size: 12.5px;"));
         textCol->addLayout(top);
         textCol->addWidget(descLbl);
 
@@ -138,10 +138,10 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     root->addWidget(card);
 
     m_tipLabel = new QLabel(
-        QStringLiteral("提示：若系统设置中 WhitePin 开关已打开但此处仍显示“未授权”，是因为更新后旧签名记录失效；点击下方「重置旧授权记录」一键清除旧条目，重新勾选并重启应用即可。"),
+        QStringLiteral("提示：若系统设置中 WhitePin 开关已打开但此处仍显示“未授权”，点击「重置旧授权记录」会清除旧条目并重新向系统注册；若列表中仍未自动出现，请点「定位应用」后在系统设置点“+”添加。"),
         this);
     m_tipLabel->setWordWrap(true);
-    m_tipLabel->setStyleSheet(QStringLiteral("color: #9A9AA6; font-size: 11px; padding: 0 2px; line-height: 1.45;"));
+    m_tipLabel->setStyleSheet(QStringLiteral("color: #A2A4B2; font-size: 12.5px; padding: 0 2px; line-height: 1.45;"));
     root->addWidget(m_tipLabel);
     root->addStretch(1);
 
@@ -150,19 +150,26 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     m_resetBtn = new QPushButton(QStringLiteral("重置旧授权记录"), this);
     connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
         const bool ok = resetPlatformPermissions();
-        if (ok) {
-            requestScreenRecordingPermission();
-            openScreenRecordingPrivacySettings();
-            if (m_tipLabel) {
-                m_tipLabel->setText(QStringLiteral("已清除旧授权记录：请在系统设置中重新勾选 WhitePin，再点击“重启应用使权限生效”。"));
-                m_tipLabel->setStyleSheet(QStringLiteral("color: #4CC2FF; font-size: 11px; padding: 0 2px;"));
-            }
-        } else if (m_tipLabel) {
-            m_tipLabel->setText(QStringLiteral("重置未完全成功，请手动在系统设置中用“−”移除旧 WhitePin 后重新添加。"));
-            m_tipLabel->setStyleSheet(QStringLiteral("color: #FFB340; font-size: 11px; padding: 0 2px;"));
+        if (m_tipLabel) {
+            m_tipLabel->setText(ok
+                ? QStringLiteral("已清除旧记录，正在重新请求系统注册权限…若列表未出现，请点「定位应用」后在系统设置点击“+”添加 WhitePin。")
+                : QStringLiteral("重置未完全成功，请点「定位应用」并在系统设置中用“−”移除旧条目后重新点击“+”添加。"));
+            m_tipLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 12.5px; padding: 0 2px;")
+                                          .arg(ok ? QStringLiteral("#4CC2FF") : QStringLiteral("#FFB340")));
         }
-        refreshStatus();
+        // Delay slightly so macOS tccd flushes the reset before re-registering via ScreenCaptureKit/AX.
+        QTimer::singleShot(250, this, [this]() {
+            requestScreenRecordingPermission();
+            requestAccessibilityPermission();
+            refreshStatus();
+        });
+        QTimer::singleShot(650, this, [this]() {
+            openScreenRecordingPrivacySettings();
+            refreshStatus();
+        });
     });
+    auto* locateBtn = new QPushButton(QStringLiteral("定位应用"), this);
+    connect(locateBtn, &QPushButton::clicked, this, []() { revealAppBundleInFinder(); });
     auto* refreshBtn = new QPushButton(QStringLiteral("刷新状态"), this);
     connect(refreshBtn, &QPushButton::clicked, this, &MacPermissionDialog::refreshStatus);
     auto* relaunchBtn = new QPushButton(QStringLiteral("重启应用使权限生效"), this);
@@ -175,6 +182,7 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(doneBtn, &QPushButton::clicked, this, &QDialog::accept);
     footer->addWidget(m_resetBtn);
+    footer->addWidget(locateBtn);
     footer->addWidget(refreshBtn);
     footer->addWidget(relaunchBtn);
     footer->addStretch(1);

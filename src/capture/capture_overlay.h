@@ -9,6 +9,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QPixmap>
 #include <QPoint>
 #include <QRect>
 #include <QTimer>
@@ -86,6 +87,7 @@ public:
     void pinCurrentSelection();
     QImage bakeSelection(bool applyCorners = true) const;
     const QRect& monitorLogicalRect() const { return m_snap.logicalRect; }
+    void syncOriginOffset();
     QPoint monitorOriginOffset() const;
 
 signals:
@@ -151,7 +153,12 @@ private:
     void commitDragAnnotation();
 
     MonitorSnapshot m_snap;
+    QPixmap m_snapPixmap;
+    QPixmap m_dimmedPixmap;
     QImage m_blurredBackdrop;
+    QPoint m_cachedOriginOffset;
+    QPoint m_lastHoverHandledPos{-99999, -99999};
+    State m_lastHoverHandledState = State::Hovering;
     const std::vector<DetectedRect>* m_windows = nullptr;
     UiaElementCache* m_uiaCache = nullptr;
     OcrService* m_ocrService = nullptr;
