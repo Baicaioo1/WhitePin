@@ -86,7 +86,7 @@
 
       <!-- Auto-synced version pill -->
       <rect x="220" y="1" width="72" height="25" rx="12.5" fill="#0A84FF" fill-opacity="0.12" stroke="#0A84FF" stroke-opacity="0.40" stroke-width="1"/>
-      <text id="auto-hero-version" x="256" y="18.5" text-anchor="middle" fill="#0369A1" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">v1.3.3</text>
+      <text id="auto-hero-version" x="256" y="18.5" text-anchor="middle" fill="#0369A1" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">v1.3.4</text>
 
       <!-- Right live metric pills -->
       <g transform="translate(462,7)">
