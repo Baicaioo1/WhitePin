@@ -2,8 +2,8 @@
   "version": "1.3.4",
   "release_date": "2026-12-24",
   "win_core_mb": "1.28 MB",
-  "win_setup_size": "",
-  "win_portable_size": "",
+  "win_setup_size": "9.58 MB",
+  "win_portable_size": "11.2 MB",
   "mac_dmg_size": "30.1 MB",
   "mac_pkg_size": "26.7 MB"
 }
