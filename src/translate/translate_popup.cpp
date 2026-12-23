@@ -1,6 +1,7 @@
 #include "translate/translate_popup.h"
 
 #include "platform/win_window_style.h"
+#include "ui/glass_controls.h"
 #include "ui/icon_factory.h"
 #include "ui/theme.h"
 
@@ -67,22 +68,21 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
         }
     });
 
-    auto* cfgBtn = new QToolButton(m_headerBar);
-    cfgBtn->setIcon(makeIcon(IconId::Settings, QColor(200, 210, 228), 15));
+    auto* cfgBtn = new GlassToolButton(m_headerBar);
+    cfgBtn->setIcon(makeIcon(IconId::Settings, QColor(214, 216, 224), 15));
+    cfgBtn->setIconSize(QSize(15, 15));
     cfgBtn->setFixedSize(26, 26);
+    cfgBtn->setCornerRadius(5.5);
     cfgBtn->setToolTip(QStringLiteral("配置翻译 API 接口"));
-    cfgBtn->setCursor(Qt::PointingHandCursor);
-    cfgBtn->setStyleSheet(QStringLiteral("QToolButton { background: transparent; border: none; border-radius: 5px; } QToolButton:hover { background: rgba(255,255,255,22); }"));
     connect(cfgBtn, &QToolButton::clicked, this, &TranslatePopup::openSettingsRequested);
 
-    auto* closeBtn = new QToolButton(m_headerBar);
-    closeBtn->setIcon(makeIcon(IconId::Close, QColor(200, 210, 228), 14));
+    auto* closeBtn = new GlassToolButton(m_headerBar);
+    closeBtn->setIcon(makeIcon(IconId::Close, QColor(214, 216, 224), 14));
+    closeBtn->setIconSize(QSize(14, 14));
     closeBtn->setFixedSize(26, 26);
-    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setCornerRadius(5.5);
+    closeBtn->setDangerHover(true);
     closeBtn->setToolTip(QStringLiteral("关闭 (Esc)"));
-    closeBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; border-radius: 5px; }"
-        "QToolButton:hover { background: rgba(255, 69, 58, 170); }"));
     connect(closeBtn, &QToolButton::clicked, this, &QWidget::hide);
 
     hlay->addWidget(iconLbl);
@@ -127,15 +127,12 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
     footer->setSpacing(8);
 
     auto makeBtn = [&](const QString& txt, bool primary) {
-        auto* b = new QPushButton(txt, this);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: #FFFFFF; border: 1px solid %2; border-radius: 5px; padding: 5px 13px; font-size: 12px; font-weight: %4; }"
-            "QPushButton:hover { background: %3; }")
-            .arg(primary ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255,255,255,14)"))
-            .arg(primary ? QStringLiteral("rgba(255,255,255,34)") : QStringLiteral("rgba(255,255,255,22)"))
-            .arg(primary ? QStringLiteral("#2492FF") : QStringLiteral("rgba(255,255,255,26)"))
-            .arg(primary ? QStringLiteral("600") : QStringLiteral("400")));
+        auto* b = new GlassActionButton(
+            txt,
+            primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
+            this);
+        b->setCornerRadius(6.0);
+        b->setPadding(13, 5);
         return b;
     };
 
@@ -215,7 +212,7 @@ Qt::Edges TranslatePopup::hitTestResizeEdges(const QPoint& pt) const {
 void TranslatePopup::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
     QPainter p(this);
-    theme::paintMacGlassPanel(p, rect(), 14.0);
+    theme::paintMacGlassPanel(p, rect(), 10.0);
     p.setPen(QPen(QColor(255, 255, 255, 72), 1.2));
     p.drawLine(width() - 12, height() - 5, width() - 5, height() - 12);
     p.drawLine(width() - 8, height() - 5, width() - 5, height() - 8);

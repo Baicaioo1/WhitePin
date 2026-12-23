@@ -104,6 +104,8 @@ signals:
     void cancelRequested();
 
 protected:
+    bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -125,6 +127,7 @@ private:
     QRect toLocalLogicalInt(const QRect& physRect) const;
 
     bool isExternalSmartReselectActive(const QPoint& logicalPos) const;
+    void handleHoverMoveAt(const QPoint& logicalPos);
     void updateHoverHighlight(const QPoint& logicalPos);
     void updateRecordModeBarPos();
     void emitRecordTargetForCurrentHover();
@@ -148,6 +151,7 @@ private:
     void commitDragAnnotation();
 
     MonitorSnapshot m_snap;
+    QImage m_blurredBackdrop;
     const std::vector<DetectedRect>* m_windows = nullptr;
     UiaElementCache* m_uiaCache = nullptr;
     OcrService* m_ocrService = nullptr;

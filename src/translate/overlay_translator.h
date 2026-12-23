@@ -40,6 +40,10 @@ public:
     void setStatusText(const QString& text);
     void setTranslating(bool busy);
     void setHasTranslation(bool ready, bool showingTranslated = true);
+    void setBackdropSource(
+        const QImage* blurredBackdrop,
+        const QSize& logicalCanvasSize,
+        const QWidget* owner);
     void positionNear(const QRect& targetRect, const QRect& boundsRect);
 
 signals:
@@ -53,6 +57,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
 
 private:
     QLabel* m_statusLabel = nullptr;
@@ -62,4 +67,7 @@ private:
     QPushButton* m_copyImgBtn = nullptr;
     QPushButton* m_pinBtn = nullptr;
     QPushButton* m_popupBtn = nullptr;
+    const QImage* m_backdropBlurred = nullptr;
+    QSize m_backdropLogicalSize;
+    const QWidget* m_backdropOwner = nullptr;
 };

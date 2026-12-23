@@ -16,6 +16,10 @@ bool requestAccessibilityPermission() {
     return true;
 }
 
+bool resetPlatformPermissions() {
+    return false;
+}
+
 void openScreenRecordingPrivacySettings() {}
 
 void openAccessibilityPrivacySettings() {}

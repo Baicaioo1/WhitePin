@@ -1,12 +1,14 @@
 #include "ocr/ocr_overlay_dialog.h"
 
 #include "platform/win_ocr.h"
+#include "ui/glass_controls.h"
 #include "ui/icon_factory.h"
 #include "ui/theme.h"
 
 #include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <algorithm>
@@ -254,17 +256,12 @@ OcrActionBar::OcrActionBar(QWidget* parent, bool floatingWindow) : QWidget(paren
     lay->addWidget(m_statusLabel);
 
     auto makeBtn = [this](const QString& text, bool primary) {
-        auto* btn = new QPushButton(text, this);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; color: %2; border: 1px solid %3; "
-            "border-radius: 5px; padding: 4px 11px; font-size: 12px; font-weight: %5; }"
-            "QPushButton:hover { background: %4; }")
-            .arg(primary ? QStringLiteral("#0A84FF") : QStringLiteral("rgba(255,255,255,14)"))
-            .arg(QStringLiteral("#FFFFFF"))
-            .arg(primary ? QStringLiteral("rgba(255,255,255,34)") : QStringLiteral("rgba(255,255,255,24)"))
-            .arg(primary ? QStringLiteral("#2492FF") : QStringLiteral("rgba(255,255,255,26)"))
-            .arg(primary ? QStringLiteral("600") : QStringLiteral("400")));
+        auto* btn = new GlassActionButton(
+            text,
+            primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
+            this);
+        btn->setCornerRadius(5.0);
+        btn->setPadding(11, 4);
         return btn;
     };
 
@@ -303,6 +300,21 @@ void OcrActionBar::setHasSelection(bool hasSel) {
     adjustSize();
 }
 
+void OcrActionBar::setBackdropSource(
+    const QImage* blurredBackdrop,
+    const QSize& logicalCanvasSize,
+    const QWidget* owner) {
+    m_backdropBlurred = blurredBackdrop;
+    m_backdropLogicalSize = logicalCanvasSize;
+    m_backdropOwner = owner;
+    update();
+}
+
+void OcrActionBar::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    update();
+}
+
 void OcrActionBar::positionNear(const QRect& targetRect, const QRect& boundsRect) {
     adjustSize();
     const QSize sz = sizeHint();
@@ -316,10 +328,13 @@ void OcrActionBar::positionNear(const QRect& targetRect, const QRect& boundsRect
         y = std::max(boundsRect.top() + 8, targetRect.top() + 10);
     }
     move(x, y);
+    update();
 }
 
 void OcrActionBar::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
     QPainter p(this);
-    theme::paintMacGlassPanel(p, rect(), 8.0);
+    const QRectF srcRect = mapBackdropSourceRect(
+        this, GlassBackdropSource{m_backdropBlurred, m_backdropLogicalSize, m_backdropOwner});
+    theme::paintMacGlassPanel(p, rect(), 7.0, m_backdropBlurred, srcRect);
 }

@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QEventLoop>
 #include <QFileDialog>
+#include <QHoverEvent>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLayout>
@@ -55,6 +56,7 @@
 #include "translate/overlay_translator.h"
 #include "translate/translate_popup.h"
 #include "translate/translator.h"
+#include "ui/glass_controls.h"
 #include "ui/mac_controls.h"
 #include "ui/mac_permission_dialog.h"
 #include "ui/settings_dialog.h"
@@ -1350,26 +1352,65 @@ void testToolbarContentSizedStyleBar() {
     const QString dumpDir = qEnvironmentVariable("WHITEPIN_DUMP_UI_DIR");
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
+        // Verify vector dot size & color swatch buttons are interactive
+        QVector<DotSizeButton*> dotBtns;
+        QVector<ColorSwatchButton*> swatchBtns;
+        for (QPushButton* pb : stylePanel->findChildren<QPushButton*>()) {
+            if (auto* db = dynamic_cast<DotSizeButton*>(pb)) dotBtns.push_back(db);
+            else if (auto* cb = dynamic_cast<ColorSwatchButton*>(pb)) swatchBtns.push_back(cb);
+        }
+        CHECK(dotBtns.size() == 3);
+        dotBtns[2]->click();
+        CHECK(dotBtns[2]->isSelected());
+        CHECK(swatchBtns.size() >= 6);
+        swatchBtns[5]->click();
+        CHECK(swatchBtns[5]->isSelected());
+
         tb.setActiveTool(ToolType::NumberBadge);
+        const int pad = 20;
         tb.setAttribute(Qt::WA_DontShowOnScreen, true);
         tb.adjustSize();
+        const QSize canvasSz(tb.sizeHint().width() + pad * 2, tb.sizeHint().height() + pad * 2);
+        QImage backdrop(canvasSz, QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter bp(&backdrop);
+            QLinearGradient bg(0, 0, canvasSz.width(), canvasSz.height());
+            bg.setColorAt(0.0, QColor(240, 244, 250));
+            bg.setColorAt(0.45, QColor(126, 178, 232));
+            bg.setColorAt(0.75, QColor(238, 178, 138));
+            bg.setColorAt(1.0, QColor(58, 72, 108));
+            bp.fillRect(backdrop.rect(), bg);
+            bp.setRenderHint(QPainter::Antialiasing, true);
+            bp.setPen(Qt::NoPen);
+            bp.setBrush(QColor(255, 255, 255, 195));
+            bp.drawRoundedRect(QRectF(18, 12, 220, 90), 10, 10);
+            bp.setBrush(QColor(24, 144, 255, 165));
+            bp.drawEllipse(QPointF(canvasSz.width() * 0.56, canvasSz.height() * 0.45), 76, 48);
+            bp.setBrush(QColor(255, 118, 92, 155));
+            bp.drawEllipse(QPointF(canvasSz.width() * 0.78, canvasSz.height() * 0.38), 64, 42);
+            bp.setPen(QColor(30, 36, 48, 200));
+            bp.setFont(QFont(theme::uiFontFamily(), 11, QFont::DemiBold));
+            bp.drawText(QRect(30, 22, 196, 30), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("WhitePin Frosted Glass Demo"));
+        }
+        const QImage blurred = blurBackdropImage(backdrop, 4, 5);
+        QWidget host;
+        host.setAttribute(Qt::WA_DontShowOnScreen, true);
+        host.resize(canvasSz);
+        tb.setParent(&host);
+        tb.setBackdropSource(&blurred, canvasSz, &host);
+        tb.move(pad, pad);
+        host.show();
         tb.show();
         QCoreApplication::processEvents();
-        const int pad = 16;
-        const QPixmap tbPix = tb.grab();
-        const qreal dpr = tbPix.devicePixelRatio();
-        QImage preview(
-            qRound((tb.width() + pad * 2) * dpr),
-            qRound((tb.height() + pad * 2) * dpr),
-            QImage::Format_ARGB32_Premultiplied);
-        preview.setDevicePixelRatio(dpr);
-        preview.fill(QColor(21, 24, 34));
+        QImage preview(canvasSz, QImage::Format_ARGB32_Premultiplied);
+        preview.fill(Qt::black);
         QPainter pv(&preview);
-        pv.setRenderHint(QPainter::Antialiasing, true);
-        pv.drawPixmap(pad, pad, tbPix);
+        pv.drawImage(0, 0, backdrop);
+        tb.render(&pv, QPoint(pad, pad), QRegion(), QWidget::DrawChildren);
         pv.end();
         CHECK(preview.save(QDir(dumpDir).filePath(QStringLiteral("capture_toolbar_preview.png"))));
         tb.hide();
+        tb.setParent(nullptr);
     }
 
     tb.setActiveTool(ToolType::Select);
@@ -2001,7 +2042,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("选区外智能重选")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("中性烟熏石墨灰")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2077,9 +2118,9 @@ void testUpdaterAndDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         UpdateInfo previewInfo = parsed;
-        previewInfo.currentVersion = QStringLiteral("1.2.1");
-        previewInfo.latestVersion = QStringLiteral("1.3.0");
-        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.0-win64-Setup.exe");
+        previewInfo.currentVersion = QStringLiteral("1.3.0");
+        previewInfo.latestVersion = QStringLiteral("1.3.1");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.1-win64-Setup.exe");
         previewInfo.releaseNotes = updater_util::currentReleaseNotes();
         updDlg.setCheckResult(previewInfo);
         updDlg.show();
@@ -2142,6 +2183,33 @@ void testExternalSmartReselect() {
     sendMouse(QEvent::MouseMove, QPointF(190, 150), Qt::NoButton, Qt::LeftButton);
     sendMouse(QEvent::MouseButtonRelease, QPointF(190, 150), Qt::LeftButton, Qt::NoButton);
     CHECK(ov.selectionPhysicalRect() == QRect(QPoint(60, 60), QPoint(190, 150)).normalized());
+
+    // HoverMove fallback activates external smart hover outside selection (macOS Cocoa path)
+    QHoverEvent hEv(QEvent::HoverMove, QPointF(500, 220), QPointF(500, 220), QPointF(190, 150));
+    QCoreApplication::sendEvent(&ov, &hEv);
+    CHECK(ov.isExternalHoverActive());
+    CHECK(ov.externalHoverPhysicalRect() == QRect(380, 120, 300, 240));
+
+    // Entering toolbar clears external smart hover highlight
+    if (CaptureToolbar* tb = ov.toolbar()) {
+        QEnterEvent enterEv(QPointF(8, 8), QPointF(8, 8), QPointF(8, 8));
+        QCoreApplication::sendEvent(tb, &enterEv);
+        CHECK(!ov.isExternalHoverActive());
+    }
+
+    // Moving back outside via HoverMove re-activates external smart hover
+    QHoverEvent hEv2(QEvent::HoverMove, QPointF(480, 200), QPointF(480, 200), QPointF(500, 220));
+    QCoreApplication::sendEvent(&ov, &hEv2);
+    CHECK(ov.isExternalHoverActive());
+
+    // Edge-case blurBackdropImage safety (1x1, 16x16, 800x600)
+    for (const QSize sz : {QSize(1, 1), QSize(16, 16), QSize(800, 600)}) {
+        QImage src(sz, QImage::Format_ARGB32_Premultiplied);
+        src.fill(QColor(120, 180, 240));
+        const QImage out = blurBackdropImage(src, 4, 5);
+        CHECK(!out.isNull());
+        CHECK(out.width() >= 1 && out.height() >= 1);
+    }
 
     ov.close();
     std::printf("[PASS] testExternalSmartReselect\n");

@@ -7,6 +7,8 @@
 #include "ocr/ocr_worker.h"
 #include "pin/card_renderer.h"
 #include "translate/overlay_translator.h"
+#include "platform/win_window_style.h"
+#include "ui/glass_controls.h"
 #include "ui/icon_factory.h"
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
@@ -15,6 +17,8 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QCursor>
+#include <QEvent>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QMoveEvent>
@@ -69,22 +73,30 @@ CaptureOverlay::CaptureOverlay(
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
 #endif
     setAttribute(Qt::WA_DeleteOnClose, false);
+    setAttribute(Qt::WA_Hover, true);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
     setGeometry(m_snap.logicalRect);
 
+    m_blurredBackdrop = blurBackdropImage(m_snap.image, 4, 5);
+    const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+
     m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
     m_toolbar->setCornerRadius(m_cornerRadius);
+    m_toolbar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+    m_toolbar->installEventFilter(this);
     m_toolbar->hide();
     m_style = m_toolbar->currentStyle();
 
     m_textEditor = new TextEditorOverlay(this);
 
     m_ocrBar = new OcrActionBar(this, false);
+    m_ocrBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
     m_ocrBar->hide();
 
     m_transBar = new SelectionTranslateBar(this);
+    m_transBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
     m_transBar->setTargetLanguage(m_translateConfig.targetLang);
     m_transBar->hide();
 
@@ -316,7 +328,7 @@ CaptureOverlay::CaptureOverlay(
 }
 
 QPoint CaptureOverlay::monitorOriginOffset() const {
-    return pos() - m_snap.logicalRect.topLeft();
+    return captureOverlayOriginOffset(this, m_snap.logicalRect);
 }
 
 double CaptureOverlay::scaleX() const {
@@ -1098,7 +1110,7 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         const QString dimBadge = QStringLiteral("%1 × %2")
             .arg(highlightPhys.width())
             .arg(highlightPhys.height());
-        QFont f(QStringLiteral("Consolas"));
+        QFont f(theme::monoFontFamily());
         f.setPixelSize(12);
         p.setFont(f);
         const QFontMetrics fm(f);
@@ -1109,7 +1121,9 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         if (by < 4) by = qRound(highlightLog.top()) + 7;
         bx = std::clamp(bx, 4, std::max(4, width() - bw - 4));
         const QRect badgeRect(bx, by, bw, bh);
-        theme::paintMacGlassPanel(p, badgeRect, 5.0);
+        theme::paintMacGlassPanel(
+            p, badgeRect, 5.0, &m_blurredBackdrop,
+            mapBackdropSourceRect(badgeRect, &m_blurredBackdrop, imgTargetRect.size()));
         p.setPen(theme::kTextPrimary);
         p.drawText(badgeRect, Qt::AlignCenter, dimBadge);
         p.restore();
@@ -1121,8 +1135,20 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         const QRectF extLog = toLocalLogical(QRectF(m_hoverPhys));
         p.save();
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setBrush(QColor(56, 189, 248, 26));
-        p.setPen(QPen(QColor(92, 208, 255, 228), 2.0, Qt::DashLine));
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+        // Reveal the hovered external target cleanly above the dark surround
+        QPainterPath extClip;
+        extClip.addRoundedRect(extLog, 4.0, 4.0);
+        p.save();
+        p.setClipPath(extClip);
+        p.drawImage(imgTargetRect, m_snap.image);
+        p.fillRect(extLog, QColor(0, 0, 0, 32));
+        p.fillRect(extLog, QColor(10, 132, 255, 22));
+        p.restore();
+
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(56, 182, 255, 240), 1.75));
         p.drawRoundedRect(extLog.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
 
         QString hint = QStringLiteral("点击重选 · %1×%2").arg(m_hoverPhys.width()).arg(m_hoverPhys.height());
@@ -1131,7 +1157,7 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
                         .arg(m_hoverDepthIndex + 1)
                         .arg(m_hoverStackPhys.size());
         }
-        QFont hf(QStringLiteral("Microsoft YaHei UI"));
+        QFont hf(theme::uiFontFamily());
         hf.setPixelSize(11);
         p.setFont(hf);
         const QFontMetrics hfm(hf);
@@ -1141,8 +1167,10 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         int hy = qRound(extLog.top()) - hh - 6;
         if (hy < 4) hy = qRound(extLog.top()) + 6;
         const QRect hRect(hx, hy, hw, hh);
-        theme::paintMacGlassPanel(p, hRect, 10.0);
-        p.setPen(QColor(224, 244, 255));
+        theme::paintMacGlassPanel(
+            p, hRect, 6.0, &m_blurredBackdrop,
+            mapBackdropSourceRect(hRect, &m_blurredBackdrop, imgTargetRect.size()));
+        p.setPen(QColor(232, 242, 255));
         p.drawText(hRect, Qt::AlignCenter, hint);
         p.restore();
     }
@@ -1167,7 +1195,7 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         sample.showRgb = m_showRgb;
         sample.hoverDepthIndex = m_hoverDepthIndex;
         sample.hoverStackCount = (m_state == State::Hovering) ? static_cast<int>(m_hoverStackPhys.size()) : 0;
-        paintMagnifierHud(p, rect(), m_snap.image, sample);
+        paintMagnifierHud(p, rect(), m_snap.image, sample, &m_blurredBackdrop);
     }
 
     // Transient toast pill or mode prompt
@@ -1192,14 +1220,16 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     }
     if (!banner.isEmpty()) {
         p.save();
-        QFont tf(QStringLiteral("Microsoft YaHei UI"));
+        QFont tf(theme::uiFontFamily());
         tf.setPixelSize(13);
         p.setFont(tf);
         const QFontMetrics fm(tf);
         const int tw = fm.horizontalAdvance(banner) + 32;
         const int by = (m_recordModeBar && m_recordModeBar->isVisible()) ? 64 : 26;
         const QRect tr(width() / 2 - tw / 2, by, tw, 32);
-        theme::paintMacGlassPanel(p, tr, 12.0);
+        theme::paintMacGlassPanel(
+            p, tr, 7.0, &m_blurredBackdrop,
+            mapBackdropSourceRect(tr, &m_blurredBackdrop, imgTargetRect.size()));
         p.setPen(theme::kTextPrimary);
         p.drawText(tr, Qt::AlignCenter, banner);
         p.restore();
@@ -1390,6 +1420,73 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     }
 }
 
+bool CaptureOverlay::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_toolbar && event->type() == QEvent::Enter) {
+        if (m_externalHoverActive) {
+            m_externalHoverActive = false;
+            m_hoverPhys = {};
+            m_hoverStackPhys.clear();
+            update();
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+bool CaptureOverlay::event(QEvent* event) {
+    if (event->type() == QEvent::HoverMove && QApplication::mouseButtons() == Qt::NoButton) {
+        auto* he = static_cast<QHoverEvent*>(event);
+        const QPoint pos = he->position().toPoint();
+        const bool overBar =
+            (m_toolbar && m_toolbar->isVisible() && m_toolbar->geometry().contains(pos)) ||
+            (m_ocrBar && m_ocrBar->isVisible() && m_ocrBar->geometry().contains(pos)) ||
+            (m_transBar && m_transBar->isVisible() && m_transBar->geometry().contains(pos));
+        if (!overBar && (m_state == State::Hovering || m_state == State::Selected) && !m_ocrLayer.isActive()) {
+            const bool externalShouldActive = (m_state == State::Selected) && isExternalSmartReselectActive(pos);
+            if (pos != m_cursorLogical || (m_state == State::Selected && m_externalHoverActive != externalShouldActive)) {
+                handleHoverMoveAt(pos);
+            }
+        }
+    }
+    return QWidget::event(event);
+}
+
+void CaptureOverlay::handleHoverMoveAt(const QPoint& pos) {
+    m_cursorLogical = pos;
+    if (m_suppressHover) {
+        m_suppressHover = false;
+        emit activated(this);
+    }
+
+    if (m_state == State::Hovering) {
+        setCursor(Qt::CrossCursor);
+        updateHoverHighlight(pos);
+        update();
+        return;
+    }
+
+    if (m_state == State::Selected) {
+        if (isExternalSmartReselectActive(pos)) {
+            m_externalHoverActive = true;
+            setCursor(Qt::CrossCursor);
+            updateHoverHighlight(pos);
+            update();
+            return;
+        }
+        if (m_externalHoverActive) {
+            m_externalHoverActive = false;
+            m_hoverPhys = {};
+            m_hoverStackPhys.clear();
+            update();
+        }
+        const QRect selLog = toLocalLogicalInt(m_selectionPhys);
+        if (m_activeTool != ToolType::Select && selLog.contains(pos)) {
+            setCursor(m_activeTool == ToolType::Text ? Qt::IBeamCursor : Qt::CrossCursor);
+        } else {
+            setCursor(cursorForHandle(hitTestHandle(pos)));
+        }
+    }
+}
+
 void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
     m_cursorLogical = event->pos();
     if (m_suppressHover) {
@@ -1410,9 +1507,8 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
 
     switch (m_state) {
         case State::Hovering:
-            setCursor(Qt::CrossCursor);
-            updateHoverHighlight(event->pos());
-            update();
+        case State::Selected:
+            handleHoverMoveAt(event->pos());
             break;
 
         case State::DraggingNewSelection: {
@@ -1477,30 +1573,6 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
             m_annotations.moveItem(m_selectedAnnotationIdx, pPhys - m_annDragLastPhys);
             m_annDragLastPhys = pPhys;
             update();
-            break;
-        }
-
-        case State::Selected: {
-            if (isExternalSmartReselectActive(event->pos())) {
-                m_externalHoverActive = true;
-                setCursor(Qt::CrossCursor);
-                updateHoverHighlight(event->pos());
-                update();
-                break;
-            }
-            if (m_externalHoverActive) {
-                m_externalHoverActive = false;
-                m_hoverPhys = {};
-                m_hoverStackPhys.clear();
-                update();
-            }
-            const QRect selLog = toLocalLogicalInt(m_selectionPhys);
-            if (m_activeTool != ToolType::Select && selLog.contains(event->pos())) {
-                setCursor(m_activeTool == ToolType::Text ? Qt::IBeamCursor : Qt::CrossCursor);
-            } else {
-                const Handle h = hitTestHandle(event->pos());
-                setCursor(cursorForHandle(h));
-            }
             break;
         }
     }

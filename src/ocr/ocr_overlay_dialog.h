@@ -60,6 +60,10 @@ public:
 
     void setStatusText(const QString& text);
     void setHasSelection(bool hasSel);
+    void setBackdropSource(
+        const QImage* blurredBackdrop,
+        const QSize& logicalCanvasSize,
+        const QWidget* owner);
     void positionNear(const QRect& targetRect, const QRect& boundsRect);
 
 signals:
@@ -71,8 +75,12 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
 
 private:
     QLabel* m_statusLabel = nullptr;
     QWidget* m_copySelBtn = nullptr;
+    const QImage* m_backdropBlurred = nullptr;
+    QSize m_backdropLogicalSize;
+    const QWidget* m_backdropOwner = nullptr;
 };

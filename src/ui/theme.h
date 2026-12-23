@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QFrame>
+#include <QImage>
 #include <QLinearGradient>
 #include <QMenu>
 #include <QPainter>
@@ -18,75 +19,91 @@
 
 namespace theme {
 
-inline const QColor kBgCanvas(14, 17, 25);
-inline const QColor kBgSidebar(18, 22, 33);
-inline const QColor kBgCard(26, 31, 46);
-inline const QColor kBgPanel(20, 24, 36, 204);
-inline const QColor kBgElevated(32, 38, 56, 218);
-inline const QColor kBgHover(255, 255, 255, 26);
-inline const QColor kBorderSubtle(255, 255, 255, 32);
-inline const QColor kBorderSpecular(255, 255, 255, 76);
+inline const QColor kBgCanvas(22, 22, 26);
+inline const QColor kBgSidebar(26, 26, 31);
+inline const QColor kBgCard(32, 32, 38);
+inline const QColor kBgPanel(26, 26, 30, 214);
+inline const QColor kBgElevated(36, 36, 42, 228);
+inline const QColor kBgHover(255, 255, 255, 22);
+inline const QColor kBorderSubtle(255, 255, 255, 24);
+inline const QColor kBorderSpecular(255, 255, 255, 54);
 inline const QColor kAccent(10, 132, 255);      // Apple Blue
 inline const QColor kAccentSoft(76, 194, 255);  // Subtle highlight cyan
 inline const QColor kSuccess(48, 209, 88);      // Apple Green
 inline const QColor kDanger(255, 69, 58);       // Apple Red
-inline const QColor kTextPrimary(245, 248, 255);
-inline const QColor kTextMuted(154, 165, 188);
+inline const QColor kTextPrimary(244, 244, 248);
+inline const QColor kTextMuted(154, 156, 168);
 
-inline void paintMacGlassPanel(QPainter& p, const QRectF& rect, qreal radius = 12.0) {
+inline QString uiFontFamily() {
+#ifdef Q_OS_MACOS
+    return QStringLiteral("PingFang SC");
+#else
+    return QStringLiteral("Microsoft YaHei UI");
+#endif
+}
+
+inline QString monoFontFamily() {
+#ifdef Q_OS_MACOS
+    return QStringLiteral("Menlo");
+#else
+    return QStringLiteral("Consolas");
+#endif
+}
+
+inline void paintMacGlassPanel(
+    QPainter& p,
+    const QRectF& rect,
+    qreal radius = 7.0,
+    const QImage* blurredBackdrop = nullptr,
+    const QRectF& backdropSrcRect = QRectF()) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     const QRectF outer = rect.adjusted(0.5, 0.5, -0.5, -0.5);
-    const qreal rOuter = std::max<qreal>(4.0, radius);
+    const qreal rOuter = std::max<qreal>(3.0, radius);
 
-    // Subtle dark outer halo for separation over bright wallpapers
+    // Subtle dark outer hairline for crisp separation over white/light wallpapers
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(0, 0, 0, 96), 1.0));
+    p.setPen(QPen(QColor(0, 0, 0, 96), 0.85));
     p.drawRoundedRect(outer, rOuter, rOuter);
 
-    const QRectF body = rect.adjusted(1.5, 1.5, -1.5, -1.5);
-    const qreal rInner = std::max<qreal>(3.0, rOuter - 1.0);
+    const QRectF body = rect.adjusted(1.0, 1.0, -1.0, -1.0);
+    const qreal rInner = std::max<qreal>(2.5, rOuter - 0.5);
 
-    // Apple Liquid Glass multi-stop translucent body gradient
-    QLinearGradient grad(body.topLeft(), body.bottomLeft());
-    grad.setColorAt(0.0, QColor(36, 42, 60, 204));
-    grad.setColorAt(0.45, QColor(21, 25, 37, 214));
-    grad.setColorAt(1.0, QColor(14, 17, 26, 224));
-    p.setBrush(grad);
-    p.setPen(QPen(QColor(255, 255, 255, 40), 1.0));
-    p.drawRoundedRect(body, rInner, rInner);
-
-    // Clip inner liquid sheen & refractive edge arc
     QPainterPath clip;
     clip.addRoundedRect(body, rInner, rInner);
+    p.save();
     p.setClipPath(clip);
 
-    QRadialGradient sheen(QPointF(body.left() + body.width() * 0.24, body.top() + body.height() * 0.08),
-                          std::max(body.width() * 0.65, 80.0));
-    sheen.setColorAt(0.0, QColor(210, 234, 255, 34));
-    sheen.setColorAt(0.55, QColor(140, 196, 255, 10));
-    sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-    p.setPen(Qt::NoPen);
-    p.setBrush(sheen);
-    p.drawRect(body);
+    const bool hasBlur = blurredBackdrop && !blurredBackdrop->isNull() &&
+                         backdropSrcRect.isValid() && !backdropSrcRect.isEmpty();
+    if (hasBlur) {
+        p.drawImage(body, *blurredBackdrop, backdropSrcRect);
+    }
 
-    // Luminous top refraction rim
-    QLinearGradient rimGrad(body.topLeft(), body.topRight());
-    rimGrad.setColorAt(0.0, QColor(255, 255, 255, 18));
-    rimGrad.setColorAt(0.22, QColor(255, 255, 255, 106));
-    rimGrad.setColorAt(0.78, QColor(196, 228, 255, 84));
-    rimGrad.setColorAt(1.0, QColor(255, 255, 255, 18));
-    p.setPen(QPen(QBrush(rimGrad), 1.1));
-    p.drawLine(
-        QPointF(body.left() + rInner * 0.65, body.top() + 0.8),
-        QPointF(body.right() - rInner * 0.65, body.top() + 0.8));
+    // Refined neutral smoked-graphite Apple HUD glaze (no muddy blue cast)
+    QLinearGradient glaze(body.topLeft(), body.bottomLeft());
+    if (hasBlur) {
+        glaze.setColorAt(0.0, QColor(34, 34, 38, 174));
+        glaze.setColorAt(1.0, QColor(20, 20, 24, 194));
+    } else {
+        glaze.setColorAt(0.0, QColor(36, 36, 40, 234));
+        glaze.setColorAt(1.0, QColor(23, 23, 26, 244));
+    }
+    p.fillRect(body, glaze);
 
-    // Faint bottom bounce rim
-    p.setPen(QPen(QColor(132, 188, 255, 24), 0.9));
+    // Subtle neutral top specular hairline
+    p.setPen(QPen(QColor(255, 255, 255, 42), 0.8));
     p.drawLine(
-        QPointF(body.left() + rInner, body.bottom() - 0.7),
-        QPointF(body.right() - rInner, body.bottom() - 0.7));
+        QPointF(body.left() + rInner * 0.7, body.top() + 0.65),
+        QPointF(body.right() - rInner * 0.7, body.top() + 0.65));
+    p.restore();
+
+    // Crisp inner neutral rim
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(255, 255, 255, 28), 0.75));
+    p.drawRoundedRect(body.adjusted(0.25, 0.25, -0.25, -0.25), rInner, rInner);
 
     p.restore();
 }
@@ -209,9 +226,9 @@ inline void polishDarkCombo(QComboBox* combo) {
 inline QString darkDialogQss() {
     return QStringLiteral(R"(
         QDialog, QWidget#SettingsRoot, QFileDialog {
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                stop:0 #0F131E, stop:0.55 #121724, stop:1 #0E131E);
-            color: #F5F8FF;
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 #17171B, stop:1 #141418);
+            color: #F4F4F8;
             font-family: "-apple-system", "PingFang SC", "Helvetica Neue", "Microsoft YaHei UI", "Segoe UI", sans-serif;
             font-size: 13px;
         }
@@ -220,13 +237,12 @@ inline QString darkDialogQss() {
             outline: none;
         }
         QFrame#SettingsTopBar {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(255, 255, 255, 18), stop:1 rgba(255, 255, 255, 8));
-            border-bottom: 1px solid rgba(255, 255, 255, 26);
+            background: rgba(255, 255, 255, 10);
+            border-bottom: 1px solid rgba(255, 255, 255, 18);
         }
         QWidget#SidebarHost {
-            background: rgba(255, 255, 255, 6);
-            border-right: 1px solid rgba(255, 255, 255, 20);
+            background: rgba(255, 255, 255, 4);
+            border-right: 1px solid rgba(255, 255, 255, 16);
         }
         QScrollArea {
             background: transparent;
@@ -236,10 +252,9 @@ inline QString darkDialogQss() {
             background: transparent;
         }
         QFrame#MacCard {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(255, 255, 255, 15), stop:1 rgba(255, 255, 255, 9));
-            border: 1px solid rgba(255, 255, 255, 26);
-            border-radius: 12px;
+            background: rgba(255, 255, 255, 10);
+            border: 1px solid rgba(255, 255, 255, 20);
+            border-radius: 10px;
         }
         QListWidget#MacSidebar, QListWidget#MacSubSidebar {
             background-color: transparent;
@@ -248,22 +263,21 @@ inline QString darkDialogQss() {
             outline: none;
         }
         QListWidget#MacSidebar::item, QListWidget#MacSubSidebar::item {
-            color: #B4C0D6;
+            color: #B4B6C2;
             padding: 7px 11px;
-            border-radius: 9px;
+            border-radius: 7px;
             margin: 2px 0;
             font-weight: 500;
             border: 1px solid transparent;
         }
         QListWidget#MacSidebar::item:hover, QListWidget#MacSubSidebar::item:hover {
-            background-color: rgba(255, 255, 255, 16);
-            border-color: rgba(255, 255, 255, 18);
-            color: #F5F8FF;
+            background-color: rgba(255, 255, 255, 14);
+            border-color: rgba(255, 255, 255, 14);
+            color: #F4F4F8;
         }
         QListWidget#MacSidebar::item:selected, QListWidget#MacSubSidebar::item:selected {
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                stop:0 rgba(10, 132, 255, 215), stop:1 rgba(56, 172, 255, 195));
-            border-color: rgba(186, 228, 255, 120);
+            background: #0A84FF;
+            border-color: rgba(255, 255, 255, 44);
             color: #FFFFFF;
             font-weight: 600;
         }
@@ -430,47 +444,44 @@ inline QString darkDialogQss() {
             border: 1px solid rgba(0, 0, 0, 52);
         }
         QPushButton {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(255, 255, 255, 24), stop:1 rgba(255, 255, 255, 14));
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 32);
-            border-radius: 9px;
+            background: rgba(255, 255, 255, 15);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 22);
+            border-radius: 6px;
             padding: 5px 14px;
             min-height: 20px;
         }
         QPushButton:hover {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(255, 255, 255, 36), stop:1 rgba(255, 255, 255, 22));
-            border-color: rgba(255, 255, 255, 48);
+            background: rgba(255, 255, 255, 26);
+            border-color: rgba(255, 255, 255, 36);
         }
         QPushButton:pressed {
-            background: rgba(255, 255, 255, 12);
+            background: rgba(255, 255, 255, 10);
         }
         QPushButton:checked {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(30, 144, 255, 110), stop:1 rgba(10, 112, 232, 92));
-            border-color: rgba(110, 204, 255, 190);
+            background: rgba(10, 132, 255, 96);
+            border-color: rgba(96, 184, 255, 170);
             color: #FFFFFF;
             font-weight: 600;
         }
         QPushButton#PrimaryBtn {
             background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #2B9EFF, stop:1 #0A78F0);
-            border: 1px solid rgba(186, 228, 255, 120);
+                stop:0 #2694FF, stop:1 #0A78EC);
+            border: 1px solid rgba(255, 255, 255, 58);
             color: #FFFFFF;
             font-weight: 600;
         }
         QPushButton#PrimaryBtn:hover {
             background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #44ACFF, stop:1 #1A88FF);
+                stop:0 #3CA2FF, stop:1 #1686F8);
         }
         QPushButton#PrimaryBtn:pressed {
             background: #0868D8;
         }
         QPushButton:disabled {
-            background: rgba(255, 255, 255, 8);
-            color: #6B768E;
-            border-color: rgba(255, 255, 255, 14);
+            background: rgba(255, 255, 255, 6);
+            color: #6B6D78;
+            border-color: rgba(255, 255, 255, 12);
         }
         QScrollBar:vertical {
             background: transparent;
@@ -494,22 +505,22 @@ inline QString darkDialogQss() {
 inline QString darkMenuQss() {
     return QStringLiteral(R"(
         QMenu {
-            background-color: rgba(20, 24, 36, 232);
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 38);
-            border-radius: 10px;
-            padding: 5px;
+            background-color: rgba(28, 28, 32, 242);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 28);
+            border-radius: 8px;
+            padding: 4px;
             outline: none;
             font-family: "-apple-system", "PingFang SC", "Helvetica Neue", "Microsoft YaHei UI", "Segoe UI", sans-serif;
             font-size: 13px;
         }
         QMenu::item {
             padding: 6px 24px 6px 11px;
-            border-radius: 7px;
+            border-radius: 5px;
             margin: 1px 0;
         }
         QMenu::item:selected {
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0A84FF, stop:1 #36A6FF);
+            background: #0A84FF;
             color: #FFFFFF;
         }
         QMenu::item:disabled {

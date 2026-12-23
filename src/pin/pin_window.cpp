@@ -4,6 +4,7 @@
 #include "capture/capture_toolbar.h"
 #include "ocr/ocr_worker.h"
 #include "platform/win_window_style.h"
+#include "ui/glass_controls.h"
 #include "ui/icon_factory.h"
 #include "ui/theme.h"
 
@@ -53,29 +54,22 @@ PinWindow::PinWindow(
     }
 
     // Hover mini action pill (floating external bar strictly outside pin bounds)
-    m_hoverBar = new QWidget(nullptr);
-    m_hoverBar->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-    m_hoverBar->setAttribute(Qt::WA_ShowWithoutActivating, true);
-    m_hoverBar->setAttribute(Qt::WA_TranslucentBackground, true);
-    m_hoverBar->setAttribute(Qt::WA_StyledBackground, true);
-    m_hoverBar->setStyleSheet(QStringLiteral(
-        "QWidget { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(36, 42, 60, 224), stop:1 rgba(18, 22, 34, 232)); "
-        "border: 1px solid rgba(255, 255, 255, 44); border-radius: 12px; }"
-        "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 3px; color: #F0F5FF; font-size: 11px; }"
-        "QToolButton:hover { background: rgba(255, 255, 255, 32); border-color: rgba(255, 255, 255, 34); }"
-        "QToolButton:pressed { background: rgba(255, 255, 255, 16); }"));
-    m_hoverBar->installEventFilter(this);
+    auto* hoverBar = new GlassPanelWidget(7.0, nullptr);
+    hoverBar->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    hoverBar->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    hoverBar->installEventFilter(this);
+    m_hoverBar = hoverBar;
     auto* hlay = new QHBoxLayout(m_hoverBar);
     hlay->setContentsMargins(6, 4, 6, 4);
-    hlay->setSpacing(3);
+    hlay->setSpacing(2);
 
     auto addHoverBtn = [&](IconId icon, const QString& tip, const QColor& tint, auto slot) {
-        auto* btn = new QToolButton(m_hoverBar);
+        auto* btn = new GlassToolButton(m_hoverBar);
         btn->setFixedSize(24, 24);
+        btn->setCornerRadius(5.0);
         btn->setIconSize(QSize(15, 15));
         btn->setIcon(makeIcon(icon, tint, 15));
         btn->setToolTip(tip);
-        btn->setCursor(Qt::PointingHandCursor);
         connect(btn, &QToolButton::clicked, this, slot);
         hlay->addWidget(btn);
         return btn;
@@ -83,28 +77,31 @@ PinWindow::PinWindow(
 
     addHoverBtn(IconId::Ocr, QStringLiteral("识别文字 OCR (O)"), theme::kAccent, &PinWindow::triggerOcr);
     addHoverBtn(IconId::OverlayTranslate, QStringLiteral("贴图覆盖翻译 (T)"), theme::kAccent, &PinWindow::triggerOverlayTranslate);
-    addHoverBtn(IconId::Translate, QStringLiteral("对照翻译弹窗 (Shift+T)"), QColor(200, 214, 236), &PinWindow::triggerTranslate);
+    addHoverBtn(IconId::Translate, QStringLiteral("对照翻译弹窗 (Shift+T)"), QColor(210, 214, 224), &PinWindow::triggerTranslate);
 
-    m_toggleTransBtn = new QToolButton(m_hoverBar);
-    m_toggleTransBtn->setFixedHeight(24);
-    m_toggleTransBtn->setCursor(Qt::PointingHandCursor);
-    m_toggleTransBtn->setToolTip(QStringLiteral("切换原文 / 覆盖译文 (Tab)"));
-    m_toggleTransBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: rgba(10, 132, 255, 190); color: #FFFFFF; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 600; }"
-        "QToolButton:hover { background: #2492FF; }"));
-    connect(m_toggleTransBtn, &QToolButton::clicked, this, &PinWindow::toggleOverlayTranslationView);
-    m_toggleTransBtn->setVisible(false);
+    auto* toggleBtn = new GlassToolButton(m_hoverBar);
+    toggleBtn->setPillTextMode(true);
+    toggleBtn->setCheckable(true);
+    toggleBtn->setChecked(true);
+    toggleBtn->setCornerRadius(5.0);
+    toggleBtn->setCustomPaddingX(7);
+    toggleBtn->setFixedHeight(24);
+    toggleBtn->setToolTip(QStringLiteral("切换原文 / 覆盖译文 (Tab)"));
+    connect(toggleBtn, &QToolButton::clicked, this, &PinWindow::toggleOverlayTranslationView);
+    toggleBtn->setVisible(false);
+    m_toggleTransBtn = toggleBtn;
     hlay->addWidget(m_toggleTransBtn);
 
-    addHoverBtn(IconId::Brush, QStringLiteral("二次标注 (Space)"), QColor(235, 240, 248), &PinWindow::toggleAnnotateMode);
-    addHoverBtn(IconId::Copy, QStringLiteral("复制图像 (Ctrl+C)"), QColor(235, 240, 248), &PinWindow::copyImageToClipboard);
-    addHoverBtn(IconId::Save, QStringLiteral("另存为 (Ctrl+S)"), QColor(235, 240, 248), [this]() {
+    addHoverBtn(IconId::Brush, QStringLiteral("二次标注 (Space)"), QColor(235, 236, 242), &PinWindow::toggleAnnotateMode);
+    addHoverBtn(IconId::Copy, QStringLiteral("复制图像 (Ctrl+C)"), QColor(235, 236, 242), &PinWindow::copyImageToClipboard);
+    addHoverBtn(IconId::Save, QStringLiteral("另存为 (Ctrl+S)"), QColor(235, 236, 242), [this]() {
         emit saveRequested(bakedOrientedImage());
     });
-    addHoverBtn(IconId::Close, QStringLiteral("关闭贴图 (Esc)"), theme::kDanger, [this]() {
+    auto* closeHoverBtn = addHoverBtn(IconId::Close, QStringLiteral("关闭贴图 (Esc)"), theme::kDanger, [this]() {
         emit closeRequested(this);
         close();
     });
+    closeHoverBtn->setDangerHover(true);
     m_hoverBar->adjustSize();
     m_hoverBar->hide();
 

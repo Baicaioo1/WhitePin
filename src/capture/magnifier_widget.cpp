@@ -1,6 +1,7 @@
 #include "capture/magnifier_widget.h"
 
 #include "capture/color_utils.h"
+#include "ui/glass_controls.h"
 #include "ui/theme.h"
 
 #include <QFont>
@@ -11,7 +12,8 @@ void paintMagnifierHud(
     QPainter& p,
     const QRect& canvasLogicalRect,
     const QImage& snapshotImage,
-    const MagnifierSample& sample) {
+    const MagnifierSample& sample,
+    const QImage* blurredBackdrop) {
     if (snapshotImage.isNull()) return;
 
     constexpr int kGridCells = 11;
@@ -40,7 +42,8 @@ void paintMagnifierHud(
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    theme::paintMacGlassPanel(p, hudRect, 8.0);
+    const QRectF blurSrc = mapBackdropSourceRect(hudRect, blurredBackdrop, canvasLogicalRect.size());
+    theme::paintMacGlassPanel(p, hudRect, 7.0, blurredBackdrop, blurSrc);
 
     // 11x11 pixel zoom grid
     p.save();
@@ -90,7 +93,7 @@ void paintMagnifierHud(
 
     // Info block below zoom area
     const int infoTop = zoomRect.bottom() + 8;
-    QFont infoFont(QStringLiteral("Consolas"));
+    QFont infoFont(theme::monoFontFamily());
     infoFont.setPixelSize(11);
     p.setFont(infoFont);
 
@@ -115,7 +118,7 @@ void paintMagnifierHud(
                Qt::AlignLeft | Qt::AlignVCenter, colorStr);
 
     // Mini key hints
-    QFont hintFont(QStringLiteral("Microsoft YaHei UI"));
+    QFont hintFont(theme::uiFontFamily());
     hintFont.setPixelSize(10);
     p.setFont(hintFont);
     p.setPen(theme::kTextMuted);

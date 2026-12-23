@@ -41,8 +41,13 @@ struct ScopedCf {
     }
 };
 
-std::mutex g_winPidMutex;
-std::unordered_map<uintptr_t, pid_t> g_windowPidMap;
+struct WinMeta {
+    pid_t pid = 0;
+    QRect physRect;
+};
+
+std::mutex g_winMetaMutex;
+std::unordered_map<uintptr_t, WinMeta> g_windowMetaMap;
 
 void appendUniqueRect(std::vector<QRect>& dst, const QRect& r) {
     if (static_cast<int>(dst.size()) >= kMaxAxNodes) return;
@@ -97,47 +102,63 @@ std::vector<QRect> collectAxRectsForWindow(
     std::vector<QRect> rects;
     if (!AXIsProcessTrusted()) return rects;
 
-    pid_t pid = 0;
+    WinMeta meta;
     {
-        std::lock_guard<std::mutex> lock(g_winPidMutex);
-        auto it = g_windowPidMap.find(windowId);
-        if (it == g_windowPidMap.end() || it->second <= 0) return rects;
-        pid = it->second;
+        std::lock_guard<std::mutex> lock(g_winMetaMutex);
+        auto it = g_windowMetaMap.find(windowId);
+        if (it == g_windowMetaMap.end() || it->second.pid <= 0) return rects;
+        meta = it->second;
     }
 
     @autoreleasepool {
         const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
         const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
 
-        ScopedCf<AXUIElementRef> appElem(AXUIElementCreateApplication(pid));
+        ScopedCf<AXUIElementRef> appElem(AXUIElementCreateApplication(meta.pid));
         if (!appElem.ptr) return rects;
 
-        // Focused/hit element at cursor via Accessibility hit-test
-        QRect winClip;
-        CFTypeRef focusedWinVal = nullptr;
-        if (AXUIElementCopyAttributeValue(appElem.ptr, kAXFocusedWindowAttribute, &focusedWinVal) == kAXErrorSuccess &&
-            focusedWinVal) {
-            QRect fwRect;
-            if (readAxRect(static_cast<AXUIElementRef>(focusedWinVal), topo, QRect(), &fwRect)) {
-                appendUniqueRect(rects, fwRect);
-                winClip = fwRect;
-            }
-            CFRelease(focusedWinVal);
+        // Clip strictly to the hovered window's CGWindowBounds rather than kAXFocusedWindowAttribute,
+        // which clears or points elsewhere for background windows when WhitePin activates.
+        const QRect winClip = meta.physRect;
+        if (!winClip.isEmpty()) {
+            appendUniqueRect(rects, winClip);
         }
 
         ScopedCf<AXUIElementRef> startElem;
         if (hasPoint) {
             AXUIElementRef hit = nullptr;
-            if (AXUIElementCopyElementAtPosition(appElem.ptr, static_cast<float>(cgPt.x), static_cast<float>(cgPt.y), &hit) == kAXErrorSuccess &&
-                hit) {
+            if (AXUIElementCopyElementAtPosition(appElem.ptr, static_cast<float>(cgPt.x), static_cast<float>(cgPt.y), &hit) != kAXErrorSuccess ||
+                !hit) {
+                if (hit) {
+                    CFRelease(hit);
+                    hit = nullptr;
+                }
+                ScopedCf<AXUIElementRef> sysWide(AXUIElementCreateSystemWide());
+                if (sysWide.ptr) {
+                    AXUIElementCopyElementAtPosition(sysWide.ptr, static_cast<float>(cgPt.x), static_cast<float>(cgPt.y), &hit);
+                }
+            }
+            if (hit) {
                 QRect hr;
                 if (readAxRect(hit, topo, winClip, &hr)) {
                     appendUniqueRect(rects, hr);
                 }
-                // Walk up parent chain to capture intermediate toolbars/panels/splits
+                // Walk up parent chain to capture intermediate toolbars/panels/splits up to kAXWindowRole
                 AXUIElementRef cur = hit;
                 CFRetain(cur);
                 for (int up = 0; up < 12 && cur; ++up) {
+                    CFTypeRef roleVal = nullptr;
+                    bool isWindowRole = false;
+                    if (AXUIElementCopyAttributeValue(cur, kAXRoleAttribute, &roleVal) == kAXErrorSuccess && roleVal) {
+                        isWindowRole = (CFGetTypeID(roleVal) == CFStringGetTypeID()) &&
+                                       CFEqual(roleVal, kAXWindowRole);
+                        CFRelease(roleVal);
+                    }
+                    if (isWindowRole) {
+                        CFRelease(cur);
+                        cur = nullptr;
+                        break;
+                    }
                     CFTypeRef parentVal = nullptr;
                     if (AXUIElementCopyAttributeValue(cur, kAXParentAttribute, &parentVal) != kAXErrorSuccess || !parentVal) {
                         CFRelease(cur);
@@ -157,6 +178,32 @@ std::vector<QRect> collectAxRectsForWindow(
             }
         }
 
+        if (!startElem.ptr) {
+            CFTypeRef winsVal = nullptr;
+            if (AXUIElementCopyAttributeValue(appElem.ptr, kAXWindowsAttribute, &winsVal) == kAXErrorSuccess &&
+                winsVal && CFGetTypeID(winsVal) == CFArrayGetTypeID()) {
+                CFArrayRef arr = static_cast<CFArrayRef>(winsVal);
+                const CFIndex total = CFArrayGetCount(arr);
+                qint64 bestOverlap = 0;
+                AXUIElementRef bestWin = nullptr;
+                for (CFIndex i = 0; i < total; ++i) {
+                    AXUIElementRef wEl = static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i));
+                    QRect wr;
+                    if (!readAxRect(wEl, topo, QRect(), &wr)) continue;
+                    const QRect inter = winClip.isEmpty() ? wr : wr.intersected(winClip);
+                    const qint64 area = static_cast<qint64>(inter.width()) * inter.height();
+                    if (area > bestOverlap) {
+                        bestOverlap = area;
+                        bestWin = wEl;
+                    }
+                }
+                if (bestWin) {
+                    CFRetain(bestWin);
+                    startElem.reset(bestWin);
+                }
+            }
+            if (winsVal) CFRelease(winsVal);
+        }
         if (!startElem.ptr) {
             CFTypeRef fw = nullptr;
             if (AXUIElementCopyAttributeValue(appElem.ptr, kAXFocusedWindowAttribute, &fw) == kAXErrorSuccess && fw) {
@@ -246,7 +293,7 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
             kCGNullWindowID);
         if (!list) return out;
 
-        std::unordered_map<uintptr_t, pid_t> nextPidMap;
+        std::unordered_map<uintptr_t, WinMeta> nextMetaMap;
         const CFIndex count = CFArrayGetCount(list);
         out.reserve(static_cast<size_t>(count));
 
@@ -259,7 +306,8 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
             if (pidNum && static_cast<uint32_t>(pidNum.unsignedIntValue) == excludePid) continue;
 
             NSNumber* layerNum = info[(__bridge NSString*)kCGWindowLayer];
-            if (layerNum && layerNum.intValue != 0) continue;
+            const int layer = layerNum ? layerNum.intValue : 0;
+            if (layer < 0 || layer >= 20) continue;
 
             NSNumber* alphaNum = info[(__bridge NSString*)kCGWindowAlpha];
             if (alphaNum && alphaNum.doubleValue <= 0.01) continue;
@@ -291,13 +339,13 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
             out.push_back(dr);
 
             if (pidNum) {
-                nextPidMap[wid] = static_cast<pid_t>(pidNum.intValue);
+                nextMetaMap[wid] = {static_cast<pid_t>(pidNum.intValue), phys};
             }
         }
         CFRelease(list);
 
-        std::lock_guard<std::mutex> lock(g_winPidMutex);
-        g_windowPidMap = std::move(nextPidMap);
+        std::lock_guard<std::mutex> lock(g_winMetaMutex);
+        g_windowMetaMap = std::move(nextMetaMap);
     }
     return out;
 }

@@ -6,10 +6,64 @@
 
 #include <QAction>
 #include <QIcon>
+#include <QImage>
 #include <QMenu>
+#include <QPixmap>
+#include <algorithm>
+
+namespace {
+
+QIcon makeCrispTrayIcon() {
+    QImage src(QStringLiteral(":/app_icon.png"));
+    if (src.isNull()) {
+        return QIcon(QStringLiteral(":/app_icon.png"));
+    }
+    src = src.convertToFormat(QImage::Format_ARGB32);
+
+#ifdef Q_OS_MACOS
+    // Trim outer transparent shadow margin so the white-tile logo fills the 18pt menu bar crisply.
+    int minX = src.width(), minY = src.height(), maxX = -1, maxY = -1;
+    for (int y = 0; y < src.height(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(src.constScanLine(y));
+        for (int x = 0; x < src.width(); ++x) {
+            if (qAlpha(line[x]) > 18) {
+                minX = std::min(minX, x);
+                minY = std::min(minY, y);
+                maxX = std::max(maxX, x);
+                maxY = std::max(maxY, y);
+            }
+        }
+    }
+    if (maxX > minX && maxY > minY) {
+        const int pad = std::max(2, qRound(std::max(maxX - minX, maxY - minY) * 0.04));
+        const QRect crop = QRect(minX - pad, minY - pad, maxX - minX + 1 + pad * 2, maxY - minY + 1 + pad * 2)
+                               .intersected(src.rect());
+        if (crop.isValid() && crop.width() >= 32 && crop.height() >= 32) {
+            src = src.copy(crop);
+        }
+    }
+    QIcon icon;
+    for (const auto& spec : {std::pair<int, qreal>{18, 1.0}, {22, 1.0}, {36, 2.0}, {44, 2.0}, {54, 3.0}, {66, 3.0}}) {
+        QPixmap pm = QPixmap::fromImage(
+            src.scaled(spec.first, spec.first, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        pm.setDevicePixelRatio(spec.second);
+        icon.addPixmap(pm);
+    }
+    return icon;
+#else
+    QIcon icon;
+    for (int px : {16, 20, 24, 32, 48, 64}) {
+        icon.addPixmap(QPixmap::fromImage(
+            src.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    }
+    return icon;
+#endif
+}
+
+}  // namespace
 
 TrayManager::TrayManager(QObject* parent) : QObject(parent) {
-    m_tray = new QSystemTrayIcon(QIcon(QStringLiteral(":/app_icon.png")), this);
+    m_tray = new QSystemTrayIcon(makeCrispTrayIcon(), this);
     m_tray->setToolTip(QStringLiteral("WhitePin · 轻量截图与贴图"));
 
     m_menu = new QMenu();

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build-macos}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
-VERSION="${VERSION:-1.3.0}"
+VERSION="${VERSION:-1.3.1}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PACKAGE_DMG="${PACKAGE_DMG:-1}"
 INSTALL_DEPS=0
@@ -63,7 +63,7 @@ if [[ ! -f "$SRC_ICON" ]]; then
 fi
 ICONSET_DIR="$ROOT_DIR/macos/AppIcon.iconset"
 ICNS_PATH="$ROOT_DIR/macos/AppIcon.icns"
-rm -rf "$ICONSET_DIR"
+rm -rf "$ICONSET_DIR" "$ICNS_PATH"
 mkdir -p "$ICONSET_DIR"
 
 for sz in 16 32 128 256 512; do
@@ -73,7 +73,11 @@ for sz in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
 rm -rf "$ICONSET_DIR"
-echo "==> Built macOS AppIcon.icns"
+if [[ ! -s "$ICNS_PATH" ]]; then
+    echo "ERROR: Failed to generate non-empty $ICNS_PATH" >&2
+    exit 1
+fi
+echo "==> Built macOS AppIcon.icns ($(wc -c < "$ICNS_PATH" | tr -d ' ') bytes)"
 
 GENERATOR_ARGS=()
 if command -v ninja >/dev/null 2>&1; then
@@ -127,8 +131,96 @@ if [[ -n "$MACDEPLOYQT" && -x "$MACDEPLOYQT" ]]; then
     "$MACDEPLOYQT" "$OUT_APP" -always-overwrite
 fi
 
-echo "==> Ad-hoc code signing WhitePin.app..."
-codesign --force --deep --timestamp=none --sign - "$OUT_APP"
+# Resolve or create a persistent local signing identity so macOS TCC remembers
+# Screen Recording & Accessibility grants across all future WhitePin updates.
+LOCAL_SIGN_CN="WhitePin Local Signing"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+
+ensure_local_signing_identity() {
+    local login_kc="${HOME}/Library/Keychains/login.keychain-db"
+    if [[ ! -f "$login_kc" ]]; then
+        login_kc="${HOME}/Library/Keychains/login.keychain"
+    fi
+    if [[ ! -f "$login_kc" ]]; then
+        return 1
+    fi
+    if security find-identity -p codesigning "$login_kc" 2>/dev/null | grep -q "\"${LOCAL_SIGN_CN}\""; then
+        SIGN_IDENTITY="$LOCAL_SIGN_CN"
+        return 0
+    fi
+    if [[ -n "${CI:-}" ]]; then
+        return 1
+    fi
+    if ! command -v openssl >/dev/null 2>&1; then
+        return 1
+    fi
+
+    echo "==> Creating persistent local signing certificate '${LOCAL_SIGN_CN}'..."
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    local pass="whitepin_local_cert"
+    cat > "$tmp_dir/cert.cnf" <<EOF
+[req]
+distinguished_name = dn
+x509_extensions = v3_codesign
+prompt = no
+[dn]
+CN = ${LOCAL_SIGN_CN}
+[v3_codesign]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+EOF
+    if openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+        -keyout "$tmp_dir/key.pem" -out "$tmp_dir/cert.pem" \
+        -config "$tmp_dir/cert.cnf" >/dev/null 2>&1; then
+        if ! openssl pkcs12 -export -legacy -out "$tmp_dir/cert.p12" \
+            -inkey "$tmp_dir/key.pem" -in "$tmp_dir/cert.pem" \
+            -passout "pass:${pass}" >/dev/null 2>&1; then
+            openssl pkcs12 -export -out "$tmp_dir/cert.p12" \
+                -inkey "$tmp_dir/key.pem" -in "$tmp_dir/cert.pem" \
+                -passout "pass:${pass}" >/dev/null 2>&1 || true
+        fi
+        if [[ -s "$tmp_dir/cert.p12" ]]; then
+            security import "$tmp_dir/cert.p12" -k "$login_kc" -P "$pass" \
+                -T /usr/bin/codesign -A >/dev/null 2>&1 || true
+            security add-trusted-cert -r trustRoot -p codeSign -k "$login_kc" "$tmp_dir/cert.pem" >/dev/null 2>&1 || true
+        fi
+    fi
+    rm -rf "$tmp_dir"
+    if security find-identity -p codesigning "$login_kc" 2>/dev/null | grep -q "\"${LOCAL_SIGN_CN}\""; then
+        SIGN_IDENTITY="$LOCAL_SIGN_CN"
+        return 0
+    fi
+    return 1
+}
+
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    ensure_local_signing_identity || true
+fi
+
+SIGNED_OK=0
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    echo "==> Signing WhitePin.app with persistent identity '${SIGN_IDENTITY}'..."
+    if [[ "$SIGN_IDENTITY" == "$LOCAL_SIGN_CN" ]]; then
+        if codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" \
+            --requirements "=designated => identifier \"local.baicai.whitepin\" and certificate leaf[subject.CN] = \"${LOCAL_SIGN_CN}\"" \
+            "$OUT_APP"; then
+            SIGNED_OK=1
+        fi
+    else
+        if codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" "$OUT_APP"; then
+            SIGNED_OK=1
+        fi
+    fi
+    if [[ "$SIGNED_OK" == "0" ]]; then
+        echo "WARNING: Persistent signing failed (keychain may be locked); falling back to ad-hoc signing." >&2
+    fi
+fi
+if [[ "$SIGNED_OK" == "0" ]]; then
+    echo "==> Ad-hoc code signing WhitePin.app..."
+    codesign --force --deep --timestamp=none --sign - "$OUT_APP"
+fi
 codesign --verify --strict "$OUT_APP"
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
@@ -154,6 +246,10 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
 
     cp -R "$OUT_APP" "$DMG_STAGE/WhitePin.app"
     ln -s /Applications "$DMG_STAGE/Applications"
+    cp "$ICNS_PATH" "$DMG_STAGE/.VolumeIcon.icns"
+    if command -v SetFile >/dev/null 2>&1; then
+        SetFile -a C "$DMG_STAGE" >/dev/null 2>&1 || true
+    fi
     if [[ -f "$ROOT_DIR/macos/使用说明.txt" ]]; then
         cp "$ROOT_DIR/macos/使用说明.txt" "$DMG_STAGE/使用说明.txt"
     fi
@@ -169,16 +265,41 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_LOCAL" == "1" ]]; then
+    LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     echo "==> Installing WhitePin.app into /Applications..."
     pkill -x WhitePin >/dev/null 2>&1 || true
+    sleep 0.4
+    BACKUP_DIR="${HOME}/Library/Application Support/WhitePin/backup"
+    mkdir -p "$BACKUP_DIR"
+    # Remove any previously backed-up .app bundles so LaunchServices never indexes stale icons/versions.
+    find "$BACKUP_DIR" -maxdepth 1 -name "*.app" -exec rm -rf {} + 2>/dev/null || true
     if [[ -d "/Applications/WhitePin.app" ]]; then
-        BACKUP_DIR="${HOME}/Library/Application Support/WhitePin/backup"
-        mkdir -p "$BACKUP_DIR"
-        BACKUP_PATH="$BACKUP_DIR/WhitePin-$(date +%Y%m%d_%H%M%S).app"
-        mv "/Applications/WhitePin.app" "$BACKUP_PATH"
-        echo "    Backed up previous WhitePin.app to $BACKUP_PATH"
+        BACKUP_TGZ="$BACKUP_DIR/WhitePin-$(date +%Y%m%d_%H%M%S).tar.gz"
+        tar -czf "$BACKUP_TGZ" -C /Applications WhitePin.app 2>/dev/null || true
+        echo "    Archived previous WhitePin.app to $BACKUP_TGZ"
     fi
-    cp -R "$OUT_APP" "/Applications/WhitePin.app"
+    if [[ -x "$LSREG" ]]; then
+        "$LSREG" -u "$BUILD_DIR/WhitePin.app" >/dev/null 2>&1 || true
+        "$LSREG" -u "$OUT_APP" >/dev/null 2>&1 || true
+    fi
+    rm -rf "/Applications/WhitePin.app"
+    ditto "$OUT_APP" "/Applications/WhitePin.app"
+    xattr -dr com.apple.quarantine "/Applications/WhitePin.app" >/dev/null 2>&1 || true
+    touch "/Applications/WhitePin.app" \
+          "/Applications/WhitePin.app/Contents/Info.plist" \
+          "/Applications/WhitePin.app/Contents/Resources/AppIcon.icns"
     codesign --verify --strict "/Applications/WhitePin.app"
-    echo "==> Installed /Applications/WhitePin.app"
+    if [[ -x "$LSREG" ]]; then
+        "$LSREG" -f -R -trusted "/Applications/WhitePin.app" >/dev/null 2>&1 || true
+    fi
+    if [[ -z "${CI:-}" ]]; then
+        killall Dock >/dev/null 2>&1 || true
+        sleep 0.3
+        open -a "/Applications/WhitePin.app" >/dev/null 2>&1 || true
+    fi
+    echo "==> Installed and relaunched /Applications/WhitePin.app"
+    if [[ "$SIGNED_OK" == "1" ]]; then
+        echo "    Signed with '${SIGN_IDENTITY}' — future updates will retain macOS TCC permissions automatically."
+        echo "    (If upgrading from an older ad-hoc build, click '重置旧授权记录' once in WhitePin's permission dialog.)"
+    fi
 fi

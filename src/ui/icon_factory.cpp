@@ -6,7 +6,7 @@
 #include <QPen>
 
 QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
-    constexpr qreal kDpr = 2.0;
+    constexpr qreal kDpr = 3.0;
     const int px = qRound(logicalSize * kDpr);
     QPixmap pm(px, px);
     pm.fill(Qt::transparent);
@@ -14,9 +14,10 @@ QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
 
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.scale(logicalSize / 24.0, logicalSize / 24.0);
 
-    QPen pen(color, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen pen(color, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
 
