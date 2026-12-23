@@ -3,14 +3,17 @@
 #include "platform/win_http.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QUrl>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -165,6 +168,13 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
     if (info.downloadUrl.isEmpty()) {
         info.downloadUrl = base + QLatin1Char('/') + info.assetName;
     }
+    if (info.sha256Url.isEmpty()) {
+#ifdef Q_OS_MACOS
+        info.sha256Url = base + QStringLiteral("/SHA256SUMS.txt");
+#else
+        info.sha256Url = base + QLatin1Char('/') + info.assetName + QStringLiteral(".sha256");
+#endif
+    }
 }
 
 QString currentReleaseNotes() {
@@ -174,17 +184,104 @@ QString currentReleaseNotes() {
         "• 替换未通过校验时绝不静默关闭旧程序，改为保留运行并保存安装包至下载目录打开向导；全过程日志写入 ~/Library/Application Support/WhitePin/last_update.log 便于排查。");
 }
 
-QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode) {
+bool isTrustedGitHubUrl(const QString& url) {
+    const QUrl parsed(url.trimmed());
+    if (!parsed.isValid() || parsed.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    const QString host = parsed.host().toLower();
+    if (host == QLatin1String("github.com")) {
+        return parsed.path().startsWith(QLatin1String("/Baicaioo1/WhitePin/"), Qt::CaseInsensitive);
+    }
+    return host == QLatin1String("objects.githubusercontent.com") ||
+           host == QLatin1String("release-assets.githubusercontent.com");
+}
+
+QString normalizeSha256Hex(const QString& raw) {
+    QString s = raw.trimmed().toLower();
+    if (s.startsWith(QLatin1String("sha256:"))) {
+        s = s.mid(7).trimmed();
+    }
+    if (s.size() != 64) {
+        return {};
+    }
+    for (QChar ch : s) {
+        const ushort u = ch.unicode();
+        const bool isHex = (u >= '0' && u <= '9') || (u >= 'a' && u <= 'f');
+        if (!isHex) {
+            return {};
+        }
+    }
+    return s;
+}
+
+QString parseSha256Manifest(const QString& content, const QString& assetName) {
+    const QString want = QFileInfo(QString(assetName).replace(QLatin1Char('\\'), QLatin1Char('/'))).fileName().toLower();
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+    for (const QString& rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+            continue;
+        }
+        const QStringList fields = line.split(wsRe, Qt::SkipEmptyParts);
+        if (fields.isEmpty()) {
+            continue;
+        }
+        const QString sum = normalizeSha256Hex(fields[0]);
+        if (sum.isEmpty()) {
+            continue;
+        }
+        if (fields.size() == 1) {
+            return sum;
+        }
+        QString entryName = fields[1];
+        if (entryName.startsWith(QLatin1Char('*'))) {
+            entryName.remove(0, 1);
+        }
+        const QString entryBase = QFileInfo(entryName.replace(QLatin1Char('\\'), QLatin1Char('/'))).fileName().toLower();
+        if (want.isEmpty() || entryBase == want) {
+            return sum;
+        }
+    }
+    return {};
+}
+
+QString computeFileSha256(const QString& filePath, QString* errorOut) {
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errorOut) *errorOut = QStringLiteral("无法读取下载文件以计算 SHA-256");
+        return {};
+    }
+    QCryptographicHash hasher(QCryptographicHash::Sha256);
+    QByteArray buf;
+    buf.resize(64 * 1024);
+    while (!f.atEnd()) {
+        const qint64 n = f.read(buf.data(), buf.size());
+        if (n < 0) {
+            if (errorOut) *errorOut = QStringLiteral("读取下载文件失败");
+            return {};
+        }
+        if (n > 0) {
+            hasher.addData(QByteArrayView(buf.constData(), n));
+        }
+    }
+    return QString::fromLatin1(hasher.result().toHex());
+}
+
+QVector<DownloadRoute> buildDownloadRoutes(
+    const QString& canonicalUrl,
+    const QString& mirrorMode,
+    bool allowMirrors) {
     QVector<DownloadRoute> routes;
     const QString clean = canonicalUrl.trimmed();
-    if (clean.isEmpty()) return routes;
+    if (clean.isEmpty() || !isTrustedGitHubUrl(clean)) return routes;
 
     const QString mode = mirrorMode.trimmed().toLower();
-    const bool isGitHubUrl = clean.startsWith(QLatin1String("https://github.com/"), Qt::CaseInsensitive) ||
-                             clean.startsWith(QLatin1String("https://objects.githubusercontent.com/"), Qt::CaseInsensitive);
     const DownloadRoute direct{QStringLiteral("直连 GitHub"), clean, false};
 
-    if (!isGitHubUrl || mode == QLatin1String("direct")) {
+    // Never route unverified downloads through third-party mirrors.
+    if (!allowMirrors || mode == QLatin1String("direct")) {
         routes.push_back(direct);
         return routes;
     }
@@ -209,7 +306,8 @@ bool validateDownloadedPayload(
     const QString& filePath,
     const QString& assetName,
     QString* errorOut,
-    qint64 minBytesOverride) {
+    qint64 minBytesOverride,
+    const QString& expectedSha256) {
     const QFileInfo fi(filePath);
     const qint64 minBytes = (minBytesOverride >= 0) ? minBytesOverride : (512LL * 1024LL);
     if (!fi.exists() || !fi.isFile() || fi.size() < minBytes) {
@@ -247,6 +345,23 @@ bool validateDownloadedPayload(
     } else if (targetName.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive)) {
         if (head.size() < 4 || head.left(4) != QByteArrayLiteral("xar!")) {
             if (errorOut) *errorOut = QStringLiteral("macOS 安装包头校验失败（非 xar/pkg 文件）");
+            return false;
+        }
+    }
+
+    const QString cleanExpected = expectedSha256.trimmed();
+    if (!cleanExpected.isEmpty()) {
+        const QString wantSha = normalizeSha256Hex(cleanExpected);
+        if (wantSha.isEmpty()) {
+            if (errorOut) *errorOut = QStringLiteral("官方 SHA-256 校验值格式无效");
+            return false;
+        }
+        const QString actualSha = computeFileSha256(filePath, errorOut);
+        if (actualSha.isEmpty()) {
+            return false;
+        }
+        if (actualSha != wantSha) {
+            if (errorOut) *errorOut = QStringLiteral("安装包 SHA-256 校验不匹配，已删除异常文件");
             return false;
         }
     }
@@ -360,24 +475,46 @@ UpdateInfo parseGitHubReleaseJson(
 #endif
     QString fallbackUrl;
     QString fallbackName;
+    QString fallbackSha;
+    QString sumsUrl;
+    QHash<QString, QString> shaAssetUrls;
     for (const QJsonValue& val : assets) {
         const QJsonObject a = val.toObject();
         const QString name = a.value(QStringLiteral("name")).toString().trimmed();
         const QString dl = a.value(QStringLiteral("browser_download_url")).toString().trimmed();
+        const QString digest = normalizeSha256Hex(a.value(QStringLiteral("digest")).toString());
         if (name.isEmpty() || dl.isEmpty()) continue;
-        if (name.endsWith(preferredExt, Qt::CaseInsensitive)) {
+        const QString lowerName = name.toLower();
+        if (lowerName == QLatin1String("sha256sums.txt")) {
+            sumsUrl = dl;
+            continue;
+        }
+        if (lowerName.endsWith(QLatin1String(".sha256"))) {
+            shaAssetUrls.insert(lowerName, dl);
+            continue;
+        }
+        if (info.downloadUrl.isEmpty() && name.endsWith(preferredExt, Qt::CaseInsensitive)) {
             info.assetName = name;
             info.downloadUrl = dl;
-            break;
-        }
-        if (fallbackUrl.isEmpty() && name.endsWith(fallbackExt, Qt::CaseInsensitive)) {
+            info.expectedSha256 = digest;
+        } else if (fallbackUrl.isEmpty() && name.endsWith(fallbackExt, Qt::CaseInsensitive)) {
             fallbackName = name;
             fallbackUrl = dl;
+            fallbackSha = digest;
         }
     }
     if (info.downloadUrl.isEmpty() && !fallbackUrl.isEmpty()) {
         info.assetName = fallbackName;
         info.downloadUrl = fallbackUrl;
+        info.expectedSha256 = fallbackSha;
+    }
+    if (!info.assetName.isEmpty()) {
+        const QString specificKey = info.assetName.toLower() + QStringLiteral(".sha256");
+        if (shaAssetUrls.contains(specificKey)) {
+            info.sha256Url = shaAssetUrls.value(specificKey);
+        } else if (!sumsUrl.isEmpty()) {
+            info.sha256Url = sumsUrl;
+        }
     }
     return info;
 }
@@ -524,6 +661,8 @@ struct UpdateService::Impl {
         QString url;
         QString filename;
         QString mirrorMode;
+        QString expectedSha256;
+        QString sha256Url;
     };
 
     UpdateService* owner = nullptr;
@@ -610,11 +749,51 @@ struct UpdateService::Impl {
                     {L"Accept", L"application/octet-stream"},
                 };
 
-                QVector<updater_util::DownloadRoute> routes =
-                    updater_util::buildDownloadRoutes(job.url, job.mirrorMode);
-                QVector<int> latencies(routes.size(), 99999);
-
                 const quint64 reqId = job.reqId;
+                if (!updater_util::isTrustedGitHubUrl(job.url)) {
+                    if (!stop.load()) {
+                        update_installer::InstallResult failedRes;
+                        failedRes.outcome = update_installer::InstallOutcome::Failed;
+                        failedRes.message = QStringLiteral("更新下载地址不受信任，已中止下载");
+                        emit owner->updateApplied(reqId, failedRes);
+                    }
+                    continue;
+                }
+
+                // Only fetch checksum manifests directly from trusted official GitHub URLs.
+                QString expectedSha = updater_util::normalizeSha256Hex(job.expectedSha256);
+                if (expectedSha.isEmpty()) {
+                    QStringList shaCandidates;
+                    if (!job.sha256Url.trimmed().isEmpty()) {
+                        shaCandidates.push_back(job.sha256Url.trimmed());
+                    }
+                    shaCandidates.push_back(job.url.trimmed() + QStringLiteral(".sha256"));
+                    const int lastSlash = job.url.lastIndexOf(QLatin1Char('/'));
+                    if (lastSlash > 0) {
+                        shaCandidates.push_back(job.url.left(lastSlash + 1) + QStringLiteral("SHA256SUMS.txt"));
+                    }
+                    for (const QString& candUrl : shaCandidates) {
+                        if (stop.load() || cancelDownload.load()) break;
+                        if (!updater_util::isTrustedGitHubUrl(candUrl)) continue;
+                        const win_http::HttpResponse sumResp = win_http::get(candUrl.toStdWString(), headers, 8000);
+                        if (sumResp.error.empty() && sumResp.statusCode >= 200 && sumResp.statusCode < 300) {
+                            const QString body = QString::fromUtf8(sumResp.body.data(), static_cast<int>(sumResp.body.size()));
+                            const QString parsedSum = updater_util::parseSha256Manifest(body, safeName);
+                            if (!parsedSum.isEmpty()) {
+                                expectedSha = parsedSum;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                const bool allowMirrors = !expectedSha.isEmpty();
+                QVector<updater_util::DownloadRoute> routes =
+                    updater_util::buildDownloadRoutes(job.url, job.mirrorMode, allowMirrors);
+                if (!allowMirrors && !stop.load() && job.mirrorMode.trimmed().toLower() != QLatin1String("direct")) {
+                    emit owner->routeStatusChanged(reqId, QStringLiteral("未获取到官方 SHA-256，已禁用加速镜像并切换为 GitHub 直连…"));
+                }
+                QVector<int> latencies(routes.size(), 99999);
                 if (job.mirrorMode.trimmed().toLower() == QLatin1String("auto") && routes.size() > 1 && !cancelDownload.load()) {
                     if (!stop.load()) {
                         emit owner->routeStatusChanged(reqId, QStringLiteral("正在测速优选最快下载线路…"));
@@ -697,7 +876,7 @@ struct UpdateService::Impl {
 
                     if (dl.ok) {
                         QString validErr;
-                        if (updater_util::validateDownloadedPayload(destPath, safeName, &validErr)) {
+                        if (updater_util::validateDownloadedPayload(destPath, safeName, &validErr, -1, expectedSha)) {
                             break;
                         }
                         dl.ok = false;
@@ -759,12 +938,14 @@ quint64 UpdateService::checkLatestAsync(const QString& mirrorMode) {
 quint64 UpdateService::downloadAndInstallAsync(
     const QString& url,
     const QString& suggestedFilename,
-    const QString& mirrorMode) {
+    const QString& mirrorMode,
+    const QString& expectedSha256,
+    const QString& sha256Url) {
     m_impl->cancelDownload.store(false);
     const quint64 id = m_nextId.fetch_add(1);
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
-        m_impl->queue.push_back({Impl::JobKind::DownloadAsset, id, url, suggestedFilename, mirrorMode});
+        m_impl->queue.push_back({Impl::JobKind::DownloadAsset, id, url, suggestedFilename, mirrorMode, expectedSha256, sha256Url});
     }
     m_impl->cv.notify_one();
     return id;

@@ -587,7 +587,8 @@ UpdateDialog* AppController::ensureUpdateDialog() {
         connect(dlg, &UpdateDialog::downloadRequested, this, [this](const UpdateInfo& info) {
             if (!info.downloadUrl.isEmpty()) {
                 m_pendingDownloadReq = m_updateService->downloadAndInstallAsync(
-                    info.downloadUrl, info.assetName, m_settings.updateMirrorMode);
+                    info.downloadUrl, info.assetName, m_settings.updateMirrorMode,
+                    info.expectedSha256, info.sha256Url);
             }
         });
         connect(dlg, &UpdateDialog::cancelDownloadRequested, m_updateService, &UpdateService::cancelDownload);

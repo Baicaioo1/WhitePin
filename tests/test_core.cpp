@@ -2294,6 +2294,14 @@ void testUpdaterRoutesAndPayloadValidation() {
     const auto rAuto = updater_util::buildDownloadRoutes(ghUrl, QStringLiteral("auto"));
     CHECK(rAuto.size() == 4);
 
+    // Zero-trust mirror guard: without official checksum or for untrusted URLs, never use third-party mirrors.
+    const auto rDirectOnly = updater_util::buildDownloadRoutes(ghUrl, QStringLiteral("mirror"), false);
+    CHECK(rDirectOnly.size() == 1 && !rDirectOnly[0].isMirror);
+    CHECK(updater_util::isTrustedGitHubUrl(ghUrl));
+    CHECK(!updater_util::isTrustedGitHubUrl(QStringLiteral("http://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/a.exe")));
+    CHECK(!updater_util::isTrustedGitHubUrl(QStringLiteral("https://evil.example.com/WhitePin.exe")));
+    CHECK(updater_util::buildDownloadRoutes(QStringLiteral("https://evil.example.com/WhitePin.exe"), QStringLiteral("auto")).isEmpty());
+
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
 
@@ -2336,6 +2344,35 @@ void testUpdaterRoutesAndPayloadValidation() {
         f.write(buf);
     }
     CHECK(updater_util::validateDownloadedPayload(goodPkg, QStringLiteral("app.pkg"), nullptr, 64));
+
+    const QString goodPkgSha = updater_util::computeFileSha256(goodPkg);
+    CHECK(goodPkgSha.size() == 64);
+    CHECK(updater_util::validateDownloadedPayload(goodPkg, QStringLiteral("app.pkg"), nullptr, 64, goodPkgSha));
+    QString shaErr;
+    CHECK(!updater_util::validateDownloadedPayload(goodPkg, QStringLiteral("app.pkg"), &shaErr, 64, QString(64, QLatin1Char('0'))));
+    CHECK(shaErr.contains(QStringLiteral("SHA-256")));
+    CHECK(updater_util::parseSha256Manifest(
+              goodPkgSha + QStringLiteral("  WhitePin-v1.3.4-macos.pkg\n"),
+              QStringLiteral("WhitePin-v1.3.4-macos.pkg")) == goodPkgSha);
+    CHECK(updater_util::parseSha256Manifest(
+              QStringLiteral("sha256:") + goodPkgSha + QLatin1Char('\n'),
+              QStringLiteral("WhitePin-v1.3.4-win64-Setup.exe")) == goodPkgSha);
+    CHECK(updater_util::parseSha256Manifest(
+              goodPkgSha + QStringLiteral("  other.pkg\n"),
+              QStringLiteral("WhitePin-v1.3.4-macos.pkg")).isEmpty());
+
+    const QByteArray digestJson = R"({
+        "tag_name": "v1.4.0",
+        "assets": [
+            {"name": "WhitePin-v1.4.0-win64-Setup.exe", "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "browser_download_url": "https://github.com/Baicaioo1/WhitePin/releases/download/v1.4.0/WhitePin-v1.4.0-win64-Setup.exe"},
+            {"name": "WhitePin-v1.4.0-win64-Setup.exe.sha256", "browser_download_url": "https://github.com/Baicaioo1/WhitePin/releases/download/v1.4.0/WhitePin-v1.4.0-win64-Setup.exe.sha256"},
+            {"name": "WhitePin-v1.4.0-macos.pkg", "digest": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", "browser_download_url": "https://github.com/Baicaioo1/WhitePin/releases/download/v1.4.0/WhitePin-v1.4.0-macos.pkg"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Baicaioo1/WhitePin/releases/download/v1.4.0/SHA256SUMS.txt"}
+        ]
+    })";
+    const UpdateInfo digestInfo = updater_util::parseGitHubReleaseJson(digestJson, QStringLiteral("1.3.4"), true);
+    CHECK(digestInfo.expectedSha256.size() == 64);
+    CHECK(!digestInfo.sha256Url.isEmpty());
 
     const UpdateInfo metaInfo = updater_util::parseReleaseMetaFallback(
         QByteArrayLiteral(R"({"version":"9.9.9"})"),

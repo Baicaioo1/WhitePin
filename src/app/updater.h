@@ -15,6 +15,8 @@ struct UpdateInfo {
     QString releaseUrl;
     QString downloadUrl;
     QString assetName;
+    QString expectedSha256;
+    QString sha256Url;
     QString releaseNotes;
     bool hasUpdate = false;
     QString error;
@@ -42,12 +44,20 @@ QString extractReleaseNotesFromWebHtml(const QString& html, const QString& versi
 void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller);
 QString currentReleaseNotes();
 bool isInstalledPackage();
-QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode);
+bool isTrustedGitHubUrl(const QString& url);
+QString normalizeSha256Hex(const QString& raw);
+QString parseSha256Manifest(const QString& content, const QString& assetName);
+QString computeFileSha256(const QString& filePath, QString* errorOut = nullptr);
+QVector<DownloadRoute> buildDownloadRoutes(
+    const QString& canonicalUrl,
+    const QString& mirrorMode,
+    bool allowMirrors = true);
 bool validateDownloadedPayload(
     const QString& filePath,
     const QString& assetName,
     QString* errorOut = nullptr,
-    qint64 minBytesOverride = -1);
+    qint64 minBytesOverride = -1,
+    const QString& expectedSha256 = {});
 UpdateInfo parseReleaseMetaFallback(
     const QByteArray& metaJson,
     const QByteArray& changelogMd,
@@ -72,7 +82,9 @@ public:
     quint64 downloadAndInstallAsync(
         const QString& url,
         const QString& suggestedFilename,
-        const QString& mirrorMode = QStringLiteral("auto"));
+        const QString& mirrorMode = QStringLiteral("auto"),
+        const QString& expectedSha256 = {},
+        const QString& sha256Url = {});
     void cancelDownload();
 
 signals:

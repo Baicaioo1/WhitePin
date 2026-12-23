@@ -146,6 +146,18 @@ QString extractAndValidateAppFromPkg(
         return {};
     }
 
+    QProcess signProc;
+    signProc.start(QStringLiteral("/usr/bin/codesign"), {QStringLiteral("--verify"), QStringLiteral("--deep"), QStringLiteral("--strict"), foundApp});
+    if (!signProc.waitForFinished(30000) || signProc.exitStatus() != QProcess::NormalExit || signProc.exitCode() != 0) {
+        if (errorOut) {
+            const QString errTxt = QString::fromUtf8(signProc.readAllStandardError()).trimmed();
+            *errorOut = errTxt.isEmpty()
+                ? QStringLiteral("新版应用代码签名校验失败，已中止安装")
+                : QStringLiteral("新版应用代码签名校验失败：%1").arg(errTxt);
+        }
+        return {};
+    }
+
     QProcess::execute(QStringLiteral("/usr/bin/xattr"), {QStringLiteral("-dr"), QStringLiteral("com.apple.quarantine"), foundApp});
     if (extractedVersionOut) *extractedVersionOut = foundVersion;
     return foundApp;
