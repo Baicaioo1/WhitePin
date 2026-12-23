@@ -158,14 +158,18 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     connect(m_trayMgr, &TrayManager::toggleAllPinsRequested, m_pinMgr, &PinManager::toggleAllVisible);
     connect(m_trayMgr, &TrayManager::disableClickThroughRequested, m_pinMgr, &PinManager::disableAllClickThrough);
     connect(m_trayMgr, &TrayManager::closeAllPinsRequested, m_pinMgr, &PinManager::closeAll);
-    connect(m_trayMgr, &TrayManager::elevateRestartRequested, this, []() {
+    connect(m_trayMgr, &TrayManager::elevateRestartRequested, this, [this]() {
         if (relaunchElevated()) {
-            QApplication::quit();
+            if (m_updateDlg) m_updateDlg->prepareForAppExit();
+            QApplication::exit(0);
         }
     });
     connect(m_trayMgr, &TrayManager::checkUpdatesRequested, this, &AppController::openUpdateDialogManual);
     connect(m_trayMgr, &TrayManager::settingsRequested, this, &AppController::openSettings);
-    connect(m_trayMgr, &TrayManager::quitRequested, qApp, &QApplication::quit);
+    connect(m_trayMgr, &TrayManager::quitRequested, this, [this]() {
+        if (m_updateDlg) m_updateDlg->prepareForAppExit();
+        QApplication::exit(0);
+    });
 
     connect(m_updateService, &UpdateService::checkFinished, this, &AppController::onUpdateCheckFinished);
     connect(m_updateService, &UpdateService::routeStatusChanged, this,
@@ -195,7 +199,15 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                         m_updateDlg->setInstallingState(res.message);
                     }
                     cancelActiveCaptureOrSession();
-                    QTimer::singleShot(150, qApp, &QApplication::quit);
+                    QTimer::singleShot(80, this, [this]() {
+                        if (m_updateDlg) {
+                            m_updateDlg->prepareForAppExit();
+                        }
+                        if (m_settingsDlg) m_settingsDlg->close();
+                        if (m_permDlg) m_permDlg->close();
+                        if (m_pinMgr) m_pinMgr->closeAll();
+                        QApplication::exit(0);
+                    });
                 } else if (res.outcome == update_installer::InstallOutcome::ManualFallback) {
                     if (m_updateDlg) {
                         m_updateDlg->setManualInstallReady(res.manualFilePath, res.message);
@@ -543,9 +555,10 @@ void AppController::openSettings() {
         persistAndSyncUpdatePrefs();
     });
     connect(dlg, &SettingsDialog::macPermissionsRequested, this, &AppController::showMacPermissionsDialog);
-    connect(dlg, &SettingsDialog::elevateRestartRequested, this, []() {
+    connect(dlg, &SettingsDialog::elevateRestartRequested, this, [this]() {
         if (relaunchElevated()) {
-            QApplication::quit();
+            if (m_updateDlg) m_updateDlg->prepareForAppExit();
+            QApplication::exit(0);
         }
     });
     m_settingsDlg = dlg;

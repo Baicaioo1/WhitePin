@@ -148,18 +148,19 @@ InstallResult prepareAndApplyUpdate(
     }
     const qint64 pid = QCoreApplication::applicationPid();
 
-    if (canWriteDirect) {
-        if (onStatus) onStatus(QStringLiteral("正在解压并校验新版应用…"));
-        QString extractErr;
-        const QString extractedApp = extractAndValidateAppFromPkg(downloadedFilePath, stage, &extractErr);
-        if (extractedApp.isEmpty()) {
-            result.outcome = InstallOutcome::Failed;
-            result.message = extractErr;
-            return result;
-        }
+    if (onStatus) onStatus(QStringLiteral("正在解压并校验新版应用…"));
+    QString extractErr;
+    const QString extractedApp = extractAndValidateAppFromPkg(downloadedFilePath, stage, &extractErr);
+    if (extractedApp.isEmpty()) {
+        result.outcome = InstallOutcome::Failed;
+        result.message = extractErr;
+        return result;
+    }
 
+    const QString backupApp = QDir(parentDir).filePath(QStringLiteral(".WhitePin-old-%1.app").arg(pid));
+
+    if (canWriteDirect) {
         if (onStatus) onStatus(QStringLiteral("正在应用内替换并自动重启 WhitePin…"));
-        const QString backupApp = QDir(parentDir).filePath(QStringLiteral(".WhitePin-old-%1.app").arg(pid));
         const QString scriptPath = QDir(stage).filePath(QStringLiteral("apply_update.sh"));
         const QString script = QStringLiteral(
             "#!/bin/sh\n"
@@ -172,9 +173,23 @@ InstallResult prepareAndApplyUpdate(
             "i=0\n"
             "while kill -0 \"$PID\" 2>/dev/null; do\n"
             "  i=$((i + 1))\n"
-            "  [ \"$i\" -ge 120 ] && break\n"
+            "  if [ \"$i\" -ge 40 ]; then\n"
+            "    kill -TERM \"$PID\" 2>/dev/null || true\n"
+            "    sleep 2\n"
+            "    kill -KILL \"$PID\" 2>/dev/null || true\n"
+            "    break\n"
+            "  fi\n"
             "  sleep 0.2\n"
             "done\n"
+            "if pgrep -x WhitePin >/dev/null 2>&1; then\n"
+            "  pkill -TERM -x WhitePin 2>/dev/null || true\n"
+            "  j=0\n"
+            "  while pgrep -x WhitePin >/dev/null 2>&1 && [ \"$j\" -lt 10 ]; do\n"
+            "    j=$((j + 1))\n"
+            "    sleep 0.2\n"
+            "  done\n"
+            "  pkill -KILL -x WhitePin 2>/dev/null || true\n"
+            "fi\n"
             "sleep 0.2\n"
             "if [ -f \"$TARGET/Contents/MacOS/whitepin.ini\" ] && [ ! -f \"$APPDATA/whitepin.ini\" ]; then\n"
             "  mkdir -p \"$APPDATA\" 2>/dev/null || true\n"
@@ -188,10 +203,10 @@ InstallResult prepareAndApplyUpdate(
             "  rm -rf \"$BACKUP\" 2>/dev/null || true\n"
             "  /usr/bin/xattr -dr com.apple.quarantine \"$TARGET\" 2>/dev/null || true\n"
             "  /usr/bin/touch \"$TARGET\" \"$TARGET/Contents/Info.plist\" \"$TARGET/Contents/Resources/AppIcon.icns\" 2>/dev/null || true\n"
-            "  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R \"$TARGET\" 2>/dev/null || true\n"
+            "  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R -trusted \"$TARGET\" 2>/dev/null || true\n"
             "  if [ -x \"$TARGET/Contents/MacOS/WhitePin\" ]; then\n"
             "    sleep 0.3\n"
-            "    /usr/bin/open -n \"$TARGET\" --args --post-update\n"
+            "    /usr/bin/open \"$TARGET\" --args --post-update\n"
             "  fi\n"
             "  rm -rf \"$STAGE\" 2>/dev/null || true\n"
             "else\n"
@@ -220,49 +235,79 @@ InstallResult prepareAndApplyUpdate(
     }
 
     if (onStatus) onStatus(QStringLiteral("正在请求系统管理员授权以自动替换并重启…"));
+    QDir().mkpath(appDataDir);
     const uid_t uid = ::getuid();
+    const QString logPath = QDir(appDataDir).filePath(QStringLiteral("last_update.log"));
     const QString scriptPath = QDir(stage).filePath(QStringLiteral("apply_admin_update.sh"));
     const QString script = QStringLiteral(
         "#!/bin/sh\n"
         "PID=%1\n"
         "USER_ID=%2\n"
-        "PKG=%3\n"
-        "STAGE=%4\n"
-        "APPDATA=%5\n"
-        "TARGET_APP=\"/Applications/WhitePin.app\"\n"
+        "NEW_APP=%3\n"
+        "TARGET=%4\n"
+        "BACKUP=%5\n"
+        "STAGE=%6\n"
+        "APPDATA=%7\n"
+        "echo \"[WhitePin Update] start pid=$PID target=$TARGET\"\n"
         "i=0\n"
         "while kill -0 \"$PID\" 2>/dev/null; do\n"
         "  i=$((i + 1))\n"
-        "  [ \"$i\" -ge 120 ] && break\n"
+        "  if [ \"$i\" -ge 40 ]; then\n"
+        "    kill -TERM \"$PID\" 2>/dev/null || true\n"
+        "    sleep 2\n"
+        "    kill -KILL \"$PID\" 2>/dev/null || true\n"
+        "    break\n"
+        "  fi\n"
         "  sleep 0.2\n"
         "done\n"
-        "sleep 0.3\n"
-        "if [ -f \"$TARGET_APP/Contents/MacOS/whitepin.ini\" ] && [ ! -f \"$APPDATA/whitepin.ini\" ]; then\n"
+        "if pgrep -x WhitePin >/dev/null 2>&1; then\n"
+        "  pkill -TERM -x WhitePin 2>/dev/null || true\n"
+        "  j=0\n"
+        "  while pgrep -x WhitePin >/dev/null 2>&1 && [ \"$j\" -lt 10 ]; do\n"
+        "    j=$((j + 1))\n"
+        "    sleep 0.2\n"
+        "  done\n"
+        "  pkill -KILL -x WhitePin 2>/dev/null || true\n"
+        "fi\n"
+        "sleep 0.2\n"
+        "if [ -f \"$TARGET/Contents/MacOS/whitepin.ini\" ] && [ ! -f \"$APPDATA/whitepin.ini\" ]; then\n"
         "  mkdir -p \"$APPDATA\" 2>/dev/null || true\n"
-        "  cp \"$TARGET_APP/Contents/MacOS/whitepin.ini\" \"$APPDATA/whitepin.ini\" 2>/dev/null || true\n"
+        "  cp \"$TARGET/Contents/MacOS/whitepin.ini\" \"$APPDATA/whitepin.ini\" 2>/dev/null || true\n"
         "  chown \"$USER_ID\" \"$APPDATA\" \"$APPDATA/whitepin.ini\" 2>/dev/null || true\n"
         "fi\n"
-        "if /usr/sbin/installer -pkg \"$PKG\" -target /; then\n"
-        "  /usr/bin/xattr -dr com.apple.quarantine \"$TARGET_APP\" 2>/dev/null || true\n"
-        "  /usr/bin/touch \"$TARGET_APP\" \"$TARGET_APP/Contents/Info.plist\" \"$TARGET_APP/Contents/Resources/AppIcon.icns\" 2>/dev/null || true\n"
-        "  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R \"$TARGET_APP\" 2>/dev/null || true\n"
-        "  if [ -x \"$TARGET_APP/Contents/MacOS/WhitePin\" ]; then\n"
-        "    sleep 0.3\n"
-        "    /bin/launchctl asuser \"$USER_ID\" /usr/bin/open -n \"$TARGET_APP\" --args --post-update\n"
-        "  fi\n"
-        "else\n"
-        "  /bin/launchctl asuser \"$USER_ID\" /usr/bin/open \"$PKG\"\n"
+        "rm -rf \"$BACKUP\" 2>/dev/null || true\n"
+        "if [ -d \"$TARGET\" ]; then\n"
+        "  mv \"$TARGET\" \"$BACKUP\" || { echo \"[WhitePin Update] backup mv failed\"; exit 1; }\n"
         "fi\n"
-        "rm -rf \"$STAGE\" 2>/dev/null || true\n")
+        "if mv \"$NEW_APP\" \"$TARGET\"; then\n"
+        "  rm -rf \"$BACKUP\" 2>/dev/null || true\n"
+        "  chown -R \"$USER_ID\" \"$TARGET\" 2>/dev/null || true\n"
+        "  /usr/bin/xattr -dr com.apple.quarantine \"$TARGET\" 2>/dev/null || true\n"
+        "  /usr/bin/touch \"$TARGET\" \"$TARGET/Contents/Info.plist\" \"$TARGET/Contents/Resources/AppIcon.icns\" 2>/dev/null || true\n"
+        "  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R -trusted \"$TARGET\" 2>/dev/null || true\n"
+        "  if [ -x \"$TARGET/Contents/MacOS/WhitePin\" ]; then\n"
+        "    sleep 0.3\n"
+        "    /bin/launchctl asuser \"$USER_ID\" /usr/bin/open \"$TARGET\" --args --post-update\n"
+        "  fi\n"
+        "  rm -rf \"$STAGE\" 2>/dev/null || true\n"
+        "  echo \"[WhitePin Update] success\"\n"
+        "else\n"
+        "  echo \"[WhitePin Update] replace mv failed, rolling back\"\n"
+        "  [ -d \"$BACKUP\" ] && mv \"$BACKUP\" \"$TARGET\"\n"
+        "  exit 1\n"
+        "fi\n")
         .arg(QString::number(pid),
              QString::number(static_cast<qint64>(uid)),
-             shellSingleQuote(downloadedFilePath),
+             shellSingleQuote(extractedApp),
+             shellSingleQuote(currentApp),
+             shellSingleQuote(backupApp),
              shellSingleQuote(stage),
              shellSingleQuote(appDataDir));
 
     if (writeExecutableScript(scriptPath, script)) {
         const QString shellCmd =
-            QStringLiteral("/bin/sh %1 </dev/null >/dev/null 2>&1 &").arg(shellSingleQuote(scriptPath));
+            QStringLiteral("/usr/bin/nohup /bin/sh %1 </dev/null >%2 2>&1 &")
+                .arg(shellSingleQuote(scriptPath), shellSingleQuote(logPath));
         const QString appleScript =
             QStringLiteral("do shell script \"%1\" with administrator privileges").arg(appleScriptEscape(shellCmd));
         QProcess osaProc;

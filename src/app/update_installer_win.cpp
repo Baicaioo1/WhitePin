@@ -214,7 +214,12 @@ QString buildWindowsSetupScript(
     const QString fallbackQ = psSingleQuote(stripTrailingSlashes(fallbackDownloadPath));
 
     return QStringLiteral(
-        "Wait-Process -Id %1 -Timeout 30 -ErrorAction SilentlyContinue\r\n"
+        "Wait-Process -Id %1 -Timeout 12 -ErrorAction SilentlyContinue\r\n"
+        "$pOld = Get-Process -Id %1 -ErrorAction SilentlyContinue\r\n"
+        "if ($pOld) {\r\n"
+        "    Stop-Process -Id %1 -Force -ErrorAction SilentlyContinue\r\n"
+        "    Start-Sleep -Milliseconds 300\r\n"
+        "}\r\n"
         "$exePath = %3\r\n"
         "for ($w = 0; $w -lt 24; $w++) {\r\n"
         "    if (-not (Test-Path -LiteralPath $exePath)) { break }\r\n"
@@ -265,7 +270,12 @@ QString buildWindowsPortableScript(
     const QString fallbackQ = psSingleQuote(stripTrailingSlashes(fallbackZipPath));
 
     return QStringLiteral(
-        "Wait-Process -Id %1 -Timeout 30 -ErrorAction SilentlyContinue\r\n"
+        "Wait-Process -Id %1 -Timeout 12 -ErrorAction SilentlyContinue\r\n"
+        "$pOld = Get-Process -Id %1 -ErrorAction SilentlyContinue\r\n"
+        "if ($pOld) {\r\n"
+        "    Stop-Process -Id %1 -Force -ErrorAction SilentlyContinue\r\n"
+        "    Start-Sleep -Milliseconds 300\r\n"
+        "}\r\n"
         "$exePath = %4\r\n"
         "for ($w = 0; $w -lt 30; $w++) {\r\n"
         "    if (-not (Test-Path -LiteralPath $exePath)) { break }\r\n"

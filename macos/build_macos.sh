@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build-macos}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
-VERSION="${VERSION:-1.3.1}"
+VERSION="${VERSION:-1.3.2}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PACKAGE_DMG="${PACKAGE_DMG:-1}"
 INSTALL_DEPS=0
@@ -232,8 +232,15 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
     mkdir -p "$PKG_WORK" "$DMG_STAGE"
 
     PAYLOAD_PKG="$PKG_WORK/WhitePinPayload.pkg"
+    PKG_ROOT="$PKG_WORK/root"
+    COMPONENTS_PLIST="$PKG_WORK/components.plist"
+    mkdir -p "$PKG_ROOT"
+    ditto "$OUT_APP" "$PKG_ROOT/WhitePin.app"
+    pkgbuild --analyze --root "$PKG_ROOT" "$COMPONENTS_PLIST" >/dev/null
+    /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$COMPONENTS_PLIST"
     pkgbuild \
-        --component "$OUT_APP" \
+        --root "$PKG_ROOT" \
+        --component-plist "$COMPONENTS_PLIST" \
         --install-location "/Applications" \
         --identifier "local.baicai.whitepin.pkg" \
         --version "$VERSION" \
@@ -268,7 +275,14 @@ if [[ "$INSTALL_LOCAL" == "1" ]]; then
     LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     echo "==> Installing WhitePin.app into /Applications..."
     pkill -x WhitePin >/dev/null 2>&1 || true
-    sleep 0.4
+    for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        pgrep -x WhitePin >/dev/null 2>&1 || break
+        sleep 0.2
+    done
+    if pgrep -x WhitePin >/dev/null 2>&1; then
+        pkill -9 -x WhitePin >/dev/null 2>&1 || true
+        sleep 0.3
+    fi
     BACKUP_DIR="${HOME}/Library/Application Support/WhitePin/backup"
     mkdir -p "$BACKUP_DIR"
     # Remove any previously backed-up .app bundles so LaunchServices never indexes stale icons/versions.

@@ -36,6 +36,7 @@
 
 #include "annotation/annotation_model.h"
 #include "app/settings.h"
+#include "app/single_instance.h"
 #include "app/update_installer.h"
 #include "app/updater.h"
 #include "capture/capture_overlay.h"
@@ -2017,6 +2018,7 @@ void testUpdaterAndDialog() {
             QStringLiteral("C:\\Temp\\WhitePinUpdate\\"),
             trickyDir + QStringLiteral("Downloads\\Setup.exe"));
         CHECK(setupScript.contains(QStringLiteral("Wait-Process -Id 4242")));
+        CHECK(setupScript.contains(QStringLiteral("Stop-Process -Id 4242 -Force")));
         CHECK(setupScript.contains(QStringLiteral("O''Brien")));
         CHECK(setupScript.contains(QStringLiteral("'/VERYSILENT'")));
         CHECK(setupScript.contains(QStringLiteral("'/CLOSEAPPLICATIONS'")));
@@ -2030,6 +2032,7 @@ void testUpdaterAndDialog() {
             QStringLiteral("C:\\Temp\\WhitePinUpdate\\"),
             trickyDir + QStringLiteral("Downloads\\pack.zip"));
         CHECK(portScript.contains(QStringLiteral("Wait-Process -Id 5353")));
+        CHECK(portScript.contains(QStringLiteral("Stop-Process -Id 5353 -Force")));
         CHECK(portScript.contains(QStringLiteral("robocopy 'C:\\Temp\\extracted\\WhitePin' 'D:\\O''Brien\\桌面 应用\\WhitePin'")));
         CHECK(portScript.contains(QStringLiteral("/XF 'whitepin.ini' 'snappin.ini'")));
         CHECK(!portScript.contains(QStringLiteral("\\'")));
@@ -2042,7 +2045,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("中性烟熏石墨灰")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("prepareForAppExit")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2072,6 +2075,26 @@ void testUpdaterAndDialog() {
     CHECK(updDlg.subtitleText().contains(QStringLiteral("自动替换")));
     updDlg.reject();  // Installing state must block accidental Esc/close
     CHECK(updDlg.mode() == UpdateDialog::Mode::Installing);
+    updDlg.show();
+    QCoreApplication::processEvents();
+    CHECK(!updDlg.close());  // User close button still blocked during install
+    updDlg.prepareForAppExit();
+    QCoreApplication::processEvents();
+    CHECK(!updDlg.isVisible());
+
+    // SingleInstanceGuard prevents duplicate concurrent instances and releases cleanly
+    const QString testLockName = QStringLiteral("WhitePin_UnitTest_Lock_%1")
+                                     .arg(QCoreApplication::applicationPid());
+    {
+        SingleInstanceGuard g1(testLockName, 0);
+        CHECK(g1.isPrimary());
+        SingleInstanceGuard g2(testLockName, 0);
+        CHECK(!g2.isPrimary());
+    }
+    {
+        SingleInstanceGuard g3(testLockName, 0);
+        CHECK(g3.isPrimary());
+    }
 
     updDlg.setManualInstallReady(QStringLiteral("C:/Downloads/WhitePin-v1.2.0-win64-Setup.exe"), QStringLiteral("目录只读"));
     CHECK(updDlg.mode() == UpdateDialog::Mode::ReadyToInstall);
@@ -2118,9 +2141,9 @@ void testUpdaterAndDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         UpdateInfo previewInfo = parsed;
-        previewInfo.currentVersion = QStringLiteral("1.3.0");
-        previewInfo.latestVersion = QStringLiteral("1.3.1");
-        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.1-win64-Setup.exe");
+        previewInfo.currentVersion = QStringLiteral("1.3.1");
+        previewInfo.latestVersion = QStringLiteral("1.3.2");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.2-win64-Setup.exe");
         previewInfo.releaseNotes = updater_util::currentReleaseNotes();
         updDlg.setCheckResult(previewInfo);
         updDlg.show();
