@@ -46,6 +46,7 @@ QImage cgImageToQImage(CGImageRef cgImg, double dpr) {
 CGImageRef captureDisplayWithScreenCaptureKit(
     SCDisplay* scDisp,
     NSArray<SCRunningApplication*>* excludedApps,
+    CGRect sourceLogicalBounds,
     int outPixelW,
     int outPixelH) {
     if (!scDisp || outPixelW <= 0 || outPixelH <= 0) return nullptr;
@@ -54,8 +55,10 @@ CGImageRef captureDisplayWithScreenCaptureKit(
                                                   excludingApplications:excludedApps ?: @[]
                                                        exceptingWindows:@[]];
     SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
+    config.sourceRect = CGRectMake(0, 0, sourceLogicalBounds.size.width, sourceLogicalBounds.size.height);
     config.width = static_cast<size_t>(outPixelW);
     config.height = static_cast<size_t>(outPixelH);
+    config.scalesToFit = YES;
     config.showsCursor = NO;
     config.capturesAudio = NO;
     config.pixelFormat = kCVPixelFormatType_32BGRA;
@@ -122,7 +125,7 @@ DesktopSnapshot captureAllMonitors() {
             if (!matched) continue;
 
             CGImageRef cgImg = captureDisplayWithScreenCaptureKit(
-                matched, excludedApps, d.physicalRect.width(), d.physicalRect.height());
+                matched, excludedApps, d.cgBounds, d.physicalRect.width(), d.physicalRect.height());
             if (!cgImg) continue;
 
             MonitorSnapshot ms;
@@ -130,9 +133,16 @@ DesktopSnapshot captureAllMonitors() {
             CGImageRelease(cgImg);
             if (ms.image.isNull()) continue;
 
-            ms.physicalRect = d.physicalRect;
             ms.logicalRect = d.logicalRect;
+            ms.physicalRect = QRect(d.physicalRect.topLeft(), ms.image.size());
             ms.dpr = d.dpr;
+            if (ms.logicalRect.width() > 0) {
+                const double exactDpr = static_cast<double>(ms.image.width()) / ms.logicalRect.width();
+                if (exactDpr >= 0.5 && exactDpr <= 6.0) {
+                    ms.dpr = exactDpr;
+                    ms.image.setDevicePixelRatio(exactDpr);
+                }
+            }
             ms.deviceName = d.deviceName;
             vRect = vRect.isNull() ? ms.physicalRect : vRect.united(ms.physicalRect);
             snap.monitors.push_back(std::move(ms));

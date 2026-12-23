@@ -61,8 +61,7 @@ inline DisplayTopology queryTopology() {
     for (uint32_t i = 0; i < count; ++i) {
         const CGDirectDisplayID did = ids[i];
         const CGRect cg = CGDisplayBounds(did);
-        const double dpr = queryDisplayScale(did);
-        topo.maxDpr = std::max(topo.maxDpr, dpr);
+        double dpr = queryDisplayScale(did);
 
         DisplayCoordInfo info;
         info.displayId = did;
@@ -79,6 +78,9 @@ inline DisplayTopology queryTopology() {
             for (NSScreen* scr in [NSScreen screens]) {
                 NSNumber* num = scr.deviceDescription[@"NSScreenNumber"];
                 if (num && static_cast<CGDirectDisplayID>(num.unsignedIntValue) == did) {
+                    if (scr.backingScaleFactor > 0.0) {
+                        info.dpr = static_cast<double>(scr.backingScaleFactor);
+                    }
                     if (scr.localizedName && scr.localizedName.length > 0) {
                         info.deviceName = QString::fromNSString(scr.localizedName);
                     }
@@ -86,6 +88,7 @@ inline DisplayTopology queryTopology() {
                 }
             }
         }
+        topo.maxDpr = std::max(topo.maxDpr, info.dpr);
         topo.displays.push_back(std::move(info));
     }
 

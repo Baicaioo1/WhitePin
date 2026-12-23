@@ -28,6 +28,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -44,8 +45,10 @@ private:
     TranslateConfig m_config;
     quint64 m_activeReqId = 0;
     bool m_styled = false;
+    bool m_dragPressed = false;
     bool m_dragging = false;
-    QPoint m_dragOffset;
+    QPointF m_dragPressGlobal;
+    QPoint m_dragInitialPos;
     Qt::Edges m_resizeEdges;
     QPoint m_resizePressGlobal;
     QRect m_resizeInitialGeom;

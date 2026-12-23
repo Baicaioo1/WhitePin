@@ -10,6 +10,7 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -22,6 +23,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 
 TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
     : QWidget(parent), m_service(service) {
@@ -189,6 +191,13 @@ void TranslatePopup::showEvent(QShowEvent* event) {
     }
 }
 
+void TranslatePopup::hideEvent(QHideEvent* event) {
+    m_dragPressed = false;
+    m_dragging = false;
+    m_resizeEdges = {};
+    QWidget::hideEvent(event);
+}
+
 Qt::Edges TranslatePopup::hitTestResizeEdges(const QPoint& pt) const {
     constexpr int kEdge = 8;
     constexpr int kCorner = 15;
@@ -222,8 +231,10 @@ void TranslatePopup::mousePressEvent(QMouseEvent* event) {
             return;
         }
         if (event->position().y() <= 44) {
-            m_dragging = true;
-            m_dragOffset = event->globalPosition().toPoint() - pos();
+            m_dragPressed = true;
+            m_dragging = false;
+            m_dragPressGlobal = event->globalPosition();
+            m_dragInitialPos = frameGeometry().topLeft();
             return;
         }
     }
@@ -232,6 +243,10 @@ void TranslatePopup::mousePressEvent(QMouseEvent* event) {
 
 void TranslatePopup::mouseMoveEvent(QMouseEvent* event) {
     if (m_resizeEdges != Qt::Edges{}) {
+        if (!(event->buttons() & Qt::LeftButton)) {
+            m_resizeEdges = {};
+            return;
+        }
         const QPoint d = event->globalPosition().toPoint() - m_resizePressGlobal;
         QRect g = m_resizeInitialGeom;
         const int minW = minimumWidth();
@@ -253,8 +268,18 @@ void TranslatePopup::mouseMoveEvent(QMouseEvent* event) {
         setGeometry(g);
         return;
     }
-    if (m_dragging) {
-        move(event->globalPosition().toPoint() - m_dragOffset);
+    if (m_dragPressed || m_dragging) {
+        if (!(event->buttons() & Qt::LeftButton)) {
+            m_dragPressed = false;
+            m_dragging = false;
+            return;
+        }
+        const QPointF delta = event->globalPosition() - m_dragPressGlobal;
+        if (!m_dragging && std::hypot(delta.x(), delta.y()) < 3.0) {
+            return;
+        }
+        m_dragging = true;
+        move(m_dragInitialPos + delta.toPoint());
         return;
     }
 
@@ -274,6 +299,7 @@ void TranslatePopup::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void TranslatePopup::mouseReleaseEvent(QMouseEvent* event) {
+    m_dragPressed = false;
     m_dragging = false;
     m_resizeEdges = {};
     QWidget::mouseReleaseEvent(event);

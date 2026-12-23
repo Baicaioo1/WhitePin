@@ -44,7 +44,7 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     connect(m_captureMgr, &CaptureController::capturePinned, this,
             [this](const QImage& img, const QPoint& pos, double dpr) {
                 m_lastCapturedImage = img;
-                m_pinMgr->pinImage(img, pos, dpr);
+                m_pinMgr->pinImage(img, pos, dpr, QString(), true);
             });
     connect(m_captureMgr, &CaptureController::captureSaved, this, [this](const QString&, const QImage& img) {
         m_lastCapturedImage = img;
@@ -418,7 +418,7 @@ void AppController::startScrollSession(const QRect& physRect, const QRect& logRe
                 m_lastCapturedImage = img;
                 session->deleteLater();
                 m_scrollSession = nullptr;
-                m_pinMgr->pinImage(img, pos, d);
+                m_pinMgr->pinImage(img, pos, d, QString(), true);
             });
     connect(session, &ScrollCaptureSession::finishedSave, this, [this, session](const QImage& img) {
         m_lastCapturedImage = img;

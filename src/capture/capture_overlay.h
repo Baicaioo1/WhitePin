@@ -76,6 +76,8 @@ public:
     CaptureToolbar* toolbar() const { return m_toolbar; }
     void pinCurrentSelection();
     QImage bakeSelection(bool applyCorners = true) const;
+    const QRect& monitorLogicalRect() const { return m_snap.logicalRect; }
+    QPoint monitorOriginOffset() const;
 
 signals:
     void activated(CaptureOverlay* self);
@@ -90,6 +92,9 @@ signals:
     void cancelRequested();
 
 protected:
+    void showEvent(QShowEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -100,6 +105,8 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
+    double scaleX() const;
+    double scaleY() const;
     QPointF toLocalPhysical(const QPointF& logicalPt) const;
     QPoint toLocalPhysicalInt(const QPoint& logicalPt) const;
     QRectF toLocalLogical(const QRectF& physRect) const;

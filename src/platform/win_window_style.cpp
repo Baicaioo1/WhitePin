@@ -13,6 +13,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QGuiApplication>
+#include <QRect>
 #include <QWidget>
 
 namespace {
@@ -161,7 +162,7 @@ double currentProcessWorkingSetMB() {
     return 0.0;
 }
 
-void prepareCaptureOverlayWindow(QWidget*) {}
+void prepareCaptureOverlayWindow(QWidget*, const QRect&) {}
 
 void prepareFloatingToolWindow(QWidget*) {}
 

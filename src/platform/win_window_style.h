@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QRect>
 
 class QWidget;
 
@@ -14,6 +15,6 @@ void applyWin11DarkWindowChrome(
 bool setAutostartEnabled(bool enabled);
 bool isAutostartEnabled();
 double currentProcessWorkingSetMB();
-void prepareCaptureOverlayWindow(QWidget* w);
+void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect = QRect());
 void prepareFloatingToolWindow(QWidget* w);
 void activateAppForDialog(QWidget* w);

@@ -28,7 +28,8 @@ public:
         const QImage& image,
         const QPoint& globalLogicalPos = QPoint(),
         double sourceDpr = 1.0,
-        const QString& sourceText = QString());
+        const QString& sourceText = QString(),
+        bool hasExplicitPos = false);
 
     PinWindow* pinFromClipboard(const QImage& fallbackLastCapture);
 
