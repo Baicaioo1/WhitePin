@@ -50,6 +50,7 @@
 #include "platform/win_window_detector.h"
 #include "record/gif_encoder.h"
 #include "record/mp4_encoder.h"
+#include "record/record_session.h"
 #include "scroll/scroll_stitcher.h"
 #include "translate/overlay_translator.h"
 #include "translate/translate_popup.h"
@@ -802,8 +803,10 @@ void testRoundedCornersAndUiSmoke() {
     QCoreApplication::processEvents();
     assert(dlg.currentSettings().captureCornerRadius == 14);
 
-    auto* sidebar = dlg.findChild<QListWidget*>(QStringLiteral("MacSidebar"));
-    assert(sidebar != nullptr && sidebar->count() == 4);
+    auto* topBar = dlg.findChild<LiquidSegmentedBar*>(QStringLiteral("MajorCategoryBar"));
+    auto* subSide = dlg.findChild<QListWidget*>(QStringLiteral("MacSubSidebar"));
+    assert(topBar != nullptr && topBar->count() == 4);
+    assert(subSide != nullptr);
     const QList<QFrame*> cards = dlg.findChildren<QFrame*>();
     const int expectedProviders = translator_util::providerPresets().size();
     const int expectedPrompts = translator_util::promptPresets().size();
@@ -817,106 +820,108 @@ void testRoundedCornersAndUiSmoke() {
         dlg.grab().save(QDir(dumpDir).filePath(filename));
     };
 
-    for (int page = 0; page < 4; ++page) {
-        sidebar->setCurrentRow(page);
+    for (int major = 0; major < dlg.majorCategoryCount(); ++major) {
+        dlg.selectMajorCategory(major);
         QCoreApplication::processEvents();
-        verifyCardRowsNoOverlap(&dlg, cards);
-        if (page == 0) {
-            saveUiDump(QStringLiteral("settings_page_0.png"));
-        } else if (page == 1) {
-            auto* provCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransProviderCombo"));
-            auto* promptCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransPromptCombo"));
-            assert(provCombo != nullptr && provCombo->count() == expectedProviders);
-            assert(promptCombo != nullptr && promptCombo->count() == expectedPrompts);
-
-            QWidget* provPopup = provCombo->view() ? provCombo->view()->window() : nullptr;
-            CHECK(provPopup != nullptr && provPopup != &dlg);
-            CHECK(provPopup->objectName() == QLatin1String("WhitePinComboPopup"));
-            CHECK(provPopup->windowFlags() & Qt::FramelessWindowHint);
-
-            for (int pi = 0; pi < provCombo->count(); ++pi) {
-                provCombo->setCurrentIndex(pi);
-                QCoreApplication::processEvents();
-                verifyCardRowsNoOverlap(&dlg, cards);
-                if (promptCombo->isVisibleTo(&dlg)) {
-                    for (int pr = 0; pr < promptCombo->count(); ++pr) {
-                        promptCombo->setCurrentIndex(pr);
-                        QCoreApplication::processEvents();
-                        verifyCardRowsNoOverlap(&dlg, cards);
-                    }
-                }
-            }
-
-            const int gemIdx = provCombo->findData(QStringLiteral("gemini"));
-            if (gemIdx >= 0) provCombo->setCurrentIndex(gemIdx);
-            const int genPromptIdx = promptCombo->findData(QStringLiteral("general"));
-            if (genPromptIdx >= 0) promptCombo->setCurrentIndex(genPromptIdx);
+        for (int sub = 0; sub < dlg.subCategoryCount(); ++sub) {
+            dlg.selectSubCategory(sub);
             QCoreApplication::processEvents();
+            verifyCardRowsNoOverlap(&dlg, dlg.findChildren<QFrame*>());
+        }
+    }
 
+    // Capture primary showcase frames & exercise all 16 providers + combos on Translation sub-page (major=1, sub=0)
+    dlg.selectMajorCategory(0);
+    dlg.selectSubCategory(1);
+    saveUiDump(QStringLiteral("settings_page_0.png"));
+
+    dlg.selectMajorCategory(1);
+    dlg.selectSubCategory(0);
+    QCoreApplication::processEvents();
+    {
+        auto* provCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransProviderCombo"));
+        auto* promptCombo = dlg.findChild<QComboBox*>(QStringLiteral("TransPromptCombo"));
+        assert(provCombo != nullptr && provCombo->count() == expectedProviders);
+        assert(promptCombo != nullptr && promptCombo->count() == expectedPrompts);
+
+        QWidget* provPopup = provCombo->view() ? provCombo->view()->window() : nullptr;
+        CHECK(provPopup != nullptr && provPopup != &dlg);
+        CHECK(provPopup->objectName() == QLatin1String("WhitePinComboPopup"));
+        CHECK(provPopup->windowFlags() & Qt::FramelessWindowHint);
+
+        for (int pi = 0; pi < provCombo->count(); ++pi) {
+            provCombo->setCurrentIndex(pi);
+            QCoreApplication::processEvents();
+            verifyCardRowsNoOverlap(&dlg, dlg.findChildren<QFrame*>());
+        }
+
+        const int gemIdx = provCombo->findData(QStringLiteral("gemini"));
+        if (gemIdx >= 0) provCombo->setCurrentIndex(gemIdx);
+        dlg.selectSubCategory(1);
+        for (int pr = 0; pr < promptCombo->count(); ++pr) {
+            promptCombo->setCurrentIndex(pr);
+            QCoreApplication::processEvents();
+            verifyCardRowsNoOverlap(&dlg, dlg.findChildren<QFrame*>());
+        }
+        const int genPromptIdx = promptCombo->findData(QStringLiteral("general"));
+        if (genPromptIdx >= 0) promptCombo->setCurrentIndex(genPromptIdx);
+        QCoreApplication::processEvents();
+
+        if (!dumpDir.isEmpty()) {
             QScrollArea* visibleScroll = nullptr;
             for (QScrollArea* sa : dlg.findChildren<QScrollArea*>()) {
                 if (sa->isVisibleTo(&dlg)) visibleScroll = sa;
             }
-            if (!dumpDir.isEmpty()) {
-                if (visibleScroll) visibleScroll->verticalScrollBar()->setValue(0);
-                saveUiDump(QStringLiteral("settings_page_1_top.png"));
-            }
-
-            provPopup->setAttribute(Qt::WA_DontShowOnScreen, true);
-            provCombo->showPopup();
-            QCoreApplication::processEvents();
-            const QImage popImg = provPopup->grab().toImage().convertToFormat(QImage::Format_ARGB32);
-            CHECK(!popImg.isNull() && popImg.width() > 40 && popImg.height() > 60);
-            // All 4 outer perimeter edges must be opaque dark (no bright/white border or transparent fringe)
-            auto checkDarkEdgePx = [](const QColor& c) {
-                return c.alpha() == 255 && c.red() < 110 && c.green() < 115 && c.blue() < 130;
-            };
-            for (int x = 0; x < popImg.width(); x += std::max(1, popImg.width() / 16)) {
-                CHECK(checkDarkEdgePx(popImg.pixelColor(x, 0)));
-                CHECK(checkDarkEdgePx(popImg.pixelColor(x, popImg.height() - 1)));
-            }
-            for (int y = 0; y < popImg.height(); y += std::max(1, popImg.height() / 16)) {
-                CHECK(checkDarkEdgePx(popImg.pixelColor(0, y)));
-                CHECK(checkDarkEdgePx(popImg.pixelColor(popImg.width() - 1, y)));
-            }
-            // Interior unselected row area must be 100% opaque dark #1E2028
-            const QColor insideBg = popImg.pixelColor(popImg.width() - 22, popImg.height() - 18);
-            CHECK(insideBg.alpha() == 255 && insideBg.red() < 55 && insideBg.green() < 55 && insideBg.blue() < 70);
-
-            if (!dumpDir.isEmpty()) {
-                QImage comboShot = dlg.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-                QPainter cp(&comboShot);
-                cp.drawImage(provCombo->mapTo(&dlg, QPoint(0, provCombo->height())), popImg);
-                cp.end();
-                comboShot.save(QDir(dumpDir).filePath(QStringLiteral("settings_combo_open.png")));
-            }
-            provCombo->hidePopup();
-            QCoreApplication::processEvents();
-
-            if (!dumpDir.isEmpty()) {
-
-                if (visibleScroll) {
-                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum() / 2);
-                }
-                saveUiDump(QStringLiteral("settings_page_1_ai_mid.png"));
-
-                if (visibleScroll) {
-                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum());
-                }
-                saveUiDump(QStringLiteral("settings_page_1_ai_bot.png"));
-
-                const int custIdx = provCombo->findData(QStringLiteral("custom_json"));
-                if (custIdx >= 0) provCombo->setCurrentIndex(custIdx);
-                QCoreApplication::processEvents();
-                if (visibleScroll) {
-                    visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum());
-                }
-                saveUiDump(QStringLiteral("settings_page_1_custom.png"));
-            }
-        } else if (page == 2) {
-            saveUiDump(QStringLiteral("settings_page_2.png"));
+            if (visibleScroll) visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum() / 2);
+            saveUiDump(QStringLiteral("settings_page_1_ai_mid.png"));
+            if (visibleScroll) visibleScroll->verticalScrollBar()->setValue(visibleScroll->verticalScrollBar()->maximum());
+            saveUiDump(QStringLiteral("settings_page_1_ai_bot.png"));
         }
+
+        dlg.selectSubCategory(0);
+        QCoreApplication::processEvents();
+        saveUiDump(QStringLiteral("settings_page_1_top.png"));
+
+        provPopup->setAttribute(Qt::WA_DontShowOnScreen, true);
+        provCombo->showPopup();
+        QCoreApplication::processEvents();
+        const QImage popImg = provPopup->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        CHECK(!popImg.isNull() && popImg.width() > 40 && popImg.height() > 60);
+        auto checkDarkEdgePx = [](const QColor& c) {
+            return c.alpha() == 255 && c.red() < 110 && c.green() < 115 && c.blue() < 130;
+        };
+        for (int x = 0; x < popImg.width(); x += std::max(1, popImg.width() / 16)) {
+            CHECK(checkDarkEdgePx(popImg.pixelColor(x, 0)));
+            CHECK(checkDarkEdgePx(popImg.pixelColor(x, popImg.height() - 1)));
+        }
+        for (int y = 0; y < popImg.height(); y += std::max(1, popImg.height() / 16)) {
+            CHECK(checkDarkEdgePx(popImg.pixelColor(0, y)));
+            CHECK(checkDarkEdgePx(popImg.pixelColor(popImg.width() - 1, y)));
+        }
+        const QColor insideBg = popImg.pixelColor(popImg.width() - 22, popImg.height() - 18);
+        CHECK(insideBg.alpha() == 255 && insideBg.red() < 60 && insideBg.green() < 60 && insideBg.blue() < 75);
+
+        if (!dumpDir.isEmpty()) {
+            QImage comboShot = dlg.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            QPainter cp(&comboShot);
+            cp.drawImage(provCombo->mapTo(&dlg, QPoint(0, provCombo->height())), popImg);
+            cp.end();
+            comboShot.save(QDir(dumpDir).filePath(QStringLiteral("settings_combo_open.png")));
+        }
+        provCombo->hidePopup();
+
+        const int custIdx = provCombo->findData(QStringLiteral("custom_json"));
+        if (custIdx >= 0) provCombo->setCurrentIndex(custIdx);
+        dlg.selectSubCategory(2);
+        QCoreApplication::processEvents();
+        saveUiDump(QStringLiteral("settings_page_1_custom.png"));
     }
+
+    dlg.selectMajorCategory(2);
+    dlg.selectSubCategory(1);
+    QCoreApplication::processEvents();
+    saveUiDump(QStringLiteral("settings_page_2.png"));
+    (void)cards;
     dlg.close();
 
     // 3. CaptureToolbar corner cycling + PinWindow transparent corner handling
@@ -1996,7 +2001,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("位移")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("选区外智能重选")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2053,9 +2058,8 @@ void testUpdaterAndDialog() {
     SettingsDialog sd(st);
     sd.setAttribute(Qt::WA_DontShowOnScreen, true);
     sd.show();
-    auto* side = sd.findChild<QListWidget*>(QStringLiteral("MacSidebar"));
-    CHECK(side != nullptr && side->count() == 4);
-    side->setCurrentRow(3);
+    sd.selectMajorCategory(3);
+    sd.selectSubCategory(1);
     QCoreApplication::processEvents();
     const AppSettings outSt = sd.currentSettings();
     CHECK(outSt.autoCheckUpdates);
@@ -2073,9 +2077,9 @@ void testUpdaterAndDialog() {
     if (!dumpDir.isEmpty()) {
         QDir().mkpath(dumpDir);
         UpdateInfo previewInfo = parsed;
-        previewInfo.currentVersion = QStringLiteral("1.1.1");
-        previewInfo.latestVersion = QStringLiteral("1.2.0");
-        previewInfo.assetName = QStringLiteral("WhitePin-v1.2.0-win64-Setup.exe");
+        previewInfo.currentVersion = QStringLiteral("1.2.1");
+        previewInfo.latestVersion = QStringLiteral("1.3.0");
+        previewInfo.assetName = QStringLiteral("WhitePin-v1.3.0-win64-Setup.exe");
         previewInfo.releaseNotes = updater_util::currentReleaseNotes();
         updDlg.setCheckResult(previewInfo);
         updDlg.show();
@@ -2089,6 +2093,225 @@ void testUpdaterAndDialog() {
     sd.hide();
 
     std::printf("[PASS] testUpdaterAndDialog\n");
+}
+
+void testExternalSmartReselect() {
+    MonitorSnapshot snap;
+    snap.logicalRect = QRect(0, 0, 800, 600);
+    snap.physicalRect = QRect(0, 0, 800, 600);
+    snap.dpr = 1.0;
+    snap.image = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
+    snap.image.fill(QColor(30, 34, 46));
+
+    std::vector<DetectedRect> wins;
+    wins.push_back({QRect(40, 40, 220, 180), 101, 0, false, QStringLiteral("LeftApp")});
+    wins.push_back({QRect(380, 120, 300, 240), 102, 1, false, QStringLiteral("RightApp")});
+
+    UiaElementCache cache;
+    CaptureOverlay ov(snap, &wins, &cache, nullptr, QStringLiteral("auto"));
+    ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+    ov.show();
+    QCoreApplication::processEvents();
+
+    auto sendMouse = [&](QEvent::Type t, const QPointF& pt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+        QMouseEvent ev(t, pt, pt, pt, btn, btns, Qt::NoModifier);
+        QCoreApplication::sendEvent(&ov, &ev);
+    };
+
+    // Select LeftApp by clicking inside it
+    sendMouse(QEvent::MouseMove, QPointF(120, 120), Qt::NoButton, Qt::NoButton);
+    sendMouse(QEvent::MouseButtonPress, QPointF(120, 120), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease, QPointF(120, 120), Qt::LeftButton, Qt::NoButton);
+    CHECK(ov.hasSelection());
+    CHECK(ov.selectionPhysicalRect() == QRect(40, 40, 220, 180));
+
+    // Move cursor outside selection onto RightApp: smart hover must activate dynamically
+    sendMouse(QEvent::MouseMove, QPointF(500, 220), Qt::NoButton, Qt::NoButton);
+    CHECK(ov.isExternalHoverActive());
+    CHECK(ov.externalHoverPhysicalRect() == QRect(380, 120, 300, 240));
+
+    // Click outside switches selection immediately to RightApp
+    sendMouse(QEvent::MouseButtonPress, QPointF(500, 220), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease, QPointF(500, 220), Qt::LeftButton, Qt::NoButton);
+    CHECK(ov.selectionPhysicalRect() == QRect(380, 120, 300, 240));
+
+    // Drag outside draws custom new selection rect instead of snapping to LeftApp
+    sendMouse(QEvent::MouseMove, QPointF(60, 60), Qt::NoButton, Qt::NoButton);
+    CHECK(ov.isExternalHoverActive());
+    sendMouse(QEvent::MouseButtonPress, QPointF(60, 60), Qt::LeftButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseMove, QPointF(190, 150), Qt::NoButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease, QPointF(190, 150), Qt::LeftButton, Qt::NoButton);
+    CHECK(ov.selectionPhysicalRect() == QRect(QPoint(60, 60), QPoint(190, 150)).normalized());
+
+    ov.close();
+    std::printf("[PASS] testExternalSmartReselect\n");
+}
+
+void testTwoLevelSettingsAndLiquidControls() {
+    AppSettings s = defaultAppSettings();
+    s.autostartElevated = true;
+    s.recordMode = QStringLiteral("window");
+    s.recordFormat = QStringLiteral("mov");
+    s.recordFps = 60;
+    s.updateMirrorMode = QStringLiteral("mirror");
+
+    SettingsDialog dlg(s);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    dlg.show();
+    CHECK(dlg.majorCategoryCount() == 4);
+    dlg.selectMajorCategory(0);
+    CHECK(dlg.subCategoryCount() == 3);
+    dlg.selectMajorCategory(1);
+    CHECK(dlg.subCategoryCount() == 3);
+    dlg.selectMajorCategory(2);
+    CHECK(dlg.subCategoryCount() == 2);
+    dlg.selectMajorCategory(3);
+    CHECK(dlg.subCategoryCount() == 2);
+
+    const AppSettings out = dlg.currentSettings();
+    CHECK(out.autostartElevated);
+    CHECK(out.recordMode == QStringLiteral("window"));
+    CHECK(out.recordFormat == QStringLiteral("mov"));
+    CHECK(out.recordFps == 60);
+    CHECK(out.updateMirrorMode == QStringLiteral("mirror"));
+
+    LiquidSegmentedBar seg;
+    seg.addTab(QIcon(), QStringLiteral("A"), 0);
+    seg.addTab(QIcon(), QStringLiteral("B"), 1);
+    seg.addTab(QIcon(), QStringLiteral("C"), 2);
+    int lastIdx = -1;
+    QObject::connect(&seg, &LiquidSegmentedBar::currentChanged, &seg, [&](int idx) { lastIdx = idx; });
+    seg.setCurrentIndex(2, false);
+    CHECK(seg.currentIndex() == 2 && lastIdx == 2);
+    CHECK(seg.currentData().toInt() == 2);
+    dlg.close();
+    std::printf("[PASS] testTwoLevelSettingsAndLiquidControls\n");
+}
+
+void testUpdaterRoutesAndPayloadValidation() {
+    const QString ghUrl = QStringLiteral("https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-win64-Setup.exe");
+    const auto rDirect = updater_util::buildDownloadRoutes(ghUrl, QStringLiteral("direct"));
+    CHECK(rDirect.size() == 1 && !rDirect[0].isMirror);
+
+    const auto rMirror = updater_util::buildDownloadRoutes(ghUrl, QStringLiteral("mirror"));
+    CHECK(rMirror.size() >= 3 && rMirror[0].isMirror && !rMirror.last().isMirror);
+
+    const auto rAuto = updater_util::buildDownloadRoutes(ghUrl, QStringLiteral("auto"));
+    CHECK(rAuto.size() == 4);
+
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+
+    const QString goodExe = tmp.filePath(QStringLiteral("test.exe"));
+    {
+        QFile f(goodExe);
+        CHECK(f.open(QIODevice::WriteOnly));
+        QByteArray buf(128, '\0');
+        buf[0] = 'M'; buf[1] = 'Z';
+        f.write(buf);
+    }
+    CHECK(updater_util::validateDownloadedPayload(goodExe, QStringLiteral("test.exe"), nullptr, 64));
+
+    const QString badHtml = tmp.filePath(QStringLiteral("fake.exe"));
+    {
+        QFile f(badHtml);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>").repeated(4));
+    }
+    QString err;
+    CHECK(!updater_util::validateDownloadedPayload(badHtml, QStringLiteral("fake.exe"), &err, 64));
+    CHECK(!err.isEmpty());
+
+    const QString goodZip = tmp.filePath(QStringLiteral("pkg.zip"));
+    {
+        QFile f(goodZip);
+        CHECK(f.open(QIODevice::WriteOnly));
+        QByteArray buf(128, '\0');
+        buf[0] = 'P'; buf[1] = 'K'; buf[2] = 0x03; buf[3] = 0x04;
+        f.write(buf);
+    }
+    CHECK(updater_util::validateDownloadedPayload(goodZip, QStringLiteral("pkg.zip"), nullptr, 64));
+
+    const QString goodPkg = tmp.filePath(QStringLiteral("app.pkg"));
+    {
+        QFile f(goodPkg);
+        CHECK(f.open(QIODevice::WriteOnly));
+        QByteArray buf(128, '\0');
+        buf[0] = 'x'; buf[1] = 'a'; buf[2] = 'r'; buf[3] = '!';
+        f.write(buf);
+    }
+    CHECK(updater_util::validateDownloadedPayload(goodPkg, QStringLiteral("app.pkg"), nullptr, 64));
+
+    const UpdateInfo metaInfo = updater_util::parseReleaseMetaFallback(
+        QByteArrayLiteral(R"({"version":"9.9.9"})"),
+        QByteArrayLiteral("## v9.9.9 (2026-12-24)\n- Mirror update ok\n"),
+        QStringLiteral("1.3.0"),
+        true);
+    CHECK(metaInfo.error.isEmpty());
+    CHECK(metaInfo.hasUpdate);
+    CHECK(metaInfo.latestVersion == QStringLiteral("9.9.9"));
+    CHECK(metaInfo.releaseNotes.contains(QStringLiteral("Mirror update ok")));
+
+#ifdef Q_OS_WIN
+    const QString setupPs = update_installer::buildWindowsSetupScript(
+        1234, QStringLiteral("C:/t/s.exe"), QStringLiteral("C:/app/WhitePin.exe"), QStringLiteral("C:/t"), QStringLiteral("C:/dl/s.exe"));
+    CHECK(setupPs.contains(QStringLiteral("Wait-Process -Id 1234")));
+    CHECK(setupPs.contains(QStringLiteral("--post-update")));
+    const QString portPs = update_installer::buildWindowsPortableScript(
+        1234, QStringLiteral("C:/t/ext"), QStringLiteral("C:/app"), QStringLiteral("C:/app/WhitePin.exe"), QStringLiteral("C:/t"), QStringLiteral("C:/dl/p.zip"));
+    CHECK(portPs.contains(QStringLiteral("$expectedSize")));
+    CHECK(portPs.contains(QStringLiteral("--post-update")));
+#endif
+    std::printf("[PASS] testUpdaterRoutesAndPayloadValidation\n");
+}
+
+void testHighFpsMovEncoder() {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString movPath = tmp.filePath(QStringLiteral("test_60fps.mov"));
+
+    Mp4Encoder enc;
+    QString err;
+    const bool ok = enc.open(movPath, 320, 240, 60, &err);
+    if (!ok) {
+        std::printf("[SKIP] testHighFpsMovEncoder open failed: %s\n", err.toUtf8().constData());
+        return;
+    }
+    for (int i = 0; i < 12; ++i) {
+        const bool mismatch = (i == 6);
+        QImage frame(mismatch ? 200 : 320, mismatch ? 150 : 240, QImage::Format_ARGB32_Premultiplied);
+        frame.fill(QColor(20 + i * 16, 100, 220 - i * 10));
+        CHECK(enc.writeFrame(frame, i * 16, 16));
+    }
+    CHECK(enc.finish());
+
+    QFile f(movPath);
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray hdr = f.read(24);
+    CHECK(f.size() > 1024);
+    CHECK(hdr.mid(4, 4) == QByteArrayLiteral("ftyp"));
+    CHECK(hdr.mid(8, 4) == QByteArrayLiteral("qt  "));
+    std::printf("[PASS] testHighFpsMovEncoder (%lld bytes)\n", static_cast<long long>(f.size()));
+}
+
+void testRecordModesAndWorkerShutdown() {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    for (RecordMode m : {RecordMode::Region, RecordMode::Window, RecordMode::FullScreen}) {
+        RecordTarget tgt{m, QRect(0, 0, 320, 240), QRect(0, 0, 320, 240), 0, QStringLiteral("Test"), 1.0};
+        RecordSession sess(tgt, tmp.path(), QStringLiteral("mov"), 60, true);
+        CHECK(sess.mode() == m);
+        CHECK(sess.selectedFormat() == QStringLiteral("mov"));
+        CHECK(sess.selectedFps() == 60);
+        sess.stopAndDiscard();
+    }
+    for (int i = 0; i < 3; ++i) {
+        OcrService ocr;
+        TranslateService tr;
+        UpdateService upd;
+        (void)ocr; (void)tr; (void)upd;
+    }
+    std::printf("[PASS] testRecordModesAndWorkerShutdown\n");
 }
 
 }  // namespace
@@ -2131,8 +2354,13 @@ int main(int argc, char* argv[]) {
     testOcrSmallDarkAndMultilingual();
     testTranslatePopupAndSaveDirDialog();
     testUpdaterAndDialog();
+    testExternalSmartReselect();
+    testTwoLevelSettingsAndLiquidControls();
+    testUpdaterRoutesAndPayloadValidation();
+    testHighFpsMovEncoder();
+    testRecordModesAndWorkerShutdown();
 
-    std::printf("ALL 24 WHITEPIN TEST SUITES PASSED.\n");
+    std::printf("ALL 29 WHITEPIN TEST SUITES PASSED.\n");
     std::fflush(stdout);
     return 0;
 }

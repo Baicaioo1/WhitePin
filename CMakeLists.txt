@@ -4,7 +4,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(WhitePin VERSION 1.2.1 LANGUAGES CXX)
+project(WhitePin VERSION 1.3.0 LANGUAGES CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -92,6 +92,8 @@ set(WHITEPIN_COMMON_SOURCES
     src/scroll/scroll_stitcher.cpp
     src/scroll/scroll_capture_session.h
     src/scroll/scroll_capture_session.cpp
+    src/record/record_types.h
+    src/record/frame_capturer.h
     src/record/gif_encoder.h
     src/record/gif_encoder.cpp
     src/record/mp4_encoder.h
@@ -117,6 +119,7 @@ if(WIN32)
         src/platform/win_ocr.cpp
         src/platform/win_http.cpp
         src/platform/win_scroll_input.cpp
+        src/record/frame_capturer_win.cpp
         src/record/mp4_encoder.cpp
     )
 elseif(APPLE)
@@ -130,6 +133,7 @@ elseif(APPLE)
         src/platform/mac_ocr.mm
         src/platform/mac_http.mm
         src/platform/mac_scroll_input.mm
+        src/record/frame_capturer_mac.mm
         src/record/mp4_encoder_mac.mm
     )
     set_source_files_properties(${WHITEPIN_OBJCXX_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -166,6 +170,7 @@ if(WIN32)
         mfplat
         mfreadwrite
         mfuuid
+        winmm
     )
 elseif(APPLE)
     target_link_libraries(whitepin_core PUBLIC

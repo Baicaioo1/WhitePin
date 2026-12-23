@@ -23,6 +23,12 @@ Q_DECLARE_METATYPE(UpdateInfo)
 
 namespace updater_util {
 
+struct DownloadRoute {
+    QString label;
+    QString url;
+    bool isMirror = false;
+};
+
 inline constexpr char kGitHubRepo[] = "Baicaioo1/WhitePin";
 inline constexpr char kReleasesApiUrl[] = "https://api.github.com/repos/Baicaioo1/WhitePin/releases/latest";
 inline constexpr char kReleasesWebUrl[] = "https://github.com/Baicaioo1/WhitePin/releases/latest";
@@ -36,6 +42,17 @@ QString extractReleaseNotesFromWebHtml(const QString& html, const QString& versi
 void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller);
 QString currentReleaseNotes();
 bool isInstalledPackage();
+QVector<DownloadRoute> buildDownloadRoutes(const QString& canonicalUrl, const QString& mirrorMode);
+bool validateDownloadedPayload(
+    const QString& filePath,
+    const QString& assetName,
+    QString* errorOut = nullptr,
+    qint64 minBytesOverride = -1);
+UpdateInfo parseReleaseMetaFallback(
+    const QByteArray& metaJson,
+    const QByteArray& changelogMd,
+    const QString& currentVer,
+    bool preferWindowsInstaller);
 UpdateInfo parseGitHubReleaseJson(const QByteArray& rawJson, const QString& currentVer);
 UpdateInfo parseGitHubReleaseJson(
     const QByteArray& rawJson,
@@ -51,12 +68,16 @@ public:
     explicit UpdateService(QObject* parent = nullptr);
     ~UpdateService() override;
 
-    quint64 checkLatestAsync();
-    quint64 downloadAndInstallAsync(const QString& url, const QString& suggestedFilename);
+    quint64 checkLatestAsync(const QString& mirrorMode = QStringLiteral("auto"));
+    quint64 downloadAndInstallAsync(
+        const QString& url,
+        const QString& suggestedFilename,
+        const QString& mirrorMode = QStringLiteral("auto"));
     void cancelDownload();
 
 signals:
     void checkFinished(quint64 reqId, const UpdateInfo& info);
+    void routeStatusChanged(quint64 reqId, const QString& statusText);
     void downloadProgress(quint64 reqId, qint64 receivedBytes, qint64 totalBytes);
     void installStatusChanged(quint64 reqId, const QString& statusText);
     void updateApplied(quint64 reqId, const update_installer::InstallResult& result);

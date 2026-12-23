@@ -9,10 +9,10 @@
 [简体中文](../README.md) | **English (Current)**
 
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.2.1"><img src="https://img.shields.io/badge/release-v1.2.1-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.2.1" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/release-v1.3.0-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v1.3.0" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2014%2B-64748B?style=flat-square&labelColor=0F172A" alt="Platform" />
-  <img src="https://img.shields.io/badge/core-1.19%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
-  <img src="https://img.shields.io/badge/tests-24%2F24%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
+  <img src="https://img.shields.io/badge/core-1.27%20MB-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />
+  <img src="https://img.shields.io/badge/tests-29%2F29%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>
 </p>
@@ -35,22 +35,28 @@
 
 | Core Size | Runtime Dependencies | Translation Engines | Automated Tests |
 | :---: | :---: | :---: | :---: |
-| **1.19 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 Heavy Frameworks**<br><sub>No Electron / WebEngine / Qml / Svg</sub> | **16 Providers**<br><sub>Free Google · Gemini · In-Place</sub> | **24 / 24 PASS**<br><sub>Desktop & offscreen CI gates</sub> |
+| **1.27 MB**<br><sub>Windows `WhitePin.exe` · C++20</sub> | **0 Heavy Frameworks**<br><sub>No Electron / WebEngine / Qml / Svg</sub> | **16 Providers**<br><sub>Free Google · Gemini · In-Place</sub> | **29 / 29 PASS**<br><sub>Desktop & offscreen CI gates</sub> |
 
 ---
 
-### What's New · `v1.2.1` (2026-12-23)
+### What's New · `v1.3.0` (2026-12-24)
 
-- **Fixed macOS Capture Overlay Displacement & Click Offset**:
-  - Switched the macOS capture overlay from a `Qt::Tool` panel to a frameless `Qt::Window`, enforcing `NSScreenSaverWindowLevel` Cocoa frame sync before/after showing and disabling background window dragging to eliminate the 25–38pt menu-bar/notch shift.
-  - Added monitor origin-offset invariance and per-axis scale mapping in `CaptureOverlay`, and aligned `mac_coords.h` / `mac_capture.mm` with `NSScreen.backingScaleFactor` and `SCStreamConfiguration` `sourceRect` / `scalesToFit`.
-- **Fixed Cross-Platform Pin & Translation Popup Click-Jump Edge Cases**:
-  - Added a `3px` drag deadzone, `LeftButton` state guard, and focus-out/hide cleanup to `PinWindow` and `TranslatePopup`, blocking drag fallthrough while OCR is loading or in annotation select mode.
-  - Fixed `PinManager` treating an explicit `(0, 0)` position as unset (jumping to screen center) and scaled the capture overlay click-to-select-window drag threshold for HiDPI screens.
-- **Refined App Icon Proportions**: Enlarged the frosted screenshot card with a minimalist sun and twin-mountain scene, shrank the white pushpin to the upper-right corner, and kept the `92.2%` blue gradient squircle matched with `WhiteDesk`.
+- **Smart External Re-Selection**: Moving the cursor outside an active selection continues live window/element detection with a Liquid Glass dashed highlight (`Tab`/scroll cycles depth, click switches selection immediately, drag draws a custom rect).
+- **Unified White-Tile Blue-Logo Icon (WhiteSee Family)**: Rebuilt to match WhiteSee's exact `82.8%` (`212×212 @ 256`) white rounded-square tile with tight bottom-weighted shadow, blue gradient landscape card, and anchored cobalt pushpin across both `.icns` and `.ico`.
+- **Two-Level Settings & Apple Liquid Glass UI**: Top segmented major-category bar + left sub-category sidebar across 10 focused pages, paired with animated switches, sliding glass capsules, and refreshed translucent panels across all popups and toolbars.
+- **Upgraded Hot Update & Mirror Routing**: First-launch silent check, `auto / mirror / direct` route strategy with parallel latency probing (`ghfast` / `gh-proxy` / `wget.la` / `jsDelivr` fallback), payload magic-header validation, and exit/file-lock verification before relaunching with `--post-update`.
+- **Startup & Privilege Elevation**: Windows Task Scheduler `HighestAvailable` autostart (no UAC prompt, graceful Run-key fallback) plus one-click elevate-restart; macOS `LaunchAgents` (`ProcessType=Interactive` / `Aqua`) and permission relaunch guidance.
+- **60 FPS Recording, MOV Container & 3 Recording Modes**: Supports `15 / 24 / 30 / 60 FPS` and QuickTime `.mov` / `.mp4` / `.gif` (up to 28 Mbps) across **Region**, **App Window** (macOS `SCStream` isolated window capture; Windows live-tracking high-precision thread), and **Full Screen** modes.
+- **Stability & Crash Hardening**: Atomic worker shutdown flags, safe `shared_ptr` macOS download delegate lifetime, save-dialog re-entrancy guard, single-instance relaunch wait window, and hidden dialog timer cleanup.
 
 <details>
 <summary>View recent version history (from CHANGELOG.md)</summary>
+
+#### v1.2.1 (2026-12-23)
+
+- **Fixed macOS Capture Overlay Displacement & Click Offset**: Frameless `Qt::Window` overlay with `NSScreenSaverWindowLevel` Cocoa frame sync and Retina/ScreenCaptureKit coordinate alignment.
+- **Fixed Pin & Translation Popup Click-Jump Edge Cases**: Added `3px` drag deadzone, `LeftButton` guard, and explicit `(0, 0)` pin placement fix.
+- **Refined App Icon Proportions**: Enlarged frosted screenshot card and compacted pushpin.
 
 #### v1.2.0 (2026-12-17)
 
@@ -87,12 +93,12 @@ Full history: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Download & Install
 
-| Platform | Variant | Size | Direct Download (latest `v1.2.1`) |
+| Platform | Variant | Size | Direct Download (latest `v1.3.0`) |
 | :--- | :--- | :---: | :--- |
-| **Windows 10/11 (x64)** | Setup Installer (Recommended) | `9.59 MB` | [<img src="https://img.shields.io/badge/Setup-v1.2.1-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-win64-Setup.exe) |
-| **Windows 10/11 (x64)** | Portable Archive | `11.2 MB` | [<img src="https://img.shields.io/badge/Portable-v1.2.1-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-win64-portable.zip) |
-| **macOS 14+ (Apple / Intel)** | DMG Image | `29.9 MB` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-macos.dmg) |
-| **macOS 14+ (Apple / Intel)** | PKG Installer (Hot-Update Default) | `26.9 MB` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.2.1/WhitePin-v1.2.1-macos.pkg) |
+| **Windows 10/11 (x64)** | Setup Installer (Recommended) | `CI Auto` | [<img src="https://img.shields.io/badge/Setup-v1.3.0-2B7DA3?style=flat-square&labelColor=0F172A" height="22" alt="Windows Setup">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-win64-Setup.exe) |
+| **Windows 10/11 (x64)** | Portable Archive | `10.8 MB` | [<img src="https://img.shields.io/badge/Portable-v1.3.0-559EC4?style=flat-square&labelColor=0F172A" height="22" alt="Windows Portable">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-win64-portable.zip) |
+| **macOS 14+ (Apple / Intel)** | DMG Image | `Mac Upload` | [<img src="https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS DMG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.dmg) |
+| **macOS 14+ (Apple / Intel)** | PKG Installer (Hot-Update Default) | `Mac Upload` | [<img src="https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white" height="22" alt="macOS PKG">](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.0/WhitePin-v1.3.0-macos.pkg) |
 
 > [!TIP]
 > **In-App Hot Update**: Starting with `v1.2.0`, click **Update & Restart** inside the update prompt to download, verify, replace the old version, and relaunch automatically while preserving `whitepin.ini` and all API keys.
@@ -215,7 +221,7 @@ Detailed notes (Chinese): [macos/使用说明.txt](../macos/使用说明.txt).
 
 #### macOS (build, test, install & upload)
 ```bash
-./macos/upload_release.sh v1.2.1
+./macos/upload_release.sh v1.3.0
 # Local build only:
 ./macos/build_macos.sh --install-deps --install
 ```
@@ -227,8 +233,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 
 #### Release & README Auto-Sync
 ```bash
-git tag -a v1.2.1 -m "WhitePin v1.2.1"
-git push origin v1.2.1
+git tag -a v1.3.0 -m "WhitePin v1.3.0"
+git push origin v1.3.0
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check
 ```

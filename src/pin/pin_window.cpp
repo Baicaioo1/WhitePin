@@ -59,9 +59,11 @@ PinWindow::PinWindow(
     m_hoverBar->setAttribute(Qt::WA_TranslucentBackground, true);
     m_hoverBar->setAttribute(Qt::WA_StyledBackground, true);
     m_hoverBar->setStyleSheet(QStringLiteral(
-        "QWidget { background-color: rgba(22, 25, 34, 214); border: 1px solid rgba(255, 255, 255, 32); border-radius: 7px; }"
-        "QToolButton { background: transparent; border: none; border-radius: 4px; padding: 3px; color: #EBF0F8; font-size: 11px; }"
-        "QToolButton:hover { background: rgba(255, 255, 255, 28); }"));
+        "QWidget { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(36, 42, 60, 224), stop:1 rgba(18, 22, 34, 232)); "
+        "border: 1px solid rgba(255, 255, 255, 44); border-radius: 12px; }"
+        "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 3px; color: #F0F5FF; font-size: 11px; }"
+        "QToolButton:hover { background: rgba(255, 255, 255, 32); border-color: rgba(255, 255, 255, 34); }"
+        "QToolButton:pressed { background: rgba(255, 255, 255, 16); }"));
     m_hoverBar->installEventFilter(this);
     auto* hlay = new QHBoxLayout(m_hoverBar);
     hlay->setContentsMargins(6, 4, 6, 4);

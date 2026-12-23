@@ -1,6 +1,7 @@
 #include "record/mp4_encoder.h"
 
 #include <QFile>
+#include <QPainter>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -58,7 +59,9 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
         QFile::remove(filePath);
         NSURL* url = [NSURL fileURLWithPath:filePath.toNSString()];
         NSError* err = nil;
-        m_impl->writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:&err];
+        const bool isMov = filePath.endsWith(QLatin1String(".mov"), Qt::CaseInsensitive);
+        AVFileType fileType = isMov ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+        m_impl->writer = [AVAssetWriter assetWriterWithURL:url fileType:fileType error:&err];
         if (!m_impl->writer || err) {
             if (errorOut) {
                 *errorOut = QStringLiteral("创建 AVAssetWriter 失败：%1")
@@ -68,13 +71,15 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
             return false;
         }
 
-        const int bitrate = std::clamp(
-            (m_impl->width * m_impl->height * m_impl->fps) / 4,
-            1500000,
-            12000000);
+        const uint64_t calcBitrate =
+            (static_cast<uint64_t>(m_impl->width) * static_cast<uint64_t>(m_impl->height) *
+             static_cast<uint64_t>(m_impl->fps) * 14ULL) / 100ULL;
+        const int bitrate = static_cast<int>(std::clamp<uint64_t>(calcBitrate, 2500000ULL, 28000000ULL));
         NSDictionary* compression = @{
             AVVideoAverageBitRateKey : @(bitrate),
             AVVideoExpectedSourceFrameRateKey : @(m_impl->fps),
+            AVVideoMaxKeyFrameIntervalKey : @(m_impl->fps),
+            AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
         };
         NSDictionary* outputSettings = @{
             AVVideoCodecKey : AVVideoCodecTypeH264,
@@ -132,12 +137,17 @@ bool Mp4Encoder::writeFrame(const QImage& rawFrame, qint64 timestampMs, qint64) 
 
         QImage img = rawFrame;
         img.setDevicePixelRatio(1.0);
-        if (img.width() > m_impl->width || img.height() > m_impl->height) {
-            img = img.copy(0, 0, m_impl->width, m_impl->height);
-        } else if (img.width() != m_impl->width || img.height() != m_impl->height) {
-            img = img.scaled(m_impl->width, m_impl->height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        if (img.width() != m_impl->width || img.height() != m_impl->height) {
+            QImage canvas(m_impl->width, m_impl->height, QImage::Format_ARGB32);
+            canvas.fill(Qt::black);
+            const QImage scaled = img.scaled(m_impl->width, m_impl->height, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QPainter cp(&canvas);
+            cp.drawImage((m_impl->width - scaled.width()) / 2, (m_impl->height - scaled.height()) / 2, scaled);
+            cp.end();
+            img = std::move(canvas);
+        } else {
+            img = img.convertToFormat(QImage::Format_ARGB32);
         }
-        img = img.convertToFormat(QImage::Format_ARGB32);
 
         CVPixelBufferRef pb = nullptr;
         CVReturn cr = kCVReturnError;

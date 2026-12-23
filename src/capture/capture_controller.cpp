@@ -41,6 +41,7 @@ void CaptureController::cleanupOverlays() {
 }
 
 void CaptureController::cancelCapture() {
+    if (m_saveDialogOpen) return;
     cleanupOverlays();
 }
 
@@ -62,7 +63,11 @@ void CaptureController::startCapture(
     CaptureIntent intent,
     int cornerRadius,
     const QString& translateDisplayMode,
-    const TranslateConfig& translateConfig) {
+    const TranslateConfig& translateConfig,
+    RecordMode initialRecordMode) {
+    if (m_saveDialogOpen) {
+        return;
+    }
     if (isCapturing()) {
         cancelCapture();
         return;
@@ -89,7 +94,7 @@ void CaptureController::startCapture(
     for (const MonitorSnapshot& mon : desktop.monitors) {
         auto* ov = new CaptureOverlay(
             mon, &m_windows, &m_uiaCache, m_ocrService, ocrLang, ovIntent,
-            cornerRadius, translateDisplayMode, m_translateService, translateConfig);
+            cornerRadius, translateDisplayMode, m_translateService, translateConfig, initialRecordMode);
 
         connect(ov, &CaptureOverlay::cornerRadiusChanged, this, &CaptureController::cornerRadiusChanged);
         connect(ov, &CaptureOverlay::activated, this, [this](CaptureOverlay* active) {
@@ -97,6 +102,18 @@ void CaptureController::startCapture(
                 if (other && other != active) {
                     other->clearHoverState();
                 }
+            }
+        });
+        connect(ov, &CaptureOverlay::selectionStarted, this, [this](CaptureOverlay* active) {
+            for (CaptureOverlay* other : m_overlays) {
+                if (other && other != active) {
+                    other->clearSelection();
+                }
+            }
+        });
+        connect(ov, &CaptureOverlay::recordModeChanged, this, [this](RecordMode mode) {
+            for (CaptureOverlay* other : m_overlays) {
+                if (other) other->setRecordMode(mode);
             }
         });
         connect(ov, &CaptureOverlay::copyAndCloseRequested, this, [this](const QImage& img) {
@@ -114,10 +131,10 @@ void CaptureController::startCapture(
                     cleanupOverlays();
                     emit scrollCaptureRequested(phys, log, dpr);
                 });
-        connect(ov, &CaptureOverlay::recordRequested, this,
-                [this](const QRect& phys, const QRect& log, double dpr) {
+        connect(ov, &CaptureOverlay::recordTargetRequested, this,
+                [this](const RecordTarget& target) {
                     cleanupOverlays();
-                    emit recordRequested(phys, log, dpr);
+                    emit recordTargetRequested(target);
                 });
         connect(ov, &CaptureOverlay::translateImageRequested, this,
                 [this](const QImage& baked, const QPoint& anchor) {
@@ -176,6 +193,8 @@ void CaptureController::startCapture(
 }
 
 void CaptureController::handleSaveRequested(CaptureOverlay* caller, const QImage& bakedImage) {
+    if (m_saveDialogOpen) return;
+    m_saveDialogOpen = true;
     QPointer<CaptureOverlay> callerGuard(caller);
     for (CaptureOverlay* ov : m_overlays) {
         if (ov) ov->hide();
@@ -188,6 +207,7 @@ void CaptureController::handleSaveRequested(CaptureOverlay* caller, const QImage
 
     const QString filter = QStringLiteral("PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;BMP 位图 (*.bmp)");
     const QString chosen = QFileDialog::getSaveFileName(nullptr, QStringLiteral("保存截图"), defaultPath, filter);
+    m_saveDialogOpen = false;
 
     if (chosen.isEmpty()) {
         // User canceled save: restore capture overlay intact.

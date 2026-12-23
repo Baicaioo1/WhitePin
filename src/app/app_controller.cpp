@@ -9,6 +9,7 @@
 #include "pin/pin_window.h"
 #include "platform/platform_permissions.h"
 #include "platform/win_hotkey.h"
+#include "platform/win_window_style.h"
 #include "record/record_session.h"
 #include "scroll/scroll_capture_session.h"
 #include "translate/overlay_translator.h"
@@ -50,9 +51,10 @@ AppController::AppController(QObject* parent) : QObject(parent) {
         m_lastCapturedImage = img;
     });
     connect(m_captureMgr, &CaptureController::scrollCaptureRequested, this, &AppController::startScrollSession);
+    connect(m_captureMgr, &CaptureController::recordTargetRequested, this, &AppController::startRecordTarget);
     connect(m_captureMgr, &CaptureController::recordRequested, this,
-            [this](const QRect& phys, const QRect& log, double) {
-                startRecordSession(phys, log);
+            [this](const QRect& phys, const QRect& log, double dpr) {
+                startRecordTarget(RecordTarget{RecordMode::Region, phys, log, 0, QString(), dpr});
             });
     connect(m_captureMgr, &CaptureController::cornerRadiusChanged, this, [this](int r) {
         m_settings.captureCornerRadius = std::clamp(r, 0, 48);
@@ -156,11 +158,22 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     connect(m_trayMgr, &TrayManager::toggleAllPinsRequested, m_pinMgr, &PinManager::toggleAllVisible);
     connect(m_trayMgr, &TrayManager::disableClickThroughRequested, m_pinMgr, &PinManager::disableAllClickThrough);
     connect(m_trayMgr, &TrayManager::closeAllPinsRequested, m_pinMgr, &PinManager::closeAll);
+    connect(m_trayMgr, &TrayManager::elevateRestartRequested, this, []() {
+        if (relaunchElevated()) {
+            QApplication::quit();
+        }
+    });
     connect(m_trayMgr, &TrayManager::checkUpdatesRequested, this, &AppController::openUpdateDialogManual);
     connect(m_trayMgr, &TrayManager::settingsRequested, this, &AppController::openSettings);
     connect(m_trayMgr, &TrayManager::quitRequested, qApp, &QApplication::quit);
 
     connect(m_updateService, &UpdateService::checkFinished, this, &AppController::onUpdateCheckFinished);
+    connect(m_updateService, &UpdateService::routeStatusChanged, this,
+            [this](quint64 reqId, const QString& text) {
+                if (reqId == m_pendingDownloadReq && m_updateDlg) {
+                    m_updateDlg->setRouteStatus(text);
+                }
+            });
     connect(m_updateService, &UpdateService::downloadProgress, this,
             [this](quint64 reqId, qint64 received, qint64 total) {
                 if (reqId == m_pendingDownloadReq && m_updateDlg) {
@@ -213,11 +226,13 @@ AppController::~AppController() {
         m_captureMgr->cancelCapture();
     }
     if (m_scrollSession) {
+        m_scrollSession->disconnect(this);
         m_scrollSession->stopAndCancel();
         delete m_scrollSession;
         m_scrollSession = nullptr;
     }
     if (m_recordSession) {
+        m_recordSession->disconnect(this);
         m_recordSession->stopAndDiscard();
         delete m_recordSession;
         m_recordSession = nullptr;
@@ -244,20 +259,35 @@ AppController::~AppController() {
     }
 }
 
-void AppController::start() {
+void AppController::start(bool launchedFromAutostart) {
+    m_launchedFromAutostart = launchedFromAutostart;
     m_settings = loadAppSettings();
     m_trayMgr->show();
-    applySettings(m_settings, true);
+    applySettings(m_settings, true, false);
 
-    if (isMacPermissionFlowSupported() && !queryPlatformPermissions().screenRecording) {
-        QTimer::singleShot(450, this, &AppController::showMacPermissionsDialog);
+    if (isMacPermissionFlowSupported()) {
+        const PlatformPermissionStatus st = queryPlatformPermissions();
+        if (!st.screenRecording || (m_settings.lastSeenVersion.isEmpty() && !st.accessibility)) {
+            QTimer::singleShot(450, this, &AppController::showMacPermissionsDialog);
+        }
     }
-    QTimer::singleShot(2500, this, &AppController::runStartupUpdateFlow);
+    QTimer::singleShot(m_launchedFromAutostart ? 1800 : 800, this, &AppController::runStartupUpdateFlow);
 }
 
-void AppController::applySettings(const AppSettings& s, bool showConflicts) {
+void AppController::applySettings(const AppSettings& s, bool showConflicts, bool persist) {
+    const bool autostartChanged =
+        (s.autostart != m_settings.autostart) || (s.autostartElevated != m_settings.autostartElevated);
     m_settings = s;
-    saveAppSettings(m_settings);
+    if (persist) {
+        saveAppSettings(m_settings);
+        if (autostartChanged) {
+            QString note;
+            syncPlatformAutostart(s.autostart, s.autostartElevated, &note);
+            if (!note.isEmpty()) {
+                m_trayMgr->showMessage(QStringLiteral("WhitePin 开机自启"), note, true);
+            }
+        }
+    }
     m_pinMgr->updateSettings(s.saveDir, s.saveFormat, s.jpegQuality, s.pinDoubleClickAction, s.ocrLanguage);
     m_trayMgr->updateLabels(s);
     if (m_translatePopup) {
@@ -287,11 +317,13 @@ void AppController::cancelActiveCaptureOrSession() {
         m_captureMgr->cancelCapture();
     }
     if (m_scrollSession) {
+        m_scrollSession->disconnect(this);
         m_scrollSession->stopAndCancel();
         m_scrollSession->deleteLater();
         m_scrollSession = nullptr;
     }
     if (m_recordSession) {
+        m_recordSession->disconnect(this);
         m_recordSession->stopAndDiscard();
         m_recordSession->deleteLater();
         m_recordSession = nullptr;
@@ -319,13 +351,16 @@ void AppController::handleScrollStart() {
         m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
 }
 
-void AppController::handleRecordStart() {
+void AppController::handleRecordStart(RecordMode mode) {
     if (!ensureScreenRecordingPermissionOrGuide()) return;
     cancelActiveCaptureOrSession();
+    const RecordMode effMode = (mode == RecordMode::Region)
+        ? recordModeFromKey(m_settings.recordMode)
+        : mode;
     m_captureMgr->startCapture(
         m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
         CaptureController::CaptureIntent::Record, m_settings.captureCornerRadius,
-        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings), effMode);
 }
 
 void AppController::handlePin() {
@@ -434,11 +469,10 @@ void AppController::startScrollSession(const QRect& physRect, const QRect& logRe
     session->start();
 }
 
-void AppController::startRecordSession(const QRect& physRect, const QRect& logRect) {
+void AppController::startRecordTarget(const RecordTarget& target) {
     cancelActiveCaptureOrSession();
     auto* session = new RecordSession(
-        physRect,
-        logRect,
+        target,
         m_settings.saveDir,
         m_settings.recordFormat,
         m_settings.recordFps,
@@ -509,6 +543,11 @@ void AppController::openSettings() {
         persistAndSyncUpdatePrefs();
     });
     connect(dlg, &SettingsDialog::macPermissionsRequested, this, &AppController::showMacPermissionsDialog);
+    connect(dlg, &SettingsDialog::elevateRestartRequested, this, []() {
+        if (relaunchElevated()) {
+            QApplication::quit();
+        }
+    });
     m_settingsDlg = dlg;
     dlg->show();
     dlg->raise();
@@ -534,7 +573,8 @@ UpdateDialog* AppController::ensureUpdateDialog() {
         connect(dlg, &UpdateDialog::recheckRequested, this, &AppController::openUpdateDialogManual);
         connect(dlg, &UpdateDialog::downloadRequested, this, [this](const UpdateInfo& info) {
             if (!info.downloadUrl.isEmpty()) {
-                m_pendingDownloadReq = m_updateService->downloadAndInstallAsync(info.downloadUrl, info.assetName);
+                m_pendingDownloadReq = m_updateService->downloadAndInstallAsync(
+                    info.downloadUrl, info.assetName, m_settings.updateMirrorMode);
             }
         });
         connect(dlg, &UpdateDialog::cancelDownloadRequested, m_updateService, &UpdateService::cancelDownload);
@@ -558,7 +598,7 @@ void AppController::openUpdateDialogManual() {
     dlg->activateWindow();
 
     m_pendingUpdateCheckSilent = false;
-    m_pendingUpdateCheckReq = m_updateService->checkLatestAsync();
+    m_pendingUpdateCheckReq = m_updateService->checkLatestAsync(m_settings.updateMirrorMode);
 }
 
 void AppController::showWhatsNewDialog() {
@@ -597,8 +637,9 @@ bool AppController::ensureScreenRecordingPermissionOrGuide() {
 
 void AppController::runStartupUpdateFlow() {
     const QString currVer = updater_util::currentVersion();
-    const bool upgradedSinceLastRun = (m_settings.lastSeenVersion != currVer);
-    if (upgradedSinceLastRun) {
+    const bool isFirstLaunch = m_settings.lastSeenVersion.isEmpty();
+    const bool upgradedSinceLastRun = !isFirstLaunch && (m_settings.lastSeenVersion != currVer);
+    if (isFirstLaunch || upgradedSinceLastRun) {
         m_settings.lastSeenVersion = currVer;
         saveAppSettings(m_settings);
         if (m_settingsDlg) {
@@ -606,16 +647,15 @@ void AppController::runStartupUpdateFlow() {
         }
     }
 
-    if (m_settings.suppressUpdatePrompts) {
+    if (m_settings.autoCheckUpdates) {
+        m_showWhatsNewIfUpToDate = (upgradedSinceLastRun && !m_settings.suppressUpdatePrompts);
+        m_pendingUpdateCheckSilent = true;
+        m_pendingUpdateCheckReq = m_updateService->checkLatestAsync(m_settings.updateMirrorMode);
         return;
     }
 
-    if (upgradedSinceLastRun) {
+    if (upgradedSinceLastRun && !m_settings.suppressUpdatePrompts) {
         showWhatsNewDialog();
-    }
-    if (m_settings.autoCheckUpdates) {
-        m_pendingUpdateCheckSilent = true;
-        m_pendingUpdateCheckReq = m_updateService->checkLatestAsync();
     }
 }
 
@@ -624,11 +664,22 @@ void AppController::onUpdateCheckFinished(quint64 reqId, const UpdateInfo& info)
     m_pendingUpdateCheckReq = 0;
 
     if (m_pendingUpdateCheckSilent) {
-        if (!info.error.isEmpty() || !info.hasUpdate || m_settings.suppressUpdatePrompts) {
+        const bool showWhatsNewFallback = m_showWhatsNewIfUpToDate;
+        m_showWhatsNewIfUpToDate = false;
+        if (!info.error.isEmpty() || !info.hasUpdate) {
+            if (showWhatsNewFallback && !m_settings.suppressUpdatePrompts) {
+                showWhatsNewDialog();
+            }
+            return;
+        }
+        if (m_settings.suppressUpdatePrompts) {
             return;
         }
         if (!m_settings.ignoredUpdateVersion.isEmpty() &&
             info.latestVersion == m_settings.ignoredUpdateVersion) {
+            if (showWhatsNewFallback) {
+                showWhatsNewDialog();
+            }
             return;
         }
     }

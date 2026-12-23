@@ -281,6 +281,13 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
             dr.hwnd = wid;
             dr.zOrder = zCounter++;
             dr.isSubElement = false;
+            NSString* ownerName = info[(__bridge NSString*)kCGWindowOwnerName];
+            NSString* winName = info[(__bridge NSString*)kCGWindowName];
+            const QString qOwner = ownerName ? QString::fromNSString(ownerName).trimmed() : QString();
+            const QString qName = winName ? QString::fromNSString(winName).trimmed() : QString();
+            dr.title = (!qOwner.isEmpty() && !qName.isEmpty() && qOwner != qName)
+                ? QStringLiteral("%1 · %2").arg(qOwner, qName)
+                : (!qName.isEmpty() ? qName : qOwner);
             out.push_back(dr);
 
             if (pidNum) {
@@ -293,6 +300,71 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
         g_windowPidMap = std::move(nextPidMap);
     }
     return out;
+}
+
+bool queryWindowBounds(
+    uintptr_t hwndVal,
+    QRect* physRectOut,
+    QRect* logicalRectOut,
+    bool* minimizedOut) {
+    if (hwndVal == 0) return false;
+    @autoreleasepool {
+        CFArrayRef list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionIncludingWindow,
+            static_cast<CGWindowID>(hwndVal));
+        if (!list) return false;
+        const CFIndex count = CFArrayGetCount(list);
+        if (count <= 0) {
+            CFRelease(list);
+            return false;
+        }
+        NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, 0);
+        NSNumber* onScreenNum = info[(__bridge NSString*)kCGWindowIsOnscreen];
+        const bool isOnScreen = onScreenNum ? onScreenNum.boolValue : YES;
+        if (minimizedOut) *minimizedOut = !isOnScreen;
+        NSDictionary* boundsDict = info[(__bridge NSString*)kCGWindowBounds];
+        CGRect cgBounds = CGRectZero;
+        const bool gotBounds = boundsDict &&
+            CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &cgBounds);
+        CFRelease(list);
+        if (!gotBounds || cgBounds.size.width < kMinValidSize || cgBounds.size.height < kMinValidSize) {
+            return false;
+        }
+        if (physRectOut) {
+            const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+            *physRectOut = mac_coords::cgRectToPhysical(topo, cgBounds);
+        }
+        if (logicalRectOut) {
+            *logicalRectOut = QRect(
+                qRound(cgBounds.origin.x),
+                qRound(cgBounds.origin.y),
+                std::max(1, qRound(cgBounds.size.width)),
+                std::max(1, qRound(cgBounds.size.height)));
+        }
+        return true;
+    }
+}
+
+QString queryWindowTitle(uintptr_t hwndVal) {
+    if (hwndVal == 0) return {};
+    @autoreleasepool {
+        CFArrayRef list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionIncludingWindow,
+            static_cast<CGWindowID>(hwndVal));
+        if (!list || CFArrayGetCount(list) <= 0) {
+            if (list) CFRelease(list);
+            return {};
+        }
+        NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, 0);
+        NSString* ownerName = info[(__bridge NSString*)kCGWindowOwnerName];
+        NSString* winName = info[(__bridge NSString*)kCGWindowName];
+        const QString qOwner = ownerName ? QString::fromNSString(ownerName).trimmed() : QString();
+        const QString qName = winName ? QString::fromNSString(winName).trimmed() : QString();
+        CFRelease(list);
+        return (!qOwner.isEmpty() && !qName.isEmpty() && qOwner != qName)
+            ? QStringLiteral("%1 · %2").arg(qOwner, qName)
+            : (!qName.isEmpty() ? qName : qOwner);
+    }
 }
 
 struct UiaElementCache::Impl {

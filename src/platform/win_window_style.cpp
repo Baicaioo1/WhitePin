@@ -9,9 +9,11 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <psapi.h>
+#include <shellapi.h>
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QRect>
 #include <QWidget>
@@ -26,11 +28,188 @@ constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
 constexpr DWORD kDwmBorderColor = 34;
 constexpr DWORD kDwmCaptionColor = 35;
+constexpr DWORD kDwmSystemBackdropType = 38;
+constexpr DWORD kDwmSbtMainWindow = 2;
+constexpr DWORD kDwmSbtTransientWindow = 3;
 constexpr DWORD kDwmcpRound = 2;
 constexpr DWORD kDwmcpRoundSmall = 3;
 constexpr wchar_t kRunRegPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[] = L"WhitePin";
 constexpr wchar_t kLegacyRunValueName[] = L"SnapPin";
+constexpr wchar_t kTaskName[] = L"WhitePinAutoStart";
+
+QString xmlEscape(const QString& s) {
+    QString out = s;
+    out.replace(QLatin1Char('&'), QStringLiteral("&amp;"));
+    out.replace(QLatin1Char('<'), QStringLiteral("&lt;"));
+    out.replace(QLatin1Char('>'), QStringLiteral("&gt;"));
+    out.replace(QLatin1Char('"'), QStringLiteral("&quot;"));
+    return out;
+}
+
+bool setRunRegistryAutostart(bool enabled) {
+    HKEY hKey = nullptr;
+    const LONG openRes = ::RegCreateKeyExW(
+        HKEY_CURRENT_USER,
+        kRunRegPath,
+        0,
+        nullptr,
+        REG_OPTION_NON_VOLATILE,
+        KEY_SET_VALUE | KEY_QUERY_VALUE,
+        nullptr,
+        &hKey,
+        nullptr);
+    if (openRes != ERROR_SUCCESS || !hKey) {
+        return false;
+    }
+
+    bool ok = false;
+    ::RegDeleteValueW(hKey, kLegacyRunValueName);
+    if (enabled) {
+        const QString exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        const std::wstring cmd = L"\"" + exePath.toStdWString() + L"\" --autostart";
+        const DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+        ok = (::RegSetValueExW(
+                  hKey,
+                  kRunValueName,
+                  0,
+                  REG_SZ,
+                  reinterpret_cast<const BYTE*>(cmd.c_str()),
+                  bytes) == ERROR_SUCCESS);
+    } else {
+        const LONG delRes = ::RegDeleteValueW(hKey, kRunValueName);
+        ok = (delRes == ERROR_SUCCESS || delRes == ERROR_FILE_NOT_FOUND);
+    }
+
+    ::RegCloseKey(hKey);
+    return ok;
+}
+
+bool isRunRegistryAutostartEnabled() {
+    HKEY hKey = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    DWORD size = 0;
+    const LONG res = ::RegQueryValueExW(hKey, kRunValueName, nullptr, &type, nullptr, &size);
+    ::RegCloseKey(hKey);
+    return res == ERROR_SUCCESS && type == REG_SZ && size > sizeof(wchar_t);
+}
+
+bool runSchtasksHidden(const std::wstring& args, DWORD timeoutMs, DWORD* exitCodeOut = nullptr) {
+    std::wstring cmd = L"schtasks.exe " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!::CreateProcessW(
+            nullptr,
+            cmd.data(),
+            nullptr,
+            nullptr,
+            FALSE,
+            CREATE_NO_WINDOW,
+            nullptr,
+            nullptr,
+            &si,
+            &pi)) {
+        return false;
+    }
+    const DWORD waitRes = ::WaitForSingleObject(pi.hProcess, timeoutMs);
+    if (waitRes != WAIT_OBJECT_0) {
+        ::TerminateProcess(pi.hProcess, 1);
+        ::CloseHandle(pi.hThread);
+        ::CloseHandle(pi.hProcess);
+        return false;
+    }
+    if (exitCodeOut) {
+        DWORD code = 1;
+        ::GetExitCodeProcess(pi.hProcess, &code);
+        *exitCodeOut = code;
+    }
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return true;
+}
+
+bool runSchtasksElevated(const std::wstring& args, DWORD timeoutMs, DWORD* exitCodeOut = nullptr) {
+    if (isProcessElevated()) {
+        return runSchtasksHidden(args, timeoutMs, exitCodeOut);
+    }
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = L"schtasks.exe";
+    sei.lpParameters = args.c_str();
+    sei.nShow = SW_HIDE;
+    if (!::ShellExecuteExW(&sei) || !sei.hProcess) {
+        return false;
+    }
+    const DWORD waitRes = ::WaitForSingleObject(sei.hProcess, timeoutMs);
+    if (waitRes != WAIT_OBJECT_0) {
+        ::TerminateProcess(sei.hProcess, 1);
+        ::CloseHandle(sei.hProcess);
+        return false;
+    }
+    if (exitCodeOut) {
+        DWORD code = 1;
+        ::GetExitCodeProcess(sei.hProcess, &code);
+        *exitCodeOut = code;
+    }
+    ::CloseHandle(sei.hProcess);
+    return true;
+}
+
+bool writeAutostartTaskXml(const QString& xmlPath, const QString& exePath) {
+    const QString xml = QStringLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+        "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+        "  <Triggers>\r\n"
+        "    <LogonTrigger>\r\n"
+        "      <Enabled>true</Enabled>\r\n"
+        "    </LogonTrigger>\r\n"
+        "  </Triggers>\r\n"
+        "  <Principals>\r\n"
+        "    <Principal id=\"Author\">\r\n"
+        "      <LogonType>InteractiveToken</LogonType>\r\n"
+        "      <RunLevel>HighestAvailable</RunLevel>\r\n"
+        "    </Principal>\r\n"
+        "  </Principals>\r\n"
+        "  <Settings>\r\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+        "    <AllowHardTerminate>false</AllowHardTerminate>\r\n"
+        "    <StartWhenAvailable>true</StartWhenAvailable>\r\n"
+        "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n"
+        "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n"
+        "    <Enabled>true</Enabled>\r\n"
+        "    <Hidden>false</Hidden>\r\n"
+        "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n"
+        "    <Priority>5</Priority>\r\n"
+        "  </Settings>\r\n"
+        "  <Actions Context=\"Author\">\r\n"
+        "    <Exec>\r\n"
+        "      <Command>\"%1\"</Command>\r\n"
+        "      <Arguments>--autostart</Arguments>\r\n"
+        "    </Exec>\r\n"
+        "  </Actions>\r\n"
+        "</Task>\r\n").arg(xmlEscape(QDir::toNativeSeparators(exePath)));
+
+    QFile f(xmlPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    const unsigned char bom[2] = {0xFF, 0xFE};
+    f.write(reinterpret_cast<const char*>(bom), 2);
+    f.write(reinterpret_cast<const char*>(xml.utf16()), xml.size() * 2);
+    f.flush();
+    f.close();
+    return true;
+}
 
 }  // namespace
 
@@ -103,54 +282,93 @@ void applyWin11DarkWindowChrome(QWidget* w, const QColor& captionColor, const QC
     }
 }
 
-bool setAutostartEnabled(bool enabled) {
-    HKEY hKey = nullptr;
-    const LONG openRes = ::RegCreateKeyExW(
-        HKEY_CURRENT_USER,
-        kRunRegPath,
-        0,
-        nullptr,
-        REG_OPTION_NON_VOLATILE,
-        KEY_SET_VALUE | KEY_QUERY_VALUE,
-        nullptr,
-        &hKey,
-        nullptr);
-    if (openRes != ERROR_SUCCESS || !hKey) {
+void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
+    if (!w || !isWindowsQpa()) return;
+    applyWin11DarkWindowChrome(w, QColor(16, 19, 28), QColor(74, 84, 112));
+    HWND hwnd = reinterpret_cast<HWND>(w->winId());
+    if (!hwnd) return;
+    const DWORD backdrop = acrylic ? kDwmSbtTransientWindow : kDwmSbtMainWindow;
+    (void)::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop));
+}
+
+bool isProcessElevated() {
+    HANDLE token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
         return false;
     }
+    TOKEN_ELEVATION elev{};
+    DWORD retLen = 0;
+    const BOOL ok = ::GetTokenInformation(token, TokenElevation, &elev, sizeof(elev), &retLen);
+    ::CloseHandle(token);
+    return ok && elev.TokenIsElevated != 0;
+}
 
-    bool ok = false;
-    ::RegDeleteValueW(hKey, kLegacyRunValueName);
-    if (enabled) {
-        const QString exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        const std::wstring cmd = L"\"" + exePath.toStdWString() + L"\"";
-        const DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
-        ok = (::RegSetValueExW(
-                  hKey,
-                  kRunValueName,
-                  0,
-                  REG_SZ,
-                  reinterpret_cast<const BYTE*>(cmd.c_str()),
-                  bytes) == ERROR_SUCCESS);
-    } else {
-        const LONG delRes = ::RegDeleteValueW(hKey, kRunValueName);
-        ok = (delRes == ERROR_SUCCESS || delRes == ERROR_FILE_NOT_FOUND);
+bool isAutostartElevatedEnabled() {
+    DWORD exitCode = 1;
+    const std::wstring args = std::wstring(L"/Query /TN \"") + kTaskName + L"\"";
+    return runSchtasksHidden(args, 1500, &exitCode) && exitCode == 0;
+}
+
+bool setAutostartEnabled(bool enabled, bool elevated, QString* errorOut) {
+    if (errorOut) errorOut->clear();
+    if (!enabled) {
+        bool ok = setRunRegistryAutostart(false);
+        if (isAutostartElevatedEnabled()) {
+            DWORD exitCode = 1;
+            const std::wstring delArgs = std::wstring(L"/Delete /TN \"") + kTaskName + L"\" /F";
+            if (!runSchtasksElevated(delArgs, 15000, &exitCode) || exitCode != 0) {
+                if (errorOut) *errorOut = QStringLiteral("移除高权限自启任务未完成（可能需要管理员授权）");
+                ok = false;
+            }
+        }
+        return ok;
     }
 
-    ::RegCloseKey(hKey);
-    return ok;
+    if (elevated) {
+        const QString exePath = QCoreApplication::applicationFilePath();
+        const QString xmlPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whitepin_autostart_task.xml"));
+        if (writeAutostartTaskXml(xmlPath, exePath)) {
+            DWORD exitCode = 1;
+            const std::wstring nativeXml = QDir::toNativeSeparators(xmlPath).toStdWString();
+            const std::wstring createArgs =
+                std::wstring(L"/Create /TN \"") + kTaskName + L"\" /XML \"" + nativeXml + L"\" /F";
+            const bool created = runSchtasksElevated(createArgs, 20000, &exitCode) && exitCode == 0;
+            QFile::remove(xmlPath);
+            if (created) {
+                setRunRegistryAutostart(false);
+                return true;
+            }
+        }
+        const bool fallbackOk = setRunRegistryAutostart(true);
+        if (errorOut) {
+            *errorOut = fallbackOk
+                ? QStringLiteral("已回退为普通开机自启（未授予管理员权限）")
+                : QStringLiteral("无法配置开机自启");
+        }
+        return fallbackOk;
+    }
+
+    if (isAutostartElevatedEnabled()) {
+        DWORD exitCode = 1;
+        const std::wstring delArgs = std::wstring(L"/Delete /TN \"") + kTaskName + L"\" /F";
+        runSchtasksElevated(delArgs, 15000, &exitCode);
+    }
+    return setRunRegistryAutostart(true);
 }
 
 bool isAutostartEnabled() {
-    HKEY hKey = nullptr;
-    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
-        return false;
-    }
-    DWORD type = 0;
-    DWORD size = 0;
-    const LONG res = ::RegQueryValueExW(hKey, kRunValueName, nullptr, &type, nullptr, &size);
-    ::RegCloseKey(hKey);
-    return res == ERROR_SUCCESS && type == REG_SZ && size > sizeof(wchar_t);
+    return isRunRegistryAutostartEnabled() || isAutostartElevatedEnabled();
+}
+
+bool relaunchElevated() {
+    const std::wstring exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpVerb = L"runas";
+    sei.lpFile = exePath.c_str();
+    sei.lpParameters = L"--post-update";
+    sei.nShow = SW_SHOWNORMAL;
+    return ::ShellExecuteExW(&sei) == TRUE;
 }
 
 double currentProcessWorkingSetMB() {

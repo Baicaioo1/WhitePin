@@ -160,18 +160,26 @@ int main(int argc, char* argv[]) {
     app.setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
     app.setQuitOnLastWindowClosed(false);
 
+    bool postUpdate = false;
+    bool fromAutostart = false;
     for (int i = 1; i < argc; ++i) {
-        if (QString::fromLocal8Bit(argv[i]) == QLatin1String("--self-check")) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == QLatin1String("--self-check")) {
             return runSelfCheck();
+        }
+        if (arg == QLatin1String("--post-update")) {
+            postUpdate = true;
+        } else if (arg == QLatin1String("--autostart")) {
+            fromAutostart = true;
         }
     }
 
-    SingleInstanceGuard guard(QStringLiteral("Local\\WhitePin_SingleInstance_Mutex"));
+    SingleInstanceGuard guard(QStringLiteral("Local\\WhitePin_SingleInstance_Mutex"), postUpdate ? 4500 : 0);
     if (!guard.isPrimary()) {
         return 0;
     }
 
     AppController controller;
-    controller.start();
+    controller.start(fromAutostart);
     return app.exec();
 }

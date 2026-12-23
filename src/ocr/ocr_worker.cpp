@@ -195,6 +195,8 @@ OcrQtResult runOcrSync(const QImage& sourceImg, const QString& langTag) {
 
 }  // namespace
 
+#include <atomic>
+
 struct OcrService::Impl {
     struct Job {
         quint64 reqId = 0;
@@ -206,7 +208,7 @@ struct OcrService::Impl {
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> queue;
-    bool stop = false;
+    std::atomic<bool> stop{false};
     std::thread worker;
 
     explicit Impl(OcrService* o) : owner(o) {
@@ -216,7 +218,7 @@ struct OcrService::Impl {
     ~Impl() {
         {
             std::lock_guard<std::mutex> lock(mutex);
-            stop = true;
+            stop.store(true);
             queue.clear();
         }
         cv.notify_all();
@@ -230,13 +232,15 @@ struct OcrService::Impl {
             Job job;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                cv.wait(lock, [this]() { return stop || !queue.empty(); });
-                if (stop) break;
+                cv.wait(lock, [this]() { return stop.load() || !queue.empty(); });
+                if (stop.load()) break;
                 job = std::move(queue.front());
                 queue.pop_front();
             }
             const OcrQtResult res = runOcrSync(job.image, job.langTag);
-            emit owner->ocrFinished(job.reqId, res);
+            if (!stop.load()) {
+                emit owner->ocrFinished(job.reqId, res);
+            }
         }
     }
 };

@@ -23,7 +23,15 @@ struct DownloadResult {
     uint64_t bytesWritten = 0;
 };
 
+struct ProbeResult {
+    bool ok = false;
+    int statusCode = 0;
+    int latencyMs = 99999;
+};
+
 using ProgressCallback = std::function<void(uint64_t receivedBytes, uint64_t totalBytes)>;
+
+ProbeResult probeUrl(const std::wstring& url, int timeoutMs = 3500);
 
 HttpResponse request(
     const std::wstring& method,

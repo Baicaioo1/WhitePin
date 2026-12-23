@@ -12,8 +12,12 @@ void applyWin11DarkWindowChrome(
     QWidget* w,
     const QColor& captionColor = QColor(22, 24, 31),
     const QColor& borderColor = QColor(56, 62, 78));
-bool setAutostartEnabled(bool enabled);
+void applyLiquidGlassBackdrop(QWidget* w, bool acrylic = true);
+bool setAutostartEnabled(bool enabled, bool elevated = false, QString* errorOut = nullptr);
 bool isAutostartEnabled();
+bool isAutostartElevatedEnabled();
+bool isProcessElevated();
+bool relaunchElevated();
 double currentProcessWorkingSetMB();
 void prepareCaptureOverlayWindow(QWidget* w, const QRect& targetLogicalRect = QRect());
 void prepareFloatingToolWindow(QWidget* w);

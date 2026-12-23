@@ -215,7 +215,7 @@ Qt::Edges TranslatePopup::hitTestResizeEdges(const QPoint& pt) const {
 void TranslatePopup::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
     QPainter p(this);
-    theme::paintMacGlassPanel(p, rect(), 8.0);
+    theme::paintMacGlassPanel(p, rect(), 14.0);
     p.setPen(QPen(QColor(255, 255, 255, 72), 1.2));
     p.drawLine(width() - 12, height() - 5, width() - 5, height() - 12);
     p.drawLine(width() - 8, height() - 5, width() - 5, height() - 8);

@@ -5,11 +5,14 @@
 #include "ui/mac_controls.h"
 #include "ui/theme.h"
 
+#include <QApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QPushButton>
+#include <QCloseEvent>
+#include <QHideEvent>
 #include <QShowEvent>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -146,10 +149,17 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     footer->setSpacing(8);
     auto* refreshBtn = new QPushButton(QStringLiteral("刷新状态"), this);
     connect(refreshBtn, &QPushButton::clicked, this, &MacPermissionDialog::refreshStatus);
+    auto* relaunchBtn = new QPushButton(QStringLiteral("重启应用使权限生效"), this);
+    connect(relaunchBtn, &QPushButton::clicked, this, []() {
+        if (relaunchElevated()) {
+            QApplication::quit();
+        }
+    });
     auto* doneBtn = new QPushButton(QStringLiteral("完成 / 稍后设置"), this);
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(doneBtn, &QPushButton::clicked, this, &QDialog::accept);
     footer->addWidget(refreshBtn);
+    footer->addWidget(relaunchBtn);
     footer->addStretch(1);
     footer->addWidget(doneBtn);
     root->addLayout(footer);
@@ -164,13 +174,27 @@ void MacPermissionDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
     if (!m_styled) {
         m_styled = true;
-        applyWin11DarkWindowChrome(this);
+        applyLiquidGlassBackdrop(this, true);
     }
     activateAppForDialog(this);
     refreshStatus();
     if (m_pollTimer && !m_pollTimer->isActive()) {
         m_pollTimer->start();
     }
+}
+
+void MacPermissionDialog::hideEvent(QHideEvent* event) {
+    if (m_pollTimer && m_pollTimer->isActive()) {
+        m_pollTimer->stop();
+    }
+    QDialog::hideEvent(event);
+}
+
+void MacPermissionDialog::closeEvent(QCloseEvent* event) {
+    if (m_pollTimer && m_pollTimer->isActive()) {
+        m_pollTimer->stop();
+    }
+    QDialog::closeEvent(event);
 }
 
 void MacPermissionDialog::refreshStatus() {

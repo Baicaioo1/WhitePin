@@ -83,11 +83,19 @@ AppSettings loadAppSettings() {
     d.ocrLanguage = ini.value(QStringLiteral("ocr/language"), d.ocrLanguage).toString().trimmed();
     if (d.ocrLanguage.isEmpty()) d.ocrLanguage = QStringLiteral("auto");
 
+    d.recordMode = ini.value(QStringLiteral("record/mode"), d.recordMode).toString().trimmed().toLower();
+    if (d.recordMode != QLatin1String("region") &&
+        d.recordMode != QLatin1String("window") &&
+        d.recordMode != QLatin1String("fullscreen")) {
+        d.recordMode = QStringLiteral("region");
+    }
     d.recordFormat = ini.value(QStringLiteral("record/format"), d.recordFormat).toString().trimmed().toLower();
-    if (d.recordFormat != QLatin1String("mp4") && d.recordFormat != QLatin1String("gif")) {
+    if (d.recordFormat != QLatin1String("mov") &&
+        d.recordFormat != QLatin1String("mp4") &&
+        d.recordFormat != QLatin1String("gif")) {
         d.recordFormat = QStringLiteral("mp4");
     }
-    d.recordFps = std::clamp(ini.value(QStringLiteral("record/fps"), d.recordFps).toInt(), 10, 30);
+    d.recordFps = std::clamp(ini.value(QStringLiteral("record/fps"), d.recordFps).toInt(), 10, 60);
     d.recordCursor = ini.value(QStringLiteral("record/cursor"), d.recordCursor).toBool();
 
     d.translateProvider = ini.value(QStringLiteral("translate/provider"), d.translateProvider).toString().trimmed();
@@ -145,10 +153,20 @@ AppSettings loadAppSettings() {
 
     d.autoCheckUpdates = ini.value(QStringLiteral("update/autoCheck"), d.autoCheckUpdates).toBool();
     d.suppressUpdatePrompts = ini.value(QStringLiteral("update/suppressPrompts"), d.suppressUpdatePrompts).toBool();
+    d.updateMirrorMode = ini.value(QStringLiteral("update/mirrorMode"), d.updateMirrorMode).toString().trimmed().toLower();
+    if (d.updateMirrorMode != QLatin1String("auto") &&
+        d.updateMirrorMode != QLatin1String("mirror") &&
+        d.updateMirrorMode != QLatin1String("direct")) {
+        d.updateMirrorMode = QStringLiteral("auto");
+    }
     d.ignoredUpdateVersion = ini.value(QStringLiteral("update/ignoredVersion"), d.ignoredUpdateVersion).toString().trimmed();
     d.lastSeenVersion = ini.value(QStringLiteral("update/lastSeenVersion"), d.lastSeenVersion).toString().trimmed();
 
+    d.autostartElevated = ini.value(QStringLiteral("general/autostartElevated"), d.autostartElevated).toBool();
     d.autostart = isAutostartEnabled();
+    if (d.autostart && ini.contains(QStringLiteral("general/autostartElevated"))) {
+        d.autostartElevated = isAutostartElevatedEnabled() || d.autostartElevated;
+    }
     return d;
 }
 
@@ -167,8 +185,11 @@ void saveAppSettings(const AppSettings& s) {
     ini.setValue(QStringLiteral("pin/doubleClick"), s.pinDoubleClickAction);
     ini.setValue(QStringLiteral("ocr/language"), s.ocrLanguage);
 
+    ini.setValue(QStringLiteral("general/autostartElevated"), s.autostartElevated);
+
+    ini.setValue(QStringLiteral("record/mode"), s.recordMode);
     ini.setValue(QStringLiteral("record/format"), s.recordFormat);
-    ini.setValue(QStringLiteral("record/fps"), s.recordFps);
+    ini.setValue(QStringLiteral("record/fps"), std::clamp(s.recordFps, 10, 60));
     ini.setValue(QStringLiteral("record/cursor"), s.recordCursor);
 
     ini.setValue(QStringLiteral("translate/provider"), s.translateProvider);
@@ -198,9 +219,12 @@ void saveAppSettings(const AppSettings& s) {
 
     ini.setValue(QStringLiteral("update/autoCheck"), s.autoCheckUpdates);
     ini.setValue(QStringLiteral("update/suppressPrompts"), s.suppressUpdatePrompts);
+    ini.setValue(QStringLiteral("update/mirrorMode"), s.updateMirrorMode);
     ini.setValue(QStringLiteral("update/ignoredVersion"), s.ignoredUpdateVersion);
     ini.setValue(QStringLiteral("update/lastSeenVersion"), s.lastSeenVersion);
     ini.sync();
+}
 
-    setAutostartEnabled(s.autostart);
+bool syncPlatformAutostart(bool enabled, bool elevated, QString* statusNoteOut) {
+    return setAutostartEnabled(enabled, elevated, statusNoteOut);
 }

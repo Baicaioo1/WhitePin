@@ -50,9 +50,9 @@ UpdateDialog::UpdateDialog(
     resize(500, 520);
     setMinimumSize(460, 470);
     setStyleSheet(theme::darkDialogQss() + QStringLiteral(
-        "QProgressBar { background-color: #121318; border: 1px solid rgba(255,255,255,22); "
-        "border-radius: 4px; height: 8px; text-align: center; }"
-        "QProgressBar::chunk { background-color: #0A84FF; border-radius: 3px; }"));
+        "QProgressBar { background-color: rgba(10,13,22,180); border: 1px solid rgba(255,255,255,28); "
+        "border-radius: 5px; height: 9px; text-align: center; }"
+        "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0A84FF, stop:1 #5CE1FF); border-radius: 4px; }"));
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 18, 20, 16);
@@ -231,7 +231,7 @@ void UpdateDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
     if (!m_styled) {
         m_styled = true;
-        applyWin11DarkWindowChrome(this);
+        applyLiquidGlassBackdrop(this, true);
     }
     activateAppForDialog(this);
 }
@@ -299,11 +299,19 @@ void UpdateDialog::setCheckResult(const UpdateInfo& info) {
     refreshModeUi();
 }
 
+void UpdateDialog::setRouteStatus(const QString& routeText) {
+    m_routeStatus = routeText.trimmed();
+    if (m_mode == Mode::Downloading && !m_routeStatus.isEmpty()) {
+        m_progressLabel->setText(m_routeStatus);
+    }
+}
+
 void UpdateDialog::setDownloadProgress(qint64 receivedBytes, qint64 totalBytes) {
     if (m_mode != Mode::Downloading) {
         m_mode = Mode::Downloading;
         refreshModeUi();
     }
+    const QString prefix = m_routeStatus.isEmpty() ? QString() : (m_routeStatus + QStringLiteral(" · "));
     if (totalBytes > 0) {
         m_progressBar->setRange(0, 100);
         const int pct = static_cast<int>(std::clamp<qint64>((receivedBytes * 100) / totalBytes, 0, 100));
@@ -311,15 +319,15 @@ void UpdateDialog::setDownloadProgress(qint64 receivedBytes, qint64 totalBytes) 
         const double recMb = static_cast<double>(receivedBytes) / (1024.0 * 1024.0);
         const double totMb = static_cast<double>(totalBytes) / (1024.0 * 1024.0);
         m_progressLabel->setText(
-            QStringLiteral("正在应用内下载 %1：%2 MB / %3 MB (%4%)")
-                .arg(m_info.assetName.isEmpty() ? QStringLiteral("更新包") : m_info.assetName)
+            QStringLiteral("%1%2 MB / %3 MB (%4%)")
+                .arg(prefix)
                 .arg(recMb, 0, 'f', 1)
                 .arg(totMb, 0, 'f', 1)
                 .arg(pct));
     } else {
         m_progressBar->setRange(0, 0);
         const double recMb = static_cast<double>(receivedBytes) / (1024.0 * 1024.0);
-        m_progressLabel->setText(QStringLiteral("已下载 %1 MB...").arg(recMb, 0, 'f', 1));
+        m_progressLabel->setText(QStringLiteral("%1已下载 %2 MB...").arg(prefix).arg(recMb, 0, 'f', 1));
     }
 }
 

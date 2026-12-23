@@ -4,7 +4,7 @@
 
 class SingleInstanceGuard {
 public:
-    explicit SingleInstanceGuard(const QString& mutexName);
+    explicit SingleInstanceGuard(const QString& mutexName, int retryWaitMs = 0);
     ~SingleInstanceGuard();
 
     SingleInstanceGuard(const SingleInstanceGuard&) = delete;

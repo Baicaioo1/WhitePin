@@ -36,6 +36,7 @@ public:
     void setCheckingState();
     void setWhatsNewState(const QString& version, const QString& notes, const QString& releaseUrl = {});
     void setCheckResult(const UpdateInfo& info);
+    void setRouteStatus(const QString& routeText);
     void setDownloadProgress(qint64 receivedBytes, qint64 totalBytes);
     void setInstallingState(const QString& statusText);
     void setManualInstallReady(const QString& filePath, const QString& reason);
@@ -71,6 +72,7 @@ private:
     UpdateInfo m_info;
     QString m_downloadedFilePath;
     QString m_installStatus;
+    QString m_routeStatus;
     QString m_manualReason;
     bool m_styled = false;
 

@@ -4,6 +4,7 @@
 #include "platform/win_capture.h"
 #include "platform/win_window_detector.h"
 #include "ocr/ocr_overlay_dialog.h"
+#include "record/record_types.h"
 #include "translate/translator.h"
 
 #include <QColor>
@@ -15,6 +16,7 @@
 #include <vector>
 
 class CaptureToolbar;
+class LiquidSegmentedBar;
 class OcrService;
 class SelectionTranslateBar;
 class TextEditorOverlay;
@@ -64,12 +66,19 @@ public:
         const QString& translateDisplayMode = QStringLiteral("overlay"),
         TranslateService* translateService = nullptr,
         const TranslateConfig& translateConfig = TranslateConfig(),
+        RecordMode initialRecordMode = RecordMode::Region,
         QWidget* parent = nullptr);
 
     void clearHoverState();
+    void clearSelection();
     void detachExternalState();
     void refreshDetectedHighlight();
     bool hasSelection() const { return !m_selectionPhys.isEmpty(); }
+    bool isExternalHoverActive() const { return m_externalHoverActive; }
+    QRect externalHoverPhysicalRect() const { return m_externalHoverActive ? m_hoverPhys : QRect(); }
+    QRect selectionPhysicalRect() const { return m_selectionPhys; }
+    RecordMode recordMode() const { return m_recordMode; }
+    void setRecordMode(RecordMode mode);
     bool isSelectionTranslateActive() const { return m_inSelectionTransMode; }
     bool isShowingTranslatedOverlay() const { return m_inSelectionTransMode && m_showingTranslation; }
     SelectionTranslateBar* translateBar() const { return m_transBar; }
@@ -81,12 +90,15 @@ public:
 
 signals:
     void activated(CaptureOverlay* self);
+    void selectionStarted(CaptureOverlay* self);
     void cornerRadiusChanged(int radiusPx);
     void copyAndCloseRequested(const QImage& bakedImage);
     void pinAndCloseRequested(const QImage& bakedImage, const QPoint& globalLogicalPos, double sourceDpr);
     void saveRequested(CaptureOverlay* self, const QImage& bakedImage);
     void scrollCaptureRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
     void recordRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
+    void recordTargetRequested(const RecordTarget& target);
+    void recordModeChanged(RecordMode mode);
     void translateImageRequested(const QImage& bakedImage, const QPoint& anchorGlobal);
     void translateTextRequested(const QString& text, const QPoint& anchorGlobal);
     void cancelRequested();
@@ -112,7 +124,10 @@ private:
     QRectF toLocalLogical(const QRectF& physRect) const;
     QRect toLocalLogicalInt(const QRect& physRect) const;
 
+    bool isExternalSmartReselectActive(const QPoint& logicalPos) const;
     void updateHoverHighlight(const QPoint& logicalPos);
+    void updateRecordModeBarPos();
+    void emitRecordTargetForCurrentHover();
     Handle hitTestHandle(const QPoint& logicalPos) const;
     Qt::CursorShape cursorForHandle(Handle h) const;
 
@@ -140,11 +155,13 @@ private:
     TranslateConfig m_translateConfig;
     QString m_ocrLang;
     Intent m_intent = Intent::Normal;
+    RecordMode m_recordMode = RecordMode::Region;
     int m_cornerRadius = 0;
     QString m_translateDisplayMode = QStringLiteral("overlay");
 
     State m_state = State::Hovering;
     bool m_suppressHover = false;
+    bool m_externalHoverActive = false;
     bool m_showRgb = false;
 
     QPoint m_cursorLogical;
@@ -152,6 +169,8 @@ private:
     std::vector<QRect> m_hoverStackPhys;
     int m_hoverDepthIndex = 0;
     QRect m_hoverPhys;
+    uintptr_t m_hoverWindowId = 0;
+    QString m_hoverWindowTitle;
     QRect m_selectionPhys;
 
     // Selection dragging / resizing
@@ -170,6 +189,7 @@ private:
     QPointF m_annDragLastPhys;
 
     CaptureToolbar* m_toolbar = nullptr;
+    LiquidSegmentedBar* m_recordModeBar = nullptr;
     TextEditorOverlay* m_textEditor = nullptr;
 
     // Inline OCR state

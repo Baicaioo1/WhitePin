@@ -2,6 +2,7 @@
 
 #include "app/settings.h"
 #include "ocr/ocr_worker.h"
+#include "record/record_types.h"
 
 #include <QHash>
 #include <QImage>
@@ -34,7 +35,7 @@ public:
     explicit AppController(QObject* parent = nullptr);
     ~AppController() override;
 
-    void start();
+    void start(bool launchedFromAutostart = false);
 
 private:
     struct PendingOverlayTransJob {
@@ -44,11 +45,11 @@ private:
         QVector<OcrQtLine> lines;
     };
 
-    void applySettings(const AppSettings& s, bool showConflicts);
+    void applySettings(const AppSettings& s, bool showConflicts, bool persist = true);
     void cancelActiveCaptureOrSession();
     void handleCapture();
     void handleScrollStart();
-    void handleRecordStart();
+    void handleRecordStart(RecordMode mode = RecordMode::Region);
     void handlePin();
     void handleTranslateClipboard();
     void handleTranslateText(const QString& text, const QPoint& anchorGlobal);
@@ -59,7 +60,7 @@ private:
         double dpr,
         PinWindow* existingPin = nullptr);
     void startScrollSession(const QRect& physRect, const QRect& logRect, double dpr);
-    void startRecordSession(const QRect& physRect, const QRect& logRect);
+    void startRecordTarget(const RecordTarget& target);
     void saveImageWithDialog(const QImage& img, const QString& prefix);
     TranslatePopup* ensureTranslatePopup();
     UpdateDialog* ensureUpdateDialog();
@@ -90,6 +91,8 @@ private:
 
     quint64 m_pendingUpdateCheckReq = 0;
     bool m_pendingUpdateCheckSilent = false;
+    bool m_showWhatsNewIfUpToDate = false;
+    bool m_launchedFromAutostart = false;
     quint64 m_pendingDownloadReq = 0;
     quint64 m_pendingTransOcrReq = 0;
     QPoint m_pendingTransAnchor;
