@@ -20,8 +20,10 @@ for cand in \
     "${QT_PREFIX:-}" \
     "/opt/homebrew/opt/qt" \
     "/opt/homebrew/opt/qt@6" \
+    "/opt/homebrew/opt/qtbase" \
     "/usr/local/opt/qt" \
     "/usr/local/opt/qt@6" \
+    "/usr/local/opt/qtbase" \
     "${HOME}/Qt"/6.*/macos; do
     if [[ -n "$cand" ]] && [[ -d "${cand}/lib/cmake/Qt6" ]]; then
         HAS_QT=1

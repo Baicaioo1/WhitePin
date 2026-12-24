@@ -31,7 +31,7 @@ if [[ "$INSTALL_DEPS" == "1" ]]; then
         exit 1
     fi
     echo "==> Installing CMake, Ninja and Qt via Homebrew..."
-    brew install cmake ninja qt
+    brew install cmake ninja qtbase
 fi
 
 # Auto-detect Qt 6 prefix if QT_PREFIX is not explicitly set
@@ -39,8 +39,10 @@ if [[ -z "${QT_PREFIX:-}" ]]; then
     for cand in \
         "/opt/homebrew/opt/qt" \
         "/opt/homebrew/opt/qt@6" \
+        "/opt/homebrew/opt/qtbase" \
         "/usr/local/opt/qt" \
         "/usr/local/opt/qt@6" \
+        "/usr/local/opt/qtbase" \
         "${HOME}/Qt"/6.*/macos; do
         if [[ -d "${cand}/lib/cmake/Qt6" ]]; then
             QT_PREFIX="$cand"
@@ -50,7 +52,7 @@ if [[ -z "${QT_PREFIX:-}" ]]; then
 fi
 
 if [[ -z "${QT_PREFIX:-}" ]] || [[ ! -d "${QT_PREFIX}/lib/cmake/Qt6" ]]; then
-    echo "ERROR: Qt 6 SDK not found. Run with --install-deps (brew install cmake ninja qt) or set QT_PREFIX." >&2
+    echo "ERROR: Qt 6 SDK not found. Run with --install-deps (brew install cmake ninja qtbase) or set QT_PREFIX." >&2
     exit 1
 fi
 

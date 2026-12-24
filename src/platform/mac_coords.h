@@ -130,11 +130,11 @@ inline QPoint cgPointToPhysical(const DisplayTopology& topo, CGPoint pt) {
 
 inline CGPoint physicalPointToCg(const DisplayTopology& topo, const QPoint& physPt) {
     const DisplayCoordInfo* d = findDisplayForPhysPoint(topo, physPt);
-    if (!d) return CGPointMake(physPt.x, physPt.y);
+    if (!d) return CGPointMake(physPt.x(), physPt.y());
     const double inv = d->dpr > 0.0 ? (1.0 / d->dpr) : 1.0;
     return CGPointMake(
-        d->cgBounds.origin.x + (physPt.x - d->physicalRect.left()) * inv,
-        d->cgBounds.origin.y + (physPt.y - d->physicalRect.top()) * inv);
+        d->cgBounds.origin.x + (physPt.x() - d->physicalRect.left()) * inv,
+        d->cgBounds.origin.y + (physPt.y() - d->physicalRect.top()) * inv);
 }
 
 inline QRect cgRectToPhysical(const DisplayTopology& topo, CGRect rc) {
