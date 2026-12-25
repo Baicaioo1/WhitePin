@@ -239,7 +239,8 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
     mkdir -p "$PKG_ROOT"
     ditto "$OUT_APP" "$PKG_ROOT/WhitePin.app"
     pkgbuild --analyze --root "$PKG_ROOT" "$COMPONENTS_PLIST" >/dev/null
-    /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$COMPONENTS_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$COMPONENTS_PLIST" 2>/dev/null || \
+        /usr/libexec/PlistBuddy -c "Add :0:BundleIsRelocatable bool false" "$COMPONENTS_PLIST"
     pkgbuild \
         --root "$PKG_ROOT" \
         --component-plist "$COMPONENTS_PLIST" \
