@@ -179,9 +179,14 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.6 更新内容：\n\n"
-        "• 全新定稿应用图标（方案 D · 单卡居中）：保留与 WhiteSee 一致的 82.8% 白色连续圆角底板与居中单层蓝山风景卡片，并在右上角加入苹果珊瑚暖红立体图钉（完全避开太阳、零圆角裁切），在 Dock、托盘及 32px 小尺寸下均可一眼辨识。\n"
-        "• 包含 v1.3.5 全部升级：放大截图/贴图/OCR/翻译工具栏、隔离截图后再框选与工具栏交互、移除应用内 Slogan，以及 macOS .pkg 专属缓存 + 原生 Installer.app 安装与双删除入口防打扰策略。");
+        "WhitePin v1.3.7 更新内容：\n\n"
+        "• 修复 Windows 远程桌面长截图点击瞬间消失，并升级自动快速识别顶部/底部与自适应提速长截图。\n"
+        "• 启动后台预热 macOS ScreenCaptureKit、延后 4K/5K 模糊与收紧 AX 预算，消除 Mac 首次截屏卡顿与交互掉帧。\n"
+        "• 修复 Mac 权限引导二次不弹问题并重排双行底部按钮，不再把「重启应用使权限生效」挤出画面。\n"
+        "• Mac 状态栏图标左右键均打开功能页，菜单采用灰色细线分组排版并右对齐展示快捷键。\n"
+        "• 设置页以上沿为基准随内容自适应高度；微缩截图工具条并统一 Windows/macOS 深灰石墨色板。\n"
+        "• 升级全应用实时 DPR 矢量高清图标与抗锯齿无毛刺卡片/弹窗边框。\n"
+        "• 全面增强录屏界面：新增分辨率档位、3s/5s 倒计时、点击高亮、录中实时画笔标注/清屏、一键截帧与录完预览/定位目录栏。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {

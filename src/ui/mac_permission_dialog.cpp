@@ -24,15 +24,15 @@ void applyStatusPillStyle(QLabel* lbl, bool granted) {
     if (granted) {
         lbl->setText(QStringLiteral("已授权"));
         lbl->setStyleSheet(QStringLiteral(
-            "background-color: rgba(48, 209, 88, 42); color: #30D158; "
-            "border: 1px solid rgba(48, 209, 88, 95); border-radius: 4px; "
-            "padding: 2px 8px; font-size: 11px; font-weight: 600;"));
+            "background-color: rgba(48, 209, 88, 38); color: #30D158; "
+            "border: none; border-radius: 5px; "
+            "padding: 2px 9px; font-size: 11px; font-weight: 600;"));
     } else {
         lbl->setText(QStringLiteral("未授权"));
         lbl->setStyleSheet(QStringLiteral(
-            "background-color: rgba(255, 159, 10, 40); color: #FFB340; "
-            "border: 1px solid rgba(255, 159, 10, 95); border-radius: 4px; "
-            "padding: 2px 8px; font-size: 11px; font-weight: 600;"));
+            "background-color: rgba(255, 159, 10, 38); color: #FFB340; "
+            "border: none; border-radius: 5px; "
+            "padding: 2px 9px; font-size: 11px; font-weight: 600;"));
     }
 }
 
@@ -41,8 +41,8 @@ void applyStatusPillStyle(QLabel* lbl, bool granted) {
 MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral("WhitePin 系统权限授权"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(560, 450);
-    setMinimumSize(520, 420);
+    resize(590, 476);
+    setMinimumSize(550, 452);
     setStyleSheet(theme::darkDialogQss());
 
     auto* root = new QVBoxLayout(this);
@@ -145,8 +145,8 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     root->addWidget(m_tipLabel);
     root->addStretch(1);
 
-    auto* footer = new QHBoxLayout();
-    footer->setSpacing(8);
+    auto* toolRow = new QHBoxLayout();
+    toolRow->setSpacing(8);
     m_resetBtn = new QPushButton(QStringLiteral("重置旧授权记录"), this);
     connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
         const bool ok = resetPlatformPermissions();
@@ -172,6 +172,16 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     connect(locateBtn, &QPushButton::clicked, this, []() { revealAppBundleInFinder(); });
     auto* refreshBtn = new QPushButton(QStringLiteral("刷新状态"), this);
     connect(refreshBtn, &QPushButton::clicked, this, &MacPermissionDialog::refreshStatus);
+    toolRow->addWidget(m_resetBtn);
+    toolRow->addWidget(locateBtn);
+    toolRow->addWidget(refreshBtn);
+    toolRow->addStretch(1);
+    root->addLayout(toolRow);
+
+    root->addWidget(makeHairline(this));
+
+    auto* actionRow = new QHBoxLayout();
+    actionRow->setSpacing(10);
     auto* relaunchBtn = new QPushButton(QStringLiteral("重启应用使权限生效"), this);
     connect(relaunchBtn, &QPushButton::clicked, this, []() {
         if (relaunchElevated()) {
@@ -181,13 +191,10 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     auto* doneBtn = new QPushButton(QStringLiteral("完成 / 稍后设置"), this);
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(doneBtn, &QPushButton::clicked, this, &QDialog::accept);
-    footer->addWidget(m_resetBtn);
-    footer->addWidget(locateBtn);
-    footer->addWidget(refreshBtn);
-    footer->addWidget(relaunchBtn);
-    footer->addStretch(1);
-    footer->addWidget(doneBtn);
-    root->addLayout(footer);
+    actionRow->addStretch(1);
+    actionRow->addWidget(relaunchBtn);
+    actionRow->addWidget(doneBtn);
+    root->addLayout(actionRow);
 
     m_pollTimer = new QTimer(this);
     m_pollTimer->setInterval(1500);

@@ -13,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -51,6 +52,25 @@ QString dangerButtonStyle() {
         "QPushButton:pressed { background-color: #BE2E30; }");
 }
 
+class SmoothBannerFrame final : public QFrame {
+public:
+    SmoothBannerFrame(const QColor& fill, const QColor& border, qreal radius, QWidget* parent = nullptr)
+        : QFrame(parent), m_fill(fill), m_border(border), m_radius(radius) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        theme::paintSmoothRoundedRect(p, QRectF(rect()), m_radius, m_fill, m_border, 1.0);
+    }
+
+private:
+    QColor m_fill;
+    QColor m_border;
+    qreal m_radius = 8.0;
+};
+
 }  // namespace
 
 UpdateDialog::UpdateDialog(
@@ -78,7 +98,9 @@ UpdateDialog::UpdateDialog(
     iconLbl->setFixedSize(44, 44);
     const QPixmap rawIcon(QStringLiteral(":/app_icon.png"));
     if (!rawIcon.isNull()) {
-        iconLbl->setPixmap(rawIcon.scaled(44, 44, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        QPixmap hi = rawIcon.scaled(132, 132, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        hi.setDevicePixelRatio(3.0);
+        iconLbl->setPixmap(hi);
     }
 
     auto* titleCol = new QVBoxLayout();
@@ -93,8 +115,8 @@ UpdateDialog::UpdateDialog(
     m_badgeLabel = new QLabel(this);
     m_badgeLabel->setStyleSheet(QStringLiteral(
         "background-color: rgba(10,132,255,44); color: #63E7FB; "
-        "border: 1px solid rgba(99,231,251,90); border-radius: 4px; "
-        "padding: 2px 8px; font-size: 11px; font-weight: 600;"));
+        "border: none; border-radius: 5px; "
+        "padding: 2px 9px; font-size: 11px; font-weight: 600;"));
     titleTopRow->addWidget(m_titleLabel);
     titleTopRow->addWidget(m_badgeLabel);
     titleTopRow->addStretch(1);
@@ -112,11 +134,10 @@ UpdateDialog::UpdateDialog(
     root->addLayout(headerRow);
 
     // Entry 2: Orange spent-package cleanup prompt card (shown at top after upgrade / up-to-date)
-    m_spentCard = new QFrame(this);
+    m_spentCard = new SmoothBannerFrame(
+        QColor(255, 159, 10, 30), QColor(255, 159, 10, 128), 9.0, this);
     m_spentCard->setObjectName(QStringLiteral("SpentPackagesCard"));
-    m_spentCard->setStyleSheet(QStringLiteral(
-        "QFrame#SpentPackagesCard { background-color: rgba(255, 159, 10, 30); "
-        "border: 1px solid rgba(255, 159, 10, 128); border-radius: 8px; }"));
+    m_spentCard->setStyleSheet(QStringLiteral("QFrame#SpentPackagesCard { background: transparent; border: none; }"));
     auto* spentLay = new QVBoxLayout(m_spentCard);
     spentLay->setContentsMargins(14, 10, 14, 10);
     spentLay->setSpacing(7);
@@ -178,11 +199,10 @@ UpdateDialog::UpdateDialog(
     root->addWidget(m_spentCard);
 
     // Green freed-space confirmation strip (replaces orange card after cleanup)
-    m_cleanupNoticeCard = new QFrame(this);
+    m_cleanupNoticeCard = new SmoothBannerFrame(
+        QColor(48, 209, 88, 28), QColor(48, 209, 88, 120), 9.0, this);
     m_cleanupNoticeCard->setObjectName(QStringLiteral("CleanupNoticeCard"));
-    m_cleanupNoticeCard->setStyleSheet(QStringLiteral(
-        "QFrame#CleanupNoticeCard { background-color: rgba(48, 209, 88, 28); "
-        "border: 1px solid rgba(48, 209, 88, 120); border-radius: 8px; }"));
+    m_cleanupNoticeCard->setStyleSheet(QStringLiteral("QFrame#CleanupNoticeCard { background: transparent; border: none; }"));
     auto* noticeLay = new QHBoxLayout(m_cleanupNoticeCard);
     noticeLay->setContentsMargins(12, 8, 12, 8);
     m_cleanupNoticeLabel = new QLabel(m_cleanupNoticeCard);

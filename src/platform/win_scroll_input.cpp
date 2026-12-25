@@ -1,5 +1,9 @@
 #include "platform/win_scroll_input.h"
 
+#include <QGuiApplication>
+#include <QPixmap>
+#include <QScreen>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,6 +14,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 
 namespace {
@@ -101,6 +106,24 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
     if (!ok) {
         if (lastErrorOut) *lastErrorOut = ::GetLastError();
         ::SelectObject(memDc.dc, oldObj);
+        // Fallback for virtual/RDP displays where GDI BitBlt on the desktop DC fails.
+        if (QScreen* scr = QGuiApplication::primaryScreen()) {
+            const double dpr = scr->devicePixelRatio() > 0.0 ? scr->devicePixelRatio() : 1.0;
+            const QRect logRect(
+                qRound(physRect.x() / dpr),
+                qRound(physRect.y() / dpr),
+                std::max(1, qRound(physRect.width() / dpr)),
+                std::max(1, qRound(physRect.height() / dpr)));
+            QPixmap pm = scr->grabWindow(0, logRect.x(), logRect.y(), logRect.width(), logRect.height());
+            if (!pm.isNull()) {
+                QImage fb = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                if (fb.size() != physRect.size()) {
+                    fb = fb.scaled(physRect.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                }
+                if (lastErrorOut) *lastErrorOut = 0;
+                return fb;
+            }
+        }
         return {};
     }
 
@@ -147,14 +170,36 @@ QPoint currentCursorPhysicalPos() {
     return QPoint(INT_MIN, INT_MIN);
 }
 
-void sendMouseWheelDown(const QPoint& globalPhysPt, bool moveCursor, int notches) {
+void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor, int notches, bool scrollUp) {
     if (moveCursor) {
         ::SetCursorPos(globalPhysPt.x(), globalPhysPt.y());
+        POINT cur{};
+        if (!::GetCursorPos(&cur) ||
+            std::abs(cur.x - globalPhysPt.x()) > 12 ||
+            std::abs(cur.y - globalPhysPt.y()) > 12) {
+            const int vx = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
+            const int vy = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+            const int vw = std::max(1, ::GetSystemMetrics(SM_CXVIRTUALSCREEN));
+            const int vh = std::max(1, ::GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            INPUT moveIn{};
+            moveIn.type = INPUT_MOUSE;
+            moveIn.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+            moveIn.mi.dx = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.x() - vx) * 65535.0) / std::max(1, vw - 1)));
+            moveIn.mi.dy = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.y() - vy) * 65535.0) / std::max(1, vh - 1)));
+            ::SendInput(1, &moveIn, sizeof(INPUT));
+        }
     }
 
+    const int delta = WHEEL_DELTA * std::max(1, notches) * (scrollUp ? 1 : -1);
     INPUT input{};
     input.type = INPUT_MOUSE;
     input.mi.dwFlags = MOUSEEVENTF_WHEEL;
-    input.mi.mouseData = static_cast<DWORD>(-WHEEL_DELTA * std::max(1, notches));
+    input.mi.mouseData = static_cast<DWORD>(delta);
     ::SendInput(1, &input, sizeof(INPUT));
+}
+
+void resetScrollCaptureCache() {}
+
+bool isRemoteDesktopSession() {
+    return ::GetSystemMetrics(SM_REMOTESESSION) != 0;
 }

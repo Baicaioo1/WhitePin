@@ -90,15 +90,15 @@ inline void paintMacGlassPanel(
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    const QRectF outer = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+    const QRectF outer = rect.adjusted(1.0, 1.0, -1.0, -1.0);
     const qreal rOuter = std::max<qreal>(3.0, radius);
 
-    // Separate outer dark hairline for crisp separation over bright wallpapers
+    // Separate outer dark hairline inset 1.0px so translucent window edges never clip AA fringe
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(0, 0, 0, 96), 1.0));
+    p.setPen(QPen(QColor(0, 0, 0, 92), 1.0));
     p.drawRoundedRect(outer, rOuter, rOuter);
 
-    const QRectF body = rect.adjusted(1.0, 1.0, -1.0, -1.0);
+    const QRectF body = rect.adjusted(1.5, 1.5, -1.5, -1.5);
     const qreal rInner = std::max<qreal>(2.5, rOuter - 0.5);
 
     QPainterPath clip;
@@ -113,21 +113,21 @@ inline void paintMacGlassPanel(
         p.drawImage(body, *blurredBackdrop, backdropSrcRect);
     }
 
-    // Refined neutral smoked-graphite Apple HUD glaze (no muddy blue cast)
+    // Unified neutral smoked-graphite HUD glaze (identical visual tone across Windows & macOS)
     QLinearGradient glaze(body.topLeft(), body.bottomLeft());
     if (hasBlur) {
-        glaze.setColorAt(0.0, QColor(34, 34, 38, 174));
-        glaze.setColorAt(1.0, QColor(20, 20, 24, 194));
+        glaze.setColorAt(0.0, QColor(30, 30, 34, 196));
+        glaze.setColorAt(1.0, QColor(20, 20, 24, 214));
     } else {
-        glaze.setColorAt(0.0, QColor(36, 36, 40, 234));
-        glaze.setColorAt(1.0, QColor(23, 23, 26, 244));
+        glaze.setColorAt(0.0, QColor(32, 32, 36, 238));
+        glaze.setColorAt(1.0, QColor(22, 22, 26, 246));
     }
     p.fillRect(body, glaze);
     p.restore();
 
-    // Clean interior 1.0px neutral rim (no corner-colliding horizontal drawLine ears)
+    // Clean interior 1.0px neutral rim
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
+    p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
     p.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), std::max<qreal>(2.0, rInner - 0.5), std::max<qreal>(2.0, rInner - 0.5));
 
     p.restore();
@@ -159,12 +159,12 @@ inline void paintLiquidGlassPill(QPainter& p, const QRectF& rect, bool active, q
 
 inline void applyDarkFusionPalette(QApplication& app) {
     QPalette pal;
-    const QColor canvas(20, 21, 26);
-    const QColor base(18, 19, 24);
-    const QColor card(30, 32, 40);
-    const QColor text(245, 247, 252);
-    const QColor muted(143, 152, 173);
-    const QColor disabledText(108, 116, 136);
+    const QColor canvas(23, 23, 27);
+    const QColor base(20, 20, 24);
+    const QColor card(32, 32, 37);
+    const QColor text(244, 244, 248);
+    const QColor muted(154, 156, 168);
+    const QColor disabledText(114, 116, 128);
     const QColor accent(10, 132, 255);
 
     pal.setColor(QPalette::Window, canvas);
@@ -200,8 +200,8 @@ inline void polishDarkCombo(QComboBox* combo) {
     if (!view) return;
 
     QPalette pal = view->palette();
-    const QColor bg(30, 32, 40);
-    const QColor fg(245, 247, 252);
+    const QColor bg(30, 30, 35);
+    const QColor fg(244, 244, 248);
     const QColor accent(10, 132, 255);
     pal.setColor(QPalette::Window, bg);
     pal.setColor(QPalette::Base, bg);
@@ -236,13 +236,13 @@ inline void polishDarkCombo(QComboBox* combo) {
         }
         popup->setObjectName(QStringLiteral("WhitePinComboPopup"));
         popup->setStyleSheet(QStringLiteral(
-            "#WhitePinComboPopup { background-color: #1E2028; border: 1px solid #323644; border-radius: 0px; padding: 2px; }"
-            "#WhitePinComboPopup QAbstractItemView { background-color: #1E2028; color: #F5F7FC; "
+            "#WhitePinComboPopup { background-color: #1E1E23; border: 1px solid #34343B; border-radius: 0px; padding: 2px; }"
+            "#WhitePinComboPopup QAbstractItemView { background-color: #1E1E23; color: #F4F4F8; "
             "border: none; border-radius: 0px; padding: 2px; outline: none; "
             "selection-background-color: #0A84FF; selection-color: #FFFFFF; }"
             "#WhitePinComboPopup QAbstractItemView::item { min-height: 26px; padding: 3px 10px; border-radius: 4px; }"
             "#WhitePinComboPopup QAbstractItemView::item:selected { background-color: #0A84FF; color: #FFFFFF; }"
-            "#WhitePinComboPopup QScrollBar:vertical { background: #1E2028; width: 6px; margin: 2px; }"
+            "#WhitePinComboPopup QScrollBar:vertical { background: #1E1E23; width: 6px; margin: 2px; }"
             "#WhitePinComboPopup QScrollBar::handle:vertical { background: rgba(255, 255, 255, 42); border-radius: 3px; min-height: 24px; }"
             "#WhitePinComboPopup QScrollBar::add-line:vertical, #WhitePinComboPopup QScrollBar::sub-line:vertical { height: 0px; }"));
     }
@@ -277,9 +277,8 @@ inline QString darkDialogQss() {
             background: transparent;
         }
         QFrame#MacCard {
-            background: rgba(255, 255, 255, 10);
-            border: 1px solid rgba(255, 255, 255, 20);
-            border-radius: 10px;
+            background: transparent;
+            border: none;
         }
         QListWidget#MacSidebar, QListWidget#MacSubSidebar {
             background-color: transparent;
@@ -330,9 +329,9 @@ inline QString darkDialogQss() {
             padding: 0px;
         }
         QLineEdit, QPlainTextEdit {
-            background-color: rgba(10, 13, 22, 168);
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 26);
+            background-color: rgba(20, 20, 24, 184);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 24);
             border-radius: 7px;
             padding: 5px 10px;
             font-size: 13.5px;
@@ -340,9 +339,9 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox {
-            background-color: rgba(14, 18, 28, 178);
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 28);
+            background-color: rgba(26, 26, 30, 196);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 26);
             border-radius: 7px;
             padding: 5px 28px 5px 10px;
             font-size: 13.5px;
@@ -350,13 +349,13 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox:hover {
-            background-color: rgba(24, 30, 46, 192);
-            border-color: rgba(255, 255, 255, 42);
+            background-color: rgba(34, 34, 40, 212);
+            border-color: rgba(255, 255, 255, 40);
         }
         QSpinBox, QDoubleSpinBox {
-            background-color: rgba(14, 18, 28, 178);
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 28);
+            background-color: rgba(26, 26, 30, 196);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 26);
             border-radius: 7px;
             padding: 4px 24px 4px 9px;
             font-size: 13.5px;
@@ -365,7 +364,7 @@ inline QString darkDialogQss() {
         }
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
             border-color: #38A3FF;
-            background-color: rgba(12, 17, 29, 210);
+            background-color: rgba(22, 22, 27, 220);
         }
         QComboBox::drop-down {
             subcontrol-origin: padding;
@@ -411,12 +410,12 @@ inline QString darkDialogQss() {
             height: 9px;
         }
         QComboBoxPrivateContainer {
-            background-color: #161B28;
-            border: 1px solid rgba(255, 255, 255, 34);
+            background-color: #1E1E23;
+            border: 1px solid rgba(255, 255, 255, 30);
         }
         QComboBox QAbstractItemView {
-            background-color: #161B28;
-            color: #F5F8FF;
+            background-color: #1E1E23;
+            color: #F4F4F8;
             border: none;
             padding: 3px;
             outline: none;
@@ -428,9 +427,9 @@ inline QString darkDialogQss() {
             border-radius: 6px;
         }
         QTreeView, QListView {
-            background-color: rgba(12, 15, 23, 210);
-            color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 26);
+            background-color: rgba(20, 20, 24, 220);
+            color: #F4F4F8;
+            border: 1px solid rgba(255, 255, 255, 24);
             border-radius: 8px;
             outline: none;
             selection-background-color: #0A84FF;
@@ -441,8 +440,8 @@ inline QString darkDialogQss() {
             padding: 2px 6px;
         }
         QHeaderView::section {
-            background-color: #191E2D;
-            color: #AEB9CF;
+            background-color: #202026;
+            color: #B4B6C2;
             border: none;
             border-right: 1px solid rgba(255, 255, 255, 16);
             border-bottom: 1px solid rgba(255, 255, 255, 16);

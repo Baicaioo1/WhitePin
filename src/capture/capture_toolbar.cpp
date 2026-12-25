@@ -17,14 +17,14 @@
 
 namespace {
 
-constexpr int kButtonSize = 35;
-constexpr int kIconSize = 22;
-constexpr qreal kToolbarRadius = 9.0;
-constexpr qreal kButtonRadius = 6.5;
+constexpr int kButtonSize = 31;
+constexpr int kIconSize = 19;
+constexpr qreal kToolbarRadius = 8.0;
+constexpr qreal kButtonRadius = 6.0;
 
 QFrame* makeDivider(QWidget* parent) {
     auto* line = new QFrame(parent);
-    line->setFixedSize(1, 22);
+    line->setFixedSize(1, 19);
     line->setStyleSheet(QStringLiteral("background-color: rgba(255, 255, 255, 26);"));
     return line;
 }
@@ -63,7 +63,7 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     m_mainPanel = new GlassPanelWidget(kToolbarRadius, this);
     m_mainPanel->setObjectName(QStringLiteral("ToolbarMainPanel"));
     auto* mainLay = new QHBoxLayout(m_mainPanel);
-    mainLay->setContentsMargins(9, 7, 9, 7);
+    mainLay->setContentsMargins(8, 5, 8, 5);
     mainLay->setSpacing(2);
 
     const struct ToolDef {
@@ -132,8 +132,8 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
         m_cornerBtn->setPillTextMode(true);
         m_cornerBtn->setCheckable(true);
         m_cornerBtn->setCornerRadius(kButtonRadius);
-        m_cornerBtn->setCustomPaddingX(10);
-        m_cornerBtn->setFixedHeight(30);
+        m_cornerBtn->setCustomPaddingX(9);
+        m_cornerBtn->setFixedHeight(26);
         m_cornerBtn->setToolTip(QStringLiteral("截图圆角（点击切换 0/8/12/16/24 px，可在偏好设置微调）"));
         connect(m_cornerBtn, &QToolButton::clicked, this, [this]() {
             static constexpr int kPresets[] = {0, 8, 12, 16, 24};
@@ -177,11 +177,11 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     m_stylePanel->setObjectName(QStringLiteral("ToolbarStylePanel"));
     m_stylePanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     auto* styleLay = new QHBoxLayout(m_stylePanel);
-    styleLay->setContentsMargins(10, 7, 10, 7);
-    styleLay->setSpacing(7);
+    styleLay->setContentsMargins(8, 5, 8, 5);
+    styleLay->setSpacing(6);
     styleLay->setSizeConstraint(QLayout::SetFixedSize);
 
-    const int dotSizes[3] = {6, 10, 15};
+    const int dotSizes[3] = {5, 9, 13};
     const int widths[3] = {2, 4, 7};
     const int fontSizes[3] = {15, 20, 28};
     const int blockSizes[3] = {7, 11, 16};
@@ -222,9 +222,9 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     m_fillToggleBtn->setPillTextMode(true);
     m_fillToggleBtn->setCheckable(true);
     m_fillToggleBtn->setCornerRadius(6.0);
-    m_fillToggleBtn->setCustomPaddingX(10);
+    m_fillToggleBtn->setCustomPaddingX(9);
     m_fillToggleBtn->setText(QStringLiteral("填充"));
-    m_fillToggleBtn->setFixedHeight(28);
+    m_fillToggleBtn->setFixedHeight(25);
     connect(m_fillToggleBtn, &QToolButton::toggled, this, [this](bool on) {
         m_style.filled = on;
         updateStyleButtonHighlights();
@@ -236,10 +236,10 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
     m_mosaicModeBtn->setPillTextMode(true);
     m_mosaicModeBtn->setCheckable(true);
     m_mosaicModeBtn->setCornerRadius(6.0);
-    m_mosaicModeBtn->setCustomPaddingX(10);
+    m_mosaicModeBtn->setCustomPaddingX(9);
     m_mosaicModeBtn->setText(QStringLiteral("涂抹"));
     m_mosaicModeBtn->setToolTip(QStringLiteral("切换矩形框选或画笔涂抹马赛克/模糊"));
-    m_mosaicModeBtn->setFixedHeight(28);
+    m_mosaicModeBtn->setFixedHeight(25);
     connect(m_mosaicModeBtn, &QToolButton::toggled, this, [this](bool on) {
         m_strokeMosaic = on;
         updateStyleButtonHighlights();

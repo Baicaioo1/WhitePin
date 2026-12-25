@@ -164,7 +164,7 @@ void LiquidSegmentedBar::setCurrentIndex(int index, bool animate) {
 QSize LiquidSegmentedBar::sizeHint() const {
     QFont f = font();
     f.setFamily(theme::uiFontFamily());
-    f.setPixelSize(13.5);
+    f.setPixelSize(13);
     f.setWeight(QFont::DemiBold);
     const QFontMetrics fm(f);
     int maxSegW = 94;
@@ -268,7 +268,7 @@ void LiquidSegmentedBar::paintEvent(QPaintEvent* event) {
 
     QFont f = font();
     f.setFamily(theme::uiFontFamily());
-    f.setPixelSize(13.5);
+    f.setPixelSize(13);
     const QFontMetrics fm(f);
     for (int i = 0; i < m_tabs.size(); ++i) {
         const QRectF sr = segmentRect(i);
@@ -298,10 +298,32 @@ void LiquidSegmentedBar::paintEvent(QPaintEvent* event) {
     }
 }
 
+namespace {
+
+class SmoothMacCard final : public QFrame {
+public:
+    explicit SmoothMacCard(QWidget* parent = nullptr) : QFrame(parent) {
+        setObjectName(QStringLiteral("MacCard"));
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        theme::paintSmoothRoundedRect(
+            p,
+            QRectF(rect()),
+            10.0,
+            QColor(255, 255, 255, 11),
+            QColor(255, 255, 255, 22),
+            1.0);
+    }
+};
+
+}  // namespace
+
 QFrame* makeMacCard(QWidget* parent) {
-    auto* card = new QFrame(parent);
-    card->setObjectName(QStringLiteral("MacCard"));
-    return card;
+    return new SmoothMacCard(parent);
 }
 
 QFrame* makeHairline(QWidget* parent) {

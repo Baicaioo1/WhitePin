@@ -224,3 +224,5 @@ DesktopSnapshot captureAllMonitors() {
 
     return snapshot;
 }
+
+void prewarmScreenCapture() {}

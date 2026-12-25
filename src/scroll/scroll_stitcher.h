@@ -16,6 +16,7 @@ class ScrollStitcher {
 public:
     void reset(int maxHeight = 24000);
     StitchOutcome appendFrame(const QImage& frame);
+    static bool framesNearlyIdentical(const QImage& a, const QImage& b);
 
     void setCropStaticSidebars(bool crop) { m_cropStaticSidebars = crop; }
     bool cropStaticSidebars() const { return m_cropStaticSidebars; }

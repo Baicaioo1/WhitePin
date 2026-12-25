@@ -1417,7 +1417,7 @@ void testToolbarContentSizedStyleBar() {
     tb.setActiveTool(ToolType::Select);
     QCoreApplication::processEvents();
     CHECK(stylePanel->isHidden());
-    CHECK(mainPanel->sizeHint().height() >= 45);
+    CHECK(mainPanel->sizeHint().height() >= 40 && mainPanel->sizeHint().height() <= 45);
     std::printf("[PASS] testToolbarContentSizedStyleBar\n");
 }
 
@@ -2046,7 +2046,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("Installer.app")));
+    CHECK(updDlg.notesText().size() > 40);
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2608,6 +2608,61 @@ void testPkgCacheAndCleanupLifecycle() {
     std::printf("[PASS] testPkgCacheAndCleanupLifecycle\n");
 }
 
+void testUiPolishAndScrollRecordUpgrades() {
+    // 1. VectorIconEngine renders crisp exact-DPR pixmaps at 1x, 2x, 3x
+    const QIcon ico = makeIcon(IconId::Settings, Qt::white, 16);
+    const QPixmap pm1 = ico.pixmap(QSize(16, 16), 1.0);
+    const QPixmap pm2 = ico.pixmap(QSize(16, 16), 2.0);
+    const QPixmap pm3 = ico.pixmap(QSize(16, 16), 3.0);
+    CHECK(pm1.size() == QSize(16, 16) && qFuzzyCompare(pm1.devicePixelRatio(), 1.0));
+    CHECK(pm2.size() == QSize(32, 32) && qFuzzyCompare(pm2.devicePixelRatio(), 2.0));
+    CHECK(pm3.size() == QSize(48, 48) && qFuzzyCompare(pm3.devicePixelRatio(), 3.0));
+
+    // 2. ScrollStitcher::framesNearlyIdentical distinguishes static vs scrolled pages
+    QImage fA(200, 160, QImage::Format_ARGB32_Premultiplied);
+    fA.fill(QColor(24, 26, 30));
+    {
+        QPainter p(&fA);
+        p.fillRect(20, 30, 140, 24, QColor(220, 230, 245));
+    }
+    QImage fB = fA.copy();
+    QImage fC(200, 160, QImage::Format_ARGB32_Premultiplied);
+    fC.fill(QColor(24, 26, 30));
+    {
+        QPainter p(&fC);
+        p.fillRect(20, 90, 140, 24, QColor(220, 230, 245));
+    }
+    CHECK(ScrollStitcher::framesNearlyIdentical(fA, fB));
+    CHECK(!ScrollStitcher::framesNearlyIdentical(fA, fC));
+
+    // 3. SettingsDialog starts compact and keeps top edge anchored when switching categories
+    SettingsDialog sd(defaultAppSettings());
+    sd.setAttribute(Qt::WA_DontShowOnScreen, true);
+    sd.show();
+    QCoreApplication::processEvents();
+    sd.move(100, 90);
+    const int topBefore = sd.geometry().top();
+    sd.selectMajorCategory(3);  // 软件更新 -> short page
+    QCoreApplication::processEvents();
+    const int shortH = sd.height();
+    CHECK(sd.geometry().top() == topBefore);
+    sd.selectMajorCategory(1);  // 翻译引擎 -> taller page
+    QCoreApplication::processEvents();
+    CHECK(sd.geometry().top() == topBefore);
+    CHECK(sd.height() >= shortH);
+    sd.hide();
+
+    // 4. RecordSession exposes new countdown & scale defaults cleanly
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    RecordTarget tgt{RecordMode::Region, QRect(0, 0, 1920, 1080), QRect(0, 0, 960, 540), 0, QString(), 2.0};
+    RecordSession sess(tgt, tmp.path(), QStringLiteral("mp4"), 30, true);
+    CHECK(sess.selectedCountdownSeconds() == 0);
+    CHECK(sess.selectedScalePreset() == 0);
+
+    std::printf("[PASS] testUiPolishAndScrollRecordUpgrades\n");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -2654,8 +2709,9 @@ int main(int argc, char* argv[]) {
     testHighFpsMovEncoder();
     testRecordModesAndWorkerShutdown();
     testPkgCacheAndCleanupLifecycle();
+    testUiPolishAndScrollRecordUpgrades();
 
-    std::printf("ALL 30 WHITEPIN TEST SUITES PASSED.\n");
+    std::printf("ALL 31 WHITEPIN TEST SUITES PASSED.\n");
     std::fflush(stdout);
     return 0;
 }

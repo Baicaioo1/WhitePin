@@ -100,5 +100,6 @@ private:
     QPoint m_pendingTransAnchor;
     QHash<quint64, PendingOverlayTransJob> m_pendingOverlayOcr;
     QHash<quint64, PendingOverlayTransJob> m_pendingOverlayTrans;
+    QString m_pendingRecordFormatOverride;
     QImage m_lastCapturedImage;
 };

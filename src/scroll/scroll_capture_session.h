@@ -34,7 +34,14 @@ signals:
     void canceled();
 
 private:
+    enum class AutoPhase {
+        DetectingTop,
+        ScrollingDown,
+        Done
+    };
+
     void captureTick();
+    void handleDetectTopTick(const QImage& frame);
     void updateHud();
     void toggleAutoMode();
     void pauseAutoMode(const QString& reason);
@@ -47,6 +54,12 @@ private:
 
     ScrollStitcher m_stitcher;
     bool m_autoMode = true;
+    AutoPhase m_phase = AutoPhase::DetectingTop;
+    QImage m_rewindPrevFrame;
+    int m_rewindTicks = 0;
+    int m_rewindDupStreak = 0;
+    int m_scrollNotches = 5;
+    int m_cursorGraceTicks = 0;
     int m_dupStreak = 0;
     int m_missStreak = 0;
     int m_noProgressStreak = 0;

@@ -8,6 +8,7 @@
 #include "pin/pin_manager.h"
 #include "pin/pin_window.h"
 #include "platform/platform_permissions.h"
+#include "platform/win_capture.h"
 #include "platform/win_hotkey.h"
 #include "platform/win_window_style.h"
 #include "record/record_session.h"
@@ -154,12 +155,20 @@ AppController::AppController(QObject* parent) : QObject(parent) {
 
     connect(m_trayMgr, &TrayManager::captureRequested, this, &AppController::handleCapture);
     connect(m_trayMgr, &TrayManager::scrollCaptureRequested, this, &AppController::handleScrollStart);
-    connect(m_trayMgr, &TrayManager::recordRequested, this, &AppController::handleRecordStart);
+    connect(m_trayMgr, &TrayManager::recordRequested, this, [this](RecordMode mode) {
+        m_pendingRecordFormatOverride.clear();
+        handleRecordStart(mode);
+    });
+    connect(m_trayMgr, &TrayManager::gifRecordRequested, this, [this]() {
+        m_pendingRecordFormatOverride = QStringLiteral("gif");
+        handleRecordStart(RecordMode::Region);
+    });
     connect(m_trayMgr, &TrayManager::translateClipboardRequested, this, &AppController::handleTranslateClipboard);
     connect(m_trayMgr, &TrayManager::pinClipboardRequested, this, &AppController::handlePin);
     connect(m_trayMgr, &TrayManager::toggleAllPinsRequested, m_pinMgr, &PinManager::toggleAllVisible);
     connect(m_trayMgr, &TrayManager::disableClickThroughRequested, m_pinMgr, &PinManager::disableAllClickThrough);
     connect(m_trayMgr, &TrayManager::closeAllPinsRequested, m_pinMgr, &PinManager::closeAll);
+    connect(m_trayMgr, &TrayManager::macPermissionsRequested, this, &AppController::showMacPermissionsDialog);
     connect(m_trayMgr, &TrayManager::elevateRestartRequested, this, [this]() {
         if (relaunchElevated()) {
             if (m_updateDlg) m_updateDlg->prepareForAppExit();
@@ -290,7 +299,10 @@ void AppController::start(bool launchedFromAutostart, bool launchedPostUpdate) {
 
     if (isMacPermissionFlowSupported()) {
         const PlatformPermissionStatus st = queryPlatformPermissions();
-        if (!st.screenRecording || (m_settings.lastSeenVersion.isEmpty() && !st.accessibility)) {
+        if (st.screenRecording) {
+            QTimer::singleShot(350, this, []() { prewarmScreenCapture(); });
+        }
+        if (!st.screenRecording || !st.accessibility) {
             QTimer::singleShot(450, this, &AppController::showMacPermissionsDialog);
         }
     }
@@ -494,10 +506,12 @@ void AppController::startScrollSession(const QRect& physRect, const QRect& logRe
 
 void AppController::startRecordTarget(const RecordTarget& target) {
     cancelActiveCaptureOrSession();
+    const QString fmt = m_pendingRecordFormatOverride.isEmpty() ? m_settings.recordFormat : m_pendingRecordFormatOverride;
+    m_pendingRecordFormatOverride.clear();
     auto* session = new RecordSession(
         target,
         m_settings.saveDir,
-        m_settings.recordFormat,
+        fmt,
         m_settings.recordFps,
         m_settings.recordCursor,
         this);

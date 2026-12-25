@@ -471,7 +471,7 @@ DotSizeButton::DotSizeButton(int dotPx, QWidget* parent)
     setAttribute(Qt::WA_Hover, true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
-    setFixedSize(28, 28);
+    setFixedSize(24, 24);
 }
 
 void DotSizeButton::setDotPx(int dotPx) {
@@ -540,7 +540,7 @@ ColorSwatchButton::ColorSwatchButton(const QColor& color, QWidget* parent)
     setAttribute(Qt::WA_Hover, true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
-    setFixedSize(26, 26);
+    setFixedSize(22, 22);
 }
 
 void ColorSwatchButton::setSwatchColor(const QColor& color) {
@@ -586,16 +586,16 @@ void ColorSwatchButton::paintEvent(QPaintEvent* event) {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QPointF center(width() * 0.5, height() * 0.5);
-    const qreal dotRadius = m_pressed ? 7.2 : (m_selected ? 7.8 : (m_hovered ? 8.6 : 8.0));
+    const qreal dotRadius = m_pressed ? 6.2 : (m_selected ? 6.8 : (m_hovered ? 7.4 : 6.9));
 
     if (m_selected) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(255, 255, 255, 240), 1.6));
-        p.drawEllipse(center, 10.6, 10.6);
+        p.setPen(QPen(QColor(255, 255, 255, 240), 1.5));
+        p.drawEllipse(center, 9.2, 9.2);
     } else if (m_hovered) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(255, 255, 255, 118), 1.1));
-        p.drawEllipse(center, 10.4, 10.4);
+        p.setPen(QPen(QColor(255, 255, 255, 118), 1.0));
+        p.drawEllipse(center, 9.0, 9.0);
     }
 
     const bool isVeryDark = m_color.lightnessF() < 0.22;

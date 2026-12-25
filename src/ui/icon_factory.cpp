@@ -1,21 +1,28 @@
 #include "ui/icon_factory.h"
 
 #include <QFont>
+#include <QGuiApplication>
+#include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <algorithm>
+#include <cmath>
 
-QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
-    constexpr qreal kDpr = 3.0;
-    const int px = qRound(logicalSize * kDpr);
-    QPixmap pm(px, px);
-    pm.fill(Qt::transparent);
-    pm.setDevicePixelRatio(kDpr);
+namespace {
 
-    QPainter p(&pm);
+void paintVectorIcon(QPainter& p, IconId id, const QColor& color, const QRectF& targetRect) {
+    if (targetRect.width() <= 0.0 || targetRect.height() <= 0.0) return;
+    p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    p.scale(logicalSize / 24.0, logicalSize / 24.0);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+
+    const qreal side = std::min(targetRect.width(), targetRect.height());
+    const qreal ox = targetRect.left() + (targetRect.width() - side) * 0.5;
+    const qreal oy = targetRect.top() + (targetRect.height() - side) * 0.5;
+    p.translate(ox, oy);
+    p.scale(side / 24.0, side / 24.0);
 
     QPen pen(color, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
@@ -395,9 +402,65 @@ QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
         }
     }
 
+    p.restore();
+}
+
+class VectorIconEngine final : public QIconEngine {
+public:
+    VectorIconEngine(IconId id, const QColor& color) : m_id(id), m_color(color) {}
+
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
+        if (!painter || rect.isEmpty()) return;
+        QColor c = m_color;
+        if (mode == QIcon::Disabled) {
+            c.setAlpha(std::max(55, qRound(c.alpha() * 0.42)));
+        } else if (mode == QIcon::Selected) {
+            c = QColor(255, 255, 255, c.alpha());
+        }
+        paintVectorIcon(*painter, m_id, c, QRectF(rect));
+    }
+
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+        const qreal dpr = std::max<qreal>(1.0, scale);
+        const int w = std::max(1, qRound(size.width() * dpr));
+        const int h = std::max(1, qRound(size.height() * dpr));
+        QPixmap pm(w, h);
+        pm.fill(Qt::transparent);
+        pm.setDevicePixelRatio(dpr);
+        QPainter p(&pm);
+        paint(&p, QRect(0, 0, size.width(), size.height()), mode, state);
+        return pm;
+    }
+
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
+        const qreal dpr = qGuiApp ? std::max<qreal>(1.0, qGuiApp->devicePixelRatio()) : 2.0;
+        return scaledPixmap(size, mode, state, dpr);
+    }
+
+    QIconEngine* clone() const override {
+        return new VectorIconEngine(m_id, m_color);
+    }
+
+private:
+    IconId m_id;
+    QColor m_color;
+};
+
+}  // namespace
+
+QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
+    const qreal dpr = qGuiApp ? std::max<qreal>(1.0, qGuiApp->devicePixelRatio()) : 2.0;
+    const int px = std::max(1, qRound(logicalSize * dpr));
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(dpr);
+
+    QPainter p(&pm);
+    paintVectorIcon(p, id, color, QRectF(0, 0, logicalSize, logicalSize));
     return pm;
 }
 
 QIcon makeIcon(IconId id, const QColor& color, int logicalSize) {
-    return QIcon(makeIconPixmap(id, color, logicalSize));
+    Q_UNUSED(logicalSize);
+    return QIcon(new VectorIconEngine(id, color));
 }

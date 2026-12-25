@@ -24,11 +24,13 @@ signals:
     void captureRequested();
     void scrollCaptureRequested();
     void recordRequested(RecordMode mode = RecordMode::Region);
+    void gifRecordRequested();
     void translateClipboardRequested();
     void pinClipboardRequested();
     void toggleAllPinsRequested();
     void disableClickThroughRequested();
     void closeAllPinsRequested();
+    void macPermissionsRequested();
     void elevateRestartRequested();
     void checkUpdatesRequested();
     void settingsRequested();
@@ -41,4 +43,5 @@ private:
     QAction* m_actPin = nullptr;
     QAction* m_actToggle = nullptr;
     QAction* m_actDisableCt = nullptr;
+    QAction* m_actSettings = nullptr;
 };

@@ -7,4 +7,9 @@
 
 QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor = false, uint32_t* lastErrorOut = nullptr);
 QPoint currentCursorPhysicalPos();
-void sendMouseWheelDown(const QPoint& globalPhysPt, bool moveCursor = false, int notches = 3);
+void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor = false, int notches = 3, bool scrollUp = false);
+inline void sendMouseWheelDown(const QPoint& globalPhysPt, bool moveCursor = false, int notches = 3) {
+    sendMouseWheel(globalPhysPt, moveCursor, notches, false);
+}
+void resetScrollCaptureCache();
+bool isRemoteDesktopSession();

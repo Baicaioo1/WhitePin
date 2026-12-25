@@ -23,3 +23,4 @@ struct DesktopSnapshot {
 };
 
 DesktopSnapshot captureAllMonitors();
+void prewarmScreenCapture();

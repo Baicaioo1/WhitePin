@@ -2,6 +2,7 @@
 #include "platform/mac_coords.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
@@ -10,8 +11,75 @@
 #include <algorithm>
 #include <cmath>
 #include <dispatch/dispatch.h>
+#include <mutex>
 
 namespace {
+
+struct CachedScFilter {
+    CGDirectDisplayID displayId = 0;
+    SCContentFilter* filter = nil;
+    QElapsedTimer age;
+};
+
+std::mutex g_scCacheMu;
+CachedScFilter g_scCache;
+
+SCContentFilter* acquireCachedFilter(CGDirectDisplayID displayId, uint32_t* lastErrorOut) {
+    {
+        std::lock_guard<std::mutex> lock(g_scCacheMu);
+        if (g_scCache.filter && g_scCache.displayId == displayId &&
+            g_scCache.age.isValid() && g_scCache.age.elapsed() < 2500) {
+            return g_scCache.filter;
+        }
+    }
+
+    __block SCShareableContent* content = nil;
+    __block NSError* scErr = nil;
+    dispatch_semaphore_t scSema = dispatch_semaphore_create(0);
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                              onScreenWindowsOnly:YES
+                                                completionHandler:^(SCShareableContent* c, NSError* err) {
+                                                    content = c;
+                                                    scErr = err;
+                                                    dispatch_semaphore_signal(scSema);
+                                                }];
+    if (dispatch_semaphore_wait(scSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC)) != 0 ||
+        scErr || !content) {
+        if (lastErrorOut) *lastErrorOut = scErr ? static_cast<uint32_t>(scErr.code) : 2u;
+        return nil;
+    }
+
+    SCDisplay* targetDisplay = nil;
+    for (SCDisplay* d in content.displays) {
+        if (d.displayID == displayId) {
+            targetDisplay = d;
+            break;
+        }
+    }
+    if (!targetDisplay) {
+        if (lastErrorOut) *lastErrorOut = 3;
+        return nil;
+    }
+
+    const pid_t selfPid = static_cast<pid_t>(QCoreApplication::applicationPid());
+    NSMutableArray<SCRunningApplication*>* excludedApps = [NSMutableArray array];
+    for (SCRunningApplication* app in content.applications) {
+        if (app.processID == selfPid) {
+            [excludedApps addObject:app];
+        }
+    }
+
+    SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:targetDisplay
+                                                  excludingApplications:excludedApps
+                                                       exceptingWindows:@[]];
+    {
+        std::lock_guard<std::mutex> lock(g_scCacheMu);
+        g_scCache.displayId = displayId;
+        g_scCache.filter = filter;
+        g_scCache.age.restart();
+    }
+    return filter;
+}
 
 QImage cgImageToQImageCopy(CGImageRef cgImg, double dpr) {
     if (!cgImg) return {};
@@ -56,40 +124,9 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
             return {};
         }
 
-        __block SCShareableContent* content = nil;
-        __block NSError* scErr = nil;
-        dispatch_semaphore_t scSema = dispatch_semaphore_create(0);
-        [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                                  onScreenWindowsOnly:YES
-                                                    completionHandler:^(SCShareableContent* c, NSError* err) {
-                                                        content = c;
-                                                        scErr = err;
-                                                        dispatch_semaphore_signal(scSema);
-                                                    }];
-        if (dispatch_semaphore_wait(scSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC)) != 0 ||
-            scErr || !content) {
-            if (lastErrorOut) *lastErrorOut = scErr ? static_cast<uint32_t>(scErr.code) : 2u;
+        SCContentFilter* filter = acquireCachedFilter(disp->displayId, lastErrorOut);
+        if (!filter) {
             return {};
-        }
-
-        SCDisplay* targetDisplay = nil;
-        for (SCDisplay* d in content.displays) {
-            if (d.displayID == disp->displayId) {
-                targetDisplay = d;
-                break;
-            }
-        }
-        if (!targetDisplay) {
-            if (lastErrorOut) *lastErrorOut = 3;
-            return {};
-        }
-
-        const pid_t selfPid = static_cast<pid_t>(QCoreApplication::applicationPid());
-        NSMutableArray<SCRunningApplication*>* excludedApps = [NSMutableArray array];
-        for (SCRunningApplication* app in content.applications) {
-            if (app.processID == selfPid) {
-                [excludedApps addObject:app];
-            }
         }
 
         // Convert global Quartz coordinates into display-local sourceRect
@@ -104,9 +141,6 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
             return {};
         }
 
-        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:targetDisplay
-                                                      excludingApplications:excludedApps
-                                                           exceptingWindows:@[]];
         SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
         cfg.sourceRect = localSource;
         cfg.width = static_cast<size_t>(std::max(1, qRound(localSource.size.width * disp->dpr)));
@@ -152,7 +186,7 @@ QPoint currentCursorPhysicalPos() {
     return mac_coords::cgPointToPhysical(topo, cgPt);
 }
 
-void sendMouseWheelDown(const QPoint& globalPhysPt, bool moveCursor, int notches) {
+void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor, int notches, bool scrollUp) {
     const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
     const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
 
@@ -164,11 +198,22 @@ void sendMouseWheelDown(const QPoint& globalPhysPt, bool moveCursor, int notches
         }
     }
 
-    const int deltaLines = -std::max(1, notches) * 2;
+    const int deltaLines = std::max(1, notches) * 2 * (scrollUp ? 1 : -1);
     CGEventRef scrollEvt = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, deltaLines);
     if (scrollEvt) {
         CGEventSetLocation(scrollEvt, cgPt);
         CGEventPost(kCGHIDEventTap, scrollEvt);
         CFRelease(scrollEvt);
     }
+}
+
+void resetScrollCaptureCache() {
+    std::lock_guard<std::mutex> lock(g_scCacheMu);
+    g_scCache.displayId = 0;
+    g_scCache.filter = nil;
+    g_scCache.age.invalidate();
+}
+
+bool isRemoteDesktopSession() {
+    return false;
 }

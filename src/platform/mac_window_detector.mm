@@ -18,10 +18,26 @@
 namespace {
 
 constexpr int kMinValidSize = 4;
-constexpr int kMaxAxDepth = 16;
-constexpr int kMaxAxNodes = 1000;
-constexpr int kMaxAxBudgetMs = 80;
-constexpr int kMaxSiblingsPerLevel = 48;
+constexpr int kMaxAxDepth = 10;
+constexpr int kMaxAxNodes = 260;
+constexpr int kMaxAxBudgetMs = 28;
+constexpr int kMaxSiblingsPerLevel = 24;
+
+std::mutex g_topoCacheMu;
+mac_coords::DisplayTopology g_cachedTopo;
+std::chrono::steady_clock::time_point g_cachedTopoAt{};
+
+mac_coords::DisplayTopology cachedTopology() {
+    std::lock_guard<std::mutex> lock(g_topoCacheMu);
+    const auto now = std::chrono::steady_clock::now();
+    if (!g_cachedTopo.displays.empty() &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_cachedTopoAt).count() < 1500) {
+        return g_cachedTopo;
+    }
+    g_cachedTopo = mac_coords::queryTopology();
+    g_cachedTopoAt = now;
+    return g_cachedTopo;
+}
 
 template <typename T>
 struct ScopedCf {
@@ -111,7 +127,7 @@ std::vector<QRect> collectAxRectsForWindow(
     }
 
     @autoreleasepool {
-        const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+        const mac_coords::DisplayTopology topo = cachedTopology();
         const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
 
         ScopedCf<AXUIElementRef> appElem(AXUIElementCreateApplication(meta.pid));
@@ -511,10 +527,10 @@ void UiaElementCache::requestAtPoint(uintptr_t hwnd, const QPoint& globalPhysPt,
         auto it = m_impl->lastProbedPt.find(hwnd);
         auto tIt = m_impl->lastProbeTime.find(hwnd);
         const bool tooClose = (it != m_impl->lastProbedPt.end()) &&
-                              ((it->second - globalPhysPt).manhattanLength() < 10) &&
+                              ((it->second - globalPhysPt).manhattanLength() < 16) &&
                               m_impl->cache.contains(hwnd);
         const bool tooSoon = (tIt != m_impl->lastProbeTime.end()) &&
-                             (std::chrono::duration_cast<std::chrono::milliseconds>(now - tIt->second).count() < 45);
+                             (std::chrono::duration_cast<std::chrono::milliseconds>(now - tIt->second).count() < 90);
         if (tooClose || tooSoon) {
             return;
         }

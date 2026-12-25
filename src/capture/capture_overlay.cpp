@@ -80,20 +80,22 @@ CaptureOverlay::CaptureOverlay(
     setGeometry(m_snap.logicalRect);
     syncOriginOffset();
 
-    m_blurredBackdrop = blurBackdropImage(m_snap.image, 6, 4);
     if (!m_snap.image.isNull()) {
         m_snapPixmap = QPixmap::fromImage(m_snap.image);
-        QImage dimImg = m_snap.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const qreal origDpr = dimImg.devicePixelRatio();
-        dimImg.setDevicePixelRatio(1.0);
-        {
-            QPainter dp(&dimImg);
-            dp.fillRect(dimImg.rect(), QColor(0, 0, 0, 128));
-        }
-        dimImg.setDevicePixelRatio(origDpr > 0.0 ? origDpr : 1.0);
-        m_dimmedPixmap = QPixmap::fromImage(dimImg);
     }
     const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+
+    // Defer frosted-glass backdrop blur until after the overlay is shown on screen so
+    // capture launch never stalls on a full-resolution 4K/5K CPU blur pass.
+    QTimer::singleShot(16, this, [this]() {
+        if (m_blurredBackdrop.isNull() && !m_snap.image.isNull()) {
+            m_blurredBackdrop = blurBackdropImage(m_snap.image, 8, 3);
+            if (m_toolbar && m_toolbar->isVisible()) m_toolbar->update();
+            if (m_ocrBar && m_ocrBar->isVisible()) m_ocrBar->update();
+            if (m_transBar && m_transBar->isVisible()) m_transBar->update();
+            update();
+        }
+    });
 
     m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
     m_toolbar->setCornerRadius(m_cornerRadius);
@@ -1063,9 +1065,10 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     const double sx = scaleX();
     const double sy = scaleY();
 
-    // Draw pre-dimmed GPU/backing pixmap in a single fast blit (no per-frame path subtraction!)
-    if (!m_dimmedPixmap.isNull()) {
-        p.drawPixmap(imgTargetRect, m_dimmedPixmap);
+    // Draw backing snapshot and dim veil directly without keeping a second full-resolution dimmed pixmap.
+    if (!m_snapPixmap.isNull()) {
+        p.drawPixmap(imgTargetRect, m_snapPixmap);
+        p.fillRect(imgTargetRect, QColor(0, 0, 0, 128));
     } else if (!m_snap.image.isNull()) {
         p.drawImage(imgTargetRect, m_snap.image);
         p.fillRect(rect(), QColor(0, 0, 0, 128));

@@ -55,11 +55,11 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
         m_langCombo->addItem(pair.second, pair.first);
     }
     m_langCombo->setStyleSheet(QStringLiteral(
-        "QComboBox { background: rgba(255,255,255,14); color: #F5F7FC; border: 1px solid rgba(255,255,255,24); border-radius: 5px; padding: 3px 22px 3px 9px; font-size: 12.5px; outline: none; }"
+        "QComboBox { background: rgba(255,255,255,14); color: #F4F4F8; border: 1px solid rgba(255,255,255,24); border-radius: 5px; padding: 3px 22px 3px 9px; font-size: 12.5px; outline: none; }"
         "QComboBox::drop-down { border: none; width: 18px; background: transparent; }"
         "QComboBox::down-arrow { image: url(:/chevron_down.png); width: 10px; height: 10px; }"
         "QComboBoxPrivateContainer { background: transparent; border: none; }"
-        "QComboBox QAbstractItemView { background: #1E2028; color: #F5F7FC; border: 1px solid #323644; border-radius: 5px; outline: none; selection-background-color: #0A84FF; }"));
+        "QComboBox QAbstractItemView { background: #1E1E23; color: #F4F4F8; border: 1px solid #34343B; border-radius: 5px; outline: none; selection-background-color: #0A84FF; }"));
     theme::polishDarkCombo(m_langCombo);
     connect(m_langCombo, &QComboBox::currentIndexChanged, this, [this]() {
         m_config.targetLang = m_langCombo->currentData().toString();
@@ -97,8 +97,8 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
     root->addWidget(m_headerBar);
 
     const QString editQss = QStringLiteral(
-        "QPlainTextEdit { background: rgba(14, 16, 22, 178); color: #F5F7FC; border: 1px solid rgba(255, 255, 255, 22); "
-        "border-radius: 5px; padding: 8px 10px; font-family: \"Microsoft YaHei UI\", sans-serif; font-size: 14px; outline: none; selection-background-color: #0A84FF; }"
+        "QPlainTextEdit { background: rgba(18, 18, 22, 188); color: #F4F4F8; border: 1px solid rgba(255, 255, 255, 22); "
+        "border-radius: 6px; padding: 8px 10px; font-family: \"-apple-system\", \"PingFang SC\", \"Microsoft YaHei UI\", sans-serif; font-size: 14px; outline: none; selection-background-color: #0A84FF; }"
         "QPlainTextEdit:focus { border-color: #0A84FF; }");
 
     auto* srcLbl = new QLabel(QStringLiteral("原文（Ctrl+Enter 重新翻译 · 边缘可拖拽调窗）"), this);

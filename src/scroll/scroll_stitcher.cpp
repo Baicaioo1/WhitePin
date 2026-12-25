@@ -149,7 +149,7 @@ bool detectMovingHorizontalPane(
     bool inSeg = false;
     int segStart = 0;
     for (int x = 0; x < w; ++x) {
-        const bool active = (smooth[x] >= 2.0);
+        const bool active = (smooth[x] >= 1.25);
         if (active && !inSeg) {
             inSeg = true;
             segStart = x;
@@ -241,6 +241,20 @@ int ScrollStitcher::totalHeight() const {
     return m_header.height() + m_bodyHeight + m_footer.height();
 }
 
+bool ScrollStitcher::framesNearlyIdentical(const QImage& a, const QImage& b) {
+    if (a.isNull() || b.isNull() || a.size() != b.size()) return false;
+    const QImage fa = a.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage fb = b.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int w = fa.width();
+    const int h = fa.height();
+    if (w < 8 || h < 8) return true;
+    const std::vector<uint8_t> ga = toGrayBuffer(fa);
+    const std::vector<uint8_t> gb = toGrayBuffer(fb);
+    // Ignore narrow scrollbar strip on far right
+    const int x1 = std::max(8, w - std::min(20, w / 12));
+    return rectMad(ga.data(), gb.data(), w, 0, 0, h, 0, x1, 3, 4) < 1.6;
+}
+
 StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
     StitchOutcome out;
     if (rawFrame.isNull()) return out;
@@ -275,9 +289,16 @@ StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
 
     int movL = 0, movR = w, paneL = 0, paneR = w;
     if (!detectMovingHorizontalPane(prevGray.data(), currGray.data(), w, h, &movL, &movR, &paneL, &paneR)) {
-        out.duplicate = true;
-        out.totalHeight = totalHeight();
-        return out;
+        const double wholeMad = rectMad(prevGray.data(), currGray.data(), w, 0, 0, h, 0, std::max(8, w - 16), 2, 4);
+        if (wholeMad < 1.5) {
+            out.duplicate = true;
+            out.totalHeight = totalHeight();
+            return out;
+        }
+        movL = 0;
+        movR = w;
+        paneL = 0;
+        paneR = w;
     }
 
     const int movW = movR - movL;
@@ -292,8 +313,9 @@ StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
     int bandBottom = m_bandBottom;
 
     if (!m_bandLocked) {
+        const int maxStaticBand = (h * 2) / 5;
         int staticTop = 0;
-        while (staticTop < h / 3 && rowMad(prevGray.data(), currGray.data(), w, staticTop, matchX0, matchX1) < 2.5) {
+        while (staticTop < maxStaticBand && rowMad(prevGray.data(), currGray.data(), w, staticTop, matchX0, matchX1) < 2.5) {
             ++staticTop;
         }
         if (staticTop > 0 && !bandHasTexture(prevGray.data(), w, 0, staticTop, matchX0, matchX1)) {
@@ -301,7 +323,7 @@ StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
         }
 
         int staticBot = 0;
-        while (staticBot < h / 3 && rowMad(prevGray.data(), currGray.data(), w, h - 1 - staticBot, matchX0, matchX1) < 2.5) {
+        while (staticBot < maxStaticBand && rowMad(prevGray.data(), currGray.data(), w, h - 1 - staticBot, matchX0, matchX1) < 2.5) {
             ++staticBot;
         }
         if (staticBot > 0 && !bandHasTexture(prevGray.data(), w, h - staticBot, h, matchX0, matchX1)) {

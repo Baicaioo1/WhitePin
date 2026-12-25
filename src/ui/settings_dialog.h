@@ -63,6 +63,7 @@ private:
     };
 
     void rebuildSubSidebarForMajor(int majorIdx, int preferredSub = 0);
+    void adaptHeightToCurrentPage(bool preserveTopEdge = true);
     void onProviderChanged(int index);
     void updateProviderFieldVisibility();
     void testTranslationConnection();
@@ -155,6 +156,8 @@ private:
     MacSwitch* m_suppressUpdatePromptsSwitch = nullptr;
     QWidget* m_ignoredVersionRow = nullptr;
     QLabel* m_ignoredVersionLabel = nullptr;
+    QWidget* m_topBar = nullptr;
+    QWidget* m_rightPane = nullptr;
     QString m_ignoredUpdateVersion;
     QString m_cachedLastSeenVersion;
 

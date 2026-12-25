@@ -2,16 +2,58 @@
 #include "platform/mac_coords.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <dispatch/dispatch.h>
+#include <mutex>
 
 namespace {
+
+std::mutex g_scContentMu;
+SCShareableContent* g_cachedContent = nil;
+QElapsedTimer g_cachedContentAge;
+std::atomic<bool> g_refreshInFlight{false};
+std::atomic<bool> g_shotWarmed{false};
+
+void refreshShareableContentAsync(bool warmTinyShot) {
+    if (g_refreshInFlight.exchange(true)) return;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                              onScreenWindowsOnly:YES
+                                                completionHandler:^(SCShareableContent* c, NSError* err) {
+                                                    if (!err && c) {
+                                                        {
+                                                            std::lock_guard<std::mutex> lock(g_scContentMu);
+                                                            g_cachedContent = c;
+                                                            g_cachedContentAge.restart();
+                                                        }
+                                                        if (warmTinyShot && !g_shotWarmed.exchange(true) &&
+                                                            c.displays.count > 0) {
+                                                            SCDisplay* d = c.displays.firstObject;
+                                                            SCContentFilter* f = [[SCContentFilter alloc]
+                                                                initWithDisplay:d
+                                                                excludingWindows:@[]];
+                                                            SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
+                                                            cfg.sourceRect = CGRectMake(0, 0, 16, 16);
+                                                            cfg.width = 16;
+                                                            cfg.height = 16;
+                                                            cfg.showsCursor = NO;
+                                                            cfg.capturesAudio = NO;
+                                                            cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+                                                            [SCScreenshotManager captureImageWithFilter:f
+                                                                                          configuration:cfg
+                                                                                      completionHandler:^(CGImageRef, NSError*) {}];
+                                                        }
+                                                    }
+                                                    g_refreshInFlight.store(false);
+                                                }];
+}
 
 QImage cgImageToQImage(CGImageRef cgImg, double dpr) {
     if (!cgImg) return {};
@@ -89,20 +131,53 @@ DesktopSnapshot captureAllMonitors() {
             return snap;
         }
 
-        __block SCShareableContent* content = nil;
-        __block NSError* scErr = nil;
-        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-        [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                                  onScreenWindowsOnly:YES
-                                                    completionHandler:^(SCShareableContent* c, NSError* err) {
-                                                        content = c;
-                                                        scErr = err;
-                                                        dispatch_semaphore_signal(sema);
-                                                    }];
-        const long waitRes = dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
-        if (waitRes != 0 || scErr || !content) {
-            snap.lastError = scErr ? static_cast<uint32_t>(scErr.code) : 2u;
-            return snap;
+        SCShareableContent* content = nil;
+        {
+            std::lock_guard<std::mutex> lock(g_scContentMu);
+            if (g_cachedContent && g_cachedContentAge.isValid() && g_cachedContentAge.elapsed() < 30000) {
+                bool allFound = true;
+                for (const auto& d : topo.displays) {
+                    bool found = false;
+                    for (SCDisplay* scDisp in g_cachedContent.displays) {
+                        if (scDisp.displayID == d.displayId) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        allFound = false;
+                        break;
+                    }
+                }
+                if (allFound) {
+                    content = g_cachedContent;
+                }
+            }
+        }
+
+        if (!content) {
+            __block SCShareableContent* fetched = nil;
+            __block NSError* scErr = nil;
+            dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+            [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                      onScreenWindowsOnly:YES
+                                                        completionHandler:^(SCShareableContent* c, NSError* err) {
+                                                            fetched = c;
+                                                            scErr = err;
+                                                            dispatch_semaphore_signal(sema);
+                                                        }];
+            const long waitRes = dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
+            if (waitRes != 0 || scErr || !fetched) {
+                snap.lastError = scErr ? static_cast<uint32_t>(scErr.code) : 2u;
+                return snap;
+            }
+            content = fetched;
+            std::lock_guard<std::mutex> lock(g_scContentMu);
+            g_cachedContent = fetched;
+            g_cachedContentAge.restart();
+        } else {
+            // Refresh asynchronously in the background so subsequent captures stay fresh.
+            refreshShareableContentAsync(false);
         }
 
         const pid_t selfPid = static_cast<pid_t>(QCoreApplication::applicationPid());
@@ -154,4 +229,11 @@ DesktopSnapshot captureAllMonitors() {
         }
     }
     return snap;
+}
+
+void prewarmScreenCapture() {
+    @autoreleasepool {
+        // Warm ScreenCaptureKit XPC & screenshot pipeline asynchronously off the UI thread.
+        refreshShareableContentAsync(true);
+    }
 }

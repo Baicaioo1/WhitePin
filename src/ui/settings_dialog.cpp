@@ -16,6 +16,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -25,6 +26,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -149,8 +151,8 @@ SettingsDialog::SettingsDialog(
     : QDialog(parent), m_translateService(translateService) {
     setWindowTitle(QStringLiteral("WhitePin 偏好设置"));
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
-    resize(960, 720);
-    setMinimumSize(860, 620);
+    resize(800, 480);
+    setMinimumSize(740, 360);
     setStyleSheet(theme::darkDialogQss());
 
     auto* outer = new QVBoxLayout(this);
@@ -161,20 +163,23 @@ SettingsDialog::SettingsDialog(
     // Top Border Bar: Brand + Major Category Liquid Glass Segmented Bar
     // =========================================================================
     auto* topBar = new QFrame(this);
+    m_topBar = topBar;
     topBar->setObjectName(QStringLiteral("SettingsTopBar"));
-    topBar->setFixedHeight(66);
+    topBar->setFixedHeight(58);
     auto* topLay = new QHBoxLayout(topBar);
-    topLay->setContentsMargins(20, 10, 20, 10);
-    topLay->setSpacing(18);
+    topLay->setContentsMargins(18, 8, 18, 8);
+    topLay->setSpacing(14);
 
     auto* brandRow = new QHBoxLayout();
     brandRow->setContentsMargins(0, 0, 0, 0);
     brandRow->setSpacing(10);
     auto* iconLbl = new QLabel(topBar);
-    iconLbl->setFixedSize(32, 32);
+    iconLbl->setFixedSize(30, 30);
     const QPixmap appPm(QStringLiteral(":/app_icon.png"));
     if (!appPm.isNull()) {
-        iconLbl->setPixmap(appPm.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        QPixmap hiRes = appPm.scaled(90, 90, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        hiRes.setDevicePixelRatio(3.0);
+        iconLbl->setPixmap(hiRes);
     }
     auto* brandTitle = new QLabel(QStringLiteral("WhitePin"), topBar);
     brandTitle->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 16px; font-weight: 700;"));
@@ -203,14 +208,14 @@ SettingsDialog::SettingsDialog(
 
     auto* sidebarHost = new QWidget(this);
     sidebarHost->setObjectName(QStringLiteral("SidebarHost"));
-    sidebarHost->setFixedWidth(198);
+    sidebarHost->setFixedWidth(178);
     auto* sideLay = new QVBoxLayout(sidebarHost);
-    sideLay->setContentsMargins(0, 16, 0, 14);
+    sideLay->setContentsMargins(0, 14, 0, 12);
     sideLay->setSpacing(8);
 
     m_subGroupTitle = new QLabel(QStringLiteral("常规设置"), sidebarHost);
     m_subGroupTitle->setStyleSheet(QStringLiteral(
-        "color: #9A9CA8; font-size: 12.5px; font-weight: 700; padding: 0 20px 2px 20px;"));
+        "color: #9A9CA8; font-size: 12.5px; font-weight: 700; padding: 0 18px 2px 18px;"));
     sideLay->addWidget(m_subGroupTitle);
 
     m_subSidebar = new QListWidget(sidebarHost);
@@ -221,9 +226,10 @@ SettingsDialog::SettingsDialog(
     sideLay->addWidget(m_subSidebar, 1);
 
     auto* rightPane = new QWidget(this);
+    m_rightPane = rightPane;
     auto* rightLay = new QVBoxLayout(rightPane);
-    rightLay->setContentsMargins(22, 18, 20, 14);
-    rightLay->setSpacing(12);
+    rightLay->setContentsMargins(18, 14, 18, 12);
+    rightLay->setSpacing(10);
 
     m_stack = new QStackedWidget(rightPane);
 
@@ -1005,6 +1011,7 @@ SettingsDialog::SettingsDialog(
         const auto& subs = m_categoryTree[m_currentMajor];
         if (row >= 0 && row < subs.size()) {
             m_stack->setCurrentIndex(subs[row].stackIndex);
+            adaptHeightToCurrentPage(true);
         }
     });
 
@@ -1080,13 +1087,49 @@ void SettingsDialog::rebuildSubSidebarForMajor(int majorIdx, int preferredSub) {
     const auto& subs = m_categoryTree[majorIdx];
     for (const SubItemDef& def : subs) {
         auto* item = new QListWidgetItem(makeIcon(static_cast<IconId>(def.iconId), QColor(232, 234, 242), 16), def.label);
-        item->setSizeHint(QSize(176, 40));
+        item->setSizeHint(QSize(156, 38));
         m_subSidebar->addItem(item);
     }
     const int target = std::clamp(preferredSub, 0, std::max(0, static_cast<int>(subs.size()) - 1));
     m_subSidebar->setCurrentRow(target);
     if (!subs.isEmpty()) {
         m_stack->setCurrentIndex(subs[target].stackIndex);
+    }
+    adaptHeightToCurrentPage(isVisible());
+}
+
+void SettingsDialog::adaptHeightToCurrentPage(bool preserveTopEdge) {
+    if (!m_stack) return;
+    QWidget* pageHost = m_stack->currentWidget();
+    if (!pageHost) return;
+
+    QWidget* inner = pageHost;
+    if (auto* sa = qobject_cast<QScrollArea*>(pageHost)) {
+        if (sa->widget()) inner = sa->widget();
+    }
+
+    const int contentW = std::max(460, width() - 178 - 44);
+    if (QLayout* lay = inner->layout()) {
+        lay->activate();
+    }
+    int innerH = inner->hasHeightForWidth() ? inner->heightForWidth(contentW) : inner->sizeHint().height();
+    if (innerH <= 0) innerH = inner->sizeHint().height();
+
+    // Top bar (58) + rightPane margins/spacing (26+20) + hairline + footer (42) + breathing room (18)
+    const int chromeH = (m_topBar ? m_topBar->height() : 58) + 98;
+    const QScreen* scr = screen() ? screen() : QGuiApplication::primaryScreen();
+    const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1440, 900);
+
+    const QRect curGeom = geometry();
+    const int topY = preserveTopEdge ? curGeom.top() : avail.top() + 48;
+    const int maxBelowTop = std::max(380, avail.bottom() - topY - 24);
+    const int hardCap = std::min(720, std::max(420, avail.height() - 64));
+    const int targetH = std::clamp(innerH + chromeH, 380, std::min(maxBelowTop, hardCap));
+
+    if (preserveTopEdge && isVisible()) {
+        setGeometry(curGeom.left(), curGeom.top(), curGeom.width(), targetH);
+    } else {
+        resize(width(), targetH);
     }
 }
 
@@ -1163,6 +1206,7 @@ void SettingsDialog::showEvent(QShowEvent* event) {
     if (!m_styled) {
         m_styled = true;
         applyLiquidGlassBackdrop(this, true);
+        adaptHeightToCurrentPage(false);
     }
     activateAppForDialog(this);
     refreshPlatformPermissionSummary();
@@ -1249,6 +1293,9 @@ void SettingsDialog::updateProviderFieldVisibility() {
     if (m_customGroup) m_customGroup->setEnabled(showCustom);
 
     m_transHintLabel->setText(preset ? preset->hint : QString());
+    if (isVisible()) {
+        adaptHeightToCurrentPage(true);
+    }
 }
 
 void SettingsDialog::testTranslationConnection() {
