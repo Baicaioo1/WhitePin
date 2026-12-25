@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 import struct
 import numpy as np
@@ -135,29 +136,40 @@ def sd_mountain(
     return (ridge_y - py) / np.sqrt(1.0 + slope * slope)
 
 
-PIN_TIP_X = 172.0
-PIN_TIP_Y = 188.5
-PIN_LEN = 51.0
+PIN_TIP_X = 162.0
+PIN_TIP_Y = 79.0
+PIN_LEN = 59.5
+PIN_ANGLE_DEG = 41.0
+PIN_SCALE = PIN_LEN / 59.0
 
 
-def sd_pushpin(fx: np.ndarray, fy: np.ndarray, u: float) -> np.ndarray:
-    """Compact Apple SF-Symbol pin.fill-style 45-degree geometric pushpin at bottom-right."""
-    tip_x = PIN_TIP_X * u
-    tip_y = PIN_TIP_Y * u
-    inv_sqrt2 = 0.7071067811865476
-    dx = fx - tip_x
-    dy = fy - tip_y
-    lu = (dx - dy) * inv_sqrt2
-    lv = (dx + dy) * inv_sqrt2
+def pin_local_coords(
+    fx: np.ndarray,
+    fy: np.ndarray,
+    u: float,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    rad = math.radians(PIN_ANGLE_DEG)
+    ux, uy = math.sin(rad), -math.cos(rad)
+    vx, vy = math.cos(rad), math.sin(rad)
+    dx = (fx - offset_x * u) - PIN_TIP_X * u
+    dy = (fy - offset_y * u) - PIN_TIP_Y * u
+    return dx * ux + dy * uy, dx * vx + dy * vy
 
+
+def sd_pushpin(fx: np.ndarray, fy: np.ndarray, u: float, offset_x: float = 0.0, offset_y: float = 0.0) -> np.ndarray:
+    """Refined Apple SF-Symbol pin.fill-style geometric pushpin anchored at upper-right."""
+    lu, lv = pin_local_coords(fx, fy, u, offset_x, offset_y)
     L = PIN_LEN * u
-    d_needle = sd_uneven_capsule(lv, lu, y0=0.8 * u, r0=1.45 * u, y1=0.39 * L, r1=3.5 * u)
-    d_collar = sd_round_rect(lv, lu, 0.0, 0.43 * L, 15.2 * u, 4.4 * u, 3.4 * u)
-    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=9.2 * u, y1=0.88 * L, w1=6.4 * u, r=0.85 * u)
-    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 12.2 * u, 4.2 * u, 3.2 * u)
+    s = PIN_SCALE
+    d_needle = sd_uneven_capsule(lv, lu, y0=0.9 * u * s, r0=1.55 * u * s, y1=0.39 * L, r1=3.9 * u * s)
+    d_collar = sd_round_rect(lv, lu, 0.0, 0.43 * L, 17.5 * u * s, 4.9 * u * s, 3.8 * u * s)
+    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=10.6 * u * s, y1=0.88 * L, w1=7.4 * u * s, r=0.9 * u * s)
+    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 14.0 * u * s, 4.6 * u * s, 3.6 * u * s)
 
-    upper = smin(d_crown, d_neck, 2.6 * u)
-    upper = smin(upper, d_collar, 2.4 * u)
+    upper = smin(d_crown, d_neck, 2.9 * u * s)
+    upper = smin(upper, d_collar, 2.7 * u * s)
     return np.minimum(upper, d_needle)
 
 
@@ -280,44 +292,50 @@ def render_icon_rgba(size: int) -> Image.Image:
     g = tg * (1.0 - card_cov) + cg * card_cov
     b = tb * (1.0 - card_cov) + cb * card_cov
 
-    inv_sqrt2 = 0.7071067811865476
-    lu = ((xs - PIN_TIP_X * u) - (ys - PIN_TIP_Y * u)) * inv_sqrt2
-    lv = ((xs - PIN_TIP_X * u) + (ys - PIN_TIP_Y * u)) * inv_sqrt2
+    lu, lv = pin_local_coords(xs, ys, u)
     d_pin = sd_pushpin(xs, ys, u)
+    s_pin = PIN_SCALE
 
-    # Crisp dark-blue pinhole puncture right where needle enters the card's bottom-right corner
+    # Crisp dark-blue pinhole puncture right where needle enters the card's upper-right edge
     if size >= 32:
-        hx_n = (xs - (PIN_TIP_X - 0.3) * u) / (3.3 * u)
-        hy_n = (ys - (PIN_TIP_Y + 0.9) * u) / (2.0 * u)
-        d_hole = (np.hypot(hx_n, hy_n) - 1.0) * 2.0 * u
-        hole = clamp01(0.5 - d_hole / max(1.0, 1.3 * u)) * 0.45 * card_cov
+        hx_n = (xs - (PIN_TIP_X - 0.3) * u) / (3.6 * u * s_pin)
+        hy_n = (ys - (PIN_TIP_Y + 1.0) * u) / (2.2 * u * s_pin)
+        d_hole = (np.hypot(hx_n, hy_n) - 1.0) * 2.2 * u * s_pin
+        hole = clamp01(0.5 - d_hole / max(1.0, 1.4 * u)) * 0.44 * card_cov
         r = r * (1.0 - hole) + 0.012 * hole
         g = g * (1.0 - hole) + 0.08 * hole
         b = b * (1.0 - hole) + 0.28 * hole
 
-    # Clean white separation halo around compact bottom-right pin so it reads crisply over the blue card
-    tip_t = clamp01((lu - 1.2 * u) / (10.0 * u))
+    # Clean white separation halo around upper-right coral pin over the blue card
+    tip_t = clamp01((lu - 1.5 * u) / (12.0 * u * s_pin))
     base_halo = (3.8 * u if size >= 32 else 2.6 * u)
-    halo_w = base_halo * (0.65 + 0.35 * tip_t)
-    halo_cov = clamp01(0.5 - (d_pin - halo_w) / aa) * card_cov * clamp01((lu + 1.5 * u) / (3.0 * u))
+    halo_w = base_halo * (0.55 + 0.45 * tip_t)
+    halo_cov = clamp01(0.5 - (d_pin - halo_w) / aa) * card_cov * clamp01((lu + 1.0 * u) / (3.0 * u))
     r = r * (1.0 - halo_cov) + 0.994 * halo_cov
     g = g * (1.0 - halo_cov) + 0.996 * halo_cov
     b = b * (1.0 - halo_cov) + 1.000 * halo_cov
 
-    # Soft drop shadow under compact pushpin
-    d_pin_shad = sd_pushpin(xs - 0.6 * u, ys - 2.5 * u, u)
-    sh_pin = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 5.8 * u))
-    sh_pin = (sh_pin * sh_pin) * (0.22 + 0.06 * tip_t)
-    r = r * (1.0 - sh_pin) + 0.02 * sh_pin
-    g = g * (1.0 - sh_pin) + 0.10 * sh_pin
-    b = b * (1.0 - sh_pin) + 0.34 * sh_pin
+    # Soft grounded warm-tinted drop shadow under coral pushpin
+    d_pin_shad = sd_pushpin(xs, ys, u, offset_x=0.8, offset_y=3.0)
+    sh_pin = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 6.8 * u * s_pin))
+    sh_pin = (sh_pin * sh_pin) * (0.20 + 0.07 * tip_t)
+    r = r * (1.0 - sh_pin) + 0.30 * sh_pin
+    g = g * (1.0 - sh_pin) + 0.04 * sh_pin
+    b = b * (1.0 - sh_pin) + 0.05 * sh_pin
 
-    # High-contrast deep royal-to-cobalt blue pushpin (distinct from bright cyan right sky)
+    # Refined Apple coral-red dimensional pushpin (#DC2922 -> #FF6854)
     pt = clamp01(lu / (PIN_LEN * u))
-    side = clamp01(0.5 - lv / (15.0 * u))
-    pr = clamp01(0.008 + pt * 0.055 + side * 0.11)
-    pg = clamp01(0.22 + pt * 0.28 + side * 0.18)
-    pb = clamp01(0.74 + pt * 0.22 + side * 0.08)
+    side = clamp01(0.5 - lv / (18.0 * u * s_pin))
+    pr = 0.85 + pt * 0.14 + side * 0.05
+    pg = 0.15 + pt * 0.23 + side * 0.12
+    pb = 0.13 + pt * 0.15 + side * 0.09
+
+    spec = np.exp(-((lv + 5.0 * u * s_pin) / (5.0 * u * s_pin)) ** 2) * clamp01(pt * 1.3) * 0.14
+    rim_inner = clamp01(1.0 - np.abs(d_pin + 1.3 * u) / max(0.8, 1.8 * u)) * side * 0.14
+    shade_bot = clamp01((lv - 2.8 * u * s_pin) / (14.0 * u * s_pin)) * 0.16
+    pr = clamp01(pr + spec + rim_inner - shade_bot * 0.5)
+    pg = clamp01(pg + spec * 1.0 + rim_inner - shade_bot * 0.65)
+    pb = clamp01(pb + spec * 0.7 + rim_inner * 0.65 - shade_bot * 0.35)
 
     pin_cov = clamp01(0.5 - d_pin / aa)
     r = r * (1.0 - pin_cov) + pr * pin_cov

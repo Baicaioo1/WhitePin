@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.5");
+    return QStringLiteral("1.3.6");
 #endif
 }
 
@@ -179,11 +179,9 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.5 更新内容：\n\n"
-        "• 加大截图与贴图悬浮工具栏尺寸，并隔离工具栏鼠标/右键事件与已选标注工具状态，截图后再次框选不再误触或影响工具栏。\n"
-        "• 对照 WhiteSee 重绘应用图标：居中放大蓝山风景卡片，缩小图钉并锚定至右下角，提升大小尺寸视觉协调度；同步移除应用内与托盘 Slogan，仅保留应用名 WhitePin。\n"
-        "• 重构 macOS .pkg 下载更新链路：下载至 ~/Library/Caches/<BundleID>/Updates/（不触碰 ~/Downloads），先写 .part 并校验体积、xar! 头与 SHA-256 后原子落盘并记录 cache_meta.json（同版本直接复用缓存），清除隔离属性后直接拉起系统 Installer.app。\n"
-        "• 更新弹窗新增「安装包已就绪」四操作页（打开安装器 / 在访达中显示 / 删除安装包 / 退出当前应用），以及双删除入口与「暂保留」防打扰忽略名单（升级新版本自动重置）。");
+        "WhitePin v1.3.6 更新内容：\n\n"
+        "• 全新定稿应用图标（方案 D · 单卡居中）：保留与 WhiteSee 一致的 82.8% 白色连续圆角底板与居中单层蓝山风景卡片，并在右上角加入苹果珊瑚暖红立体图钉（完全避开太阳、零圆角裁切），在 Dock、托盘及 32px 小尺寸下均可一眼辨识。\n"
+        "• 包含 v1.3.5 全部升级：放大截图/贴图/OCR/翻译工具栏、隔离截图后再框选与工具栏交互、移除应用内 Slogan，以及 macOS .pkg 专属缓存 + 原生 Installer.app 安装与双删除入口防打扰策略。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {
