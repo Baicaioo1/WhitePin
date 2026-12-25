@@ -99,6 +99,8 @@ CaptureOverlay::CaptureOverlay(
     m_toolbar->setCornerRadius(m_cornerRadius);
     m_toolbar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
     m_toolbar->installEventFilter(this);
+    if (QWidget* mp = m_toolbar->mainPanel()) mp->installEventFilter(this);
+    if (QWidget* sp = m_toolbar->stylePanel()) sp->installEventFilter(this);
     m_toolbar->hide();
     m_style = m_toolbar->currentStyle();
 
@@ -106,11 +108,13 @@ CaptureOverlay::CaptureOverlay(
 
     m_ocrBar = new OcrActionBar(this, false);
     m_ocrBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+    m_ocrBar->installEventFilter(this);
     m_ocrBar->hide();
 
     m_transBar = new SelectionTranslateBar(this);
     m_transBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
     m_transBar->setTargetLanguage(m_translateConfig.targetLang);
+    m_transBar->installEventFilter(this);
     m_transBar->hide();
 
     if (m_intent == Intent::Record) {
@@ -140,6 +144,9 @@ CaptureOverlay::CaptureOverlay(
         }
         m_activeTool = tool;
         m_selectedAnnotationIdx = -1;
+        if (m_state == State::Selected) {
+            syncToolbar();
+        }
         setFocus();
         update();
     });
@@ -154,6 +161,9 @@ CaptureOverlay::CaptureOverlay(
     connect(m_toolbar, &CaptureToolbar::cornerRadiusChanged, this, [this](int r) {
         m_cornerRadius = std::clamp(r, 0, 48);
         emit cornerRadiusChanged(m_cornerRadius);
+        if (m_state == State::Selected) {
+            syncToolbar();
+        }
         setFocus();
         update();
     });
@@ -478,6 +488,23 @@ void CaptureOverlay::emitRecordTargetForCurrentHover() {
     emit recordTargetRequested(target);
 }
 
+bool CaptureOverlay::isPointOverFloatingBar(const QPoint& logicalPos) const {
+    if (m_toolbar && m_toolbar->isVisible() &&
+        m_toolbar->containsPanelPoint(m_toolbar->mapFromParent(logicalPos))) {
+        return true;
+    }
+    if (m_ocrBar && m_ocrBar->isVisible() && m_ocrBar->geometry().contains(logicalPos)) {
+        return true;
+    }
+    if (m_transBar && m_transBar->isVisible() && m_transBar->geometry().contains(logicalPos)) {
+        return true;
+    }
+    if (m_recordModeBar && m_recordModeBar->isVisible() && m_recordModeBar->geometry().contains(logicalPos)) {
+        return true;
+    }
+    return false;
+}
+
 bool CaptureOverlay::isExternalSmartReselectActive(const QPoint& logicalPos) const {
     if (m_intent != Intent::Normal || m_state != State::Selected || m_activeTool != ToolType::Select) {
         return false;
@@ -485,7 +512,7 @@ bool CaptureOverlay::isExternalSmartReselectActive(const QPoint& logicalPos) con
     if (m_ocrLayer.isActive() || m_inSelectionTransMode || (m_textEditor && m_textEditor->isVisible())) {
         return false;
     }
-    if (m_suppressHover || !rect().contains(logicalPos)) {
+    if (m_suppressHover || !rect().contains(logicalPos) || isPointOverFloatingBar(logicalPos)) {
         return false;
     }
     return hitTestHandle(logicalPos) == Handle::None;
@@ -1288,6 +1315,11 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     emit activated(this);
     m_suppressHover = false;
 
+    if (isPointOverFloatingBar(event->pos())) {
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::RightButton) {
         if (m_textEditor->isVisible()) {
             m_textEditor->finishAndCommit();
@@ -1448,13 +1480,16 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
             return;
         }
 
+        // Keep active annotation tool intact when clicking outside selection; re-select only in Select mode
+        if (m_activeTool != ToolType::Select) {
+            return;
+        }
+
         // Clicked outside selection: smart-snap to hovered external element or drag new selection
         if (!m_externalHoverActive || m_hoverPhys.isEmpty()) {
             updateHoverHighlight(event->pos());
         }
         m_externalHoverActive = false;
-        m_activeTool = ToolType::Select;
-        if (m_toolbar) m_toolbar->setActiveTool(ToolType::Select);
         emit selectionStarted(this);
         m_state = State::DraggingNewSelection;
         m_annotations.clear();
@@ -1468,7 +1503,12 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
 }
 
 bool CaptureOverlay::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == m_toolbar && event->type() == QEvent::Enter) {
+    const bool isFloatingBar =
+        (watched == m_toolbar) ||
+        (m_toolbar && (watched == m_toolbar->mainPanel() || watched == m_toolbar->stylePanel())) ||
+        (watched == m_ocrBar) ||
+        (watched == m_transBar);
+    if (isFloatingBar && event->type() == QEvent::Enter) {
         if (m_externalHoverActive) {
             m_externalHoverActive = false;
             m_hoverPhys = {};
@@ -1483,11 +1523,14 @@ bool CaptureOverlay::event(QEvent* event) {
     if (event->type() == QEvent::HoverMove && QApplication::mouseButtons() == Qt::NoButton) {
         auto* he = static_cast<QHoverEvent*>(event);
         const QPoint pos = he->position().toPoint();
-        const bool overBar =
-            (m_toolbar && m_toolbar->isVisible() && m_toolbar->geometry().contains(pos)) ||
-            (m_ocrBar && m_ocrBar->isVisible() && m_ocrBar->geometry().contains(pos)) ||
-            (m_transBar && m_transBar->isVisible() && m_transBar->geometry().contains(pos));
-        if (!overBar && (m_state == State::Hovering || m_state == State::Selected) && !m_ocrLayer.isActive()) {
+        if (isPointOverFloatingBar(pos)) {
+            if (m_externalHoverActive) {
+                m_externalHoverActive = false;
+                m_hoverPhys = {};
+                m_hoverStackPhys.clear();
+                update();
+            }
+        } else if ((m_state == State::Hovering || m_state == State::Selected) && !m_ocrLayer.isActive()) {
             const bool externalShouldActive = (m_state == State::Selected) && isExternalSmartReselectActive(pos);
             if (pos != m_cursorLogical || (m_state == State::Selected && m_externalHoverActive != externalShouldActive)) {
                 handleHoverMoveAt(pos);
@@ -1498,6 +1541,15 @@ bool CaptureOverlay::event(QEvent* event) {
 }
 
 void CaptureOverlay::handleHoverMoveAt(const QPoint& pos) {
+    if (isPointOverFloatingBar(pos)) {
+        if (m_externalHoverActive) {
+            m_externalHoverActive = false;
+            m_hoverPhys = {};
+            m_hoverStackPhys.clear();
+            update();
+        }
+        return;
+    }
     if (pos == m_lastHoverHandledPos && m_state == m_lastHoverHandledState && !m_suppressHover) {
         return;
     }
@@ -1704,6 +1756,10 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void CaptureOverlay::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (isPointOverFloatingBar(event->pos())) {
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_state == State::Selected &&
         m_activeTool == ToolType::Select && !m_ocrLayer.isActive()) {
         if (toLocalLogicalInt(m_selectionPhys).contains(event->pos())) {
@@ -1713,6 +1769,10 @@ void CaptureOverlay::mouseDoubleClickEvent(QMouseEvent* event) {
 }
 
 void CaptureOverlay::wheelEvent(QWheelEvent* event) {
+    if (isPointOverFloatingBar(event->position().toPoint())) {
+        event->accept();
+        return;
+    }
     const bool allowCycle =
         (m_state == State::Hovering || (m_state == State::Selected && m_externalHoverActive)) &&
         m_hoverStackPhys.size() > 1;

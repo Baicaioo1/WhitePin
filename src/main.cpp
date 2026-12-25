@@ -181,6 +181,6 @@ int main(int argc, char* argv[]) {
     }
 
     AppController controller;
-    controller.start(fromAutostart);
+    controller.start(fromAutostart, postUpdate);
     return app.exec();
 }

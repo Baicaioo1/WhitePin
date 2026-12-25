@@ -15,6 +15,8 @@ struct UpdateInfo {
     QString releaseUrl;
     QString downloadUrl;
     QString assetName;
+    qint64 assetSize = 0;
+    qint64 cachedPackageSize = 0;
     QString expectedSha256;
     QString sha256Url;
     QString releaseNotes;
@@ -84,7 +86,9 @@ public:
         const QString& suggestedFilename,
         const QString& mirrorMode = QStringLiteral("auto"),
         const QString& expectedSha256 = {},
-        const QString& sha256Url = {});
+        const QString& sha256Url = {},
+        const QString& targetVersion = {},
+        qint64 expectedSize = 0);
     void cancelDownload();
 
 signals:

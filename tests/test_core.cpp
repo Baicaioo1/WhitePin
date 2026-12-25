@@ -1417,6 +1417,7 @@ void testToolbarContentSizedStyleBar() {
     tb.setActiveTool(ToolType::Select);
     QCoreApplication::processEvents();
     CHECK(stylePanel->isHidden());
+    CHECK(mainPanel->sizeHint().height() >= 45);
     std::printf("[PASS] testToolbarContentSizedStyleBar\n");
 }
 
@@ -2045,7 +2046,7 @@ void testUpdaterAndDialog() {
     updDlg.setWhatsNewState(updater_util::currentVersion(), updater_util::currentReleaseNotes());
     CHECK(updDlg.mode() == UpdateDialog::Mode::WhatsNew);
     CHECK(updDlg.notesText().contains(updater_util::currentVersion()));
-    CHECK(updDlg.notesText().contains(QStringLiteral("Info.plist")));
+    CHECK(updDlg.notesText().contains(QStringLiteral("Installer.app")));
     CHECK(updDlg.autoCheckChecked());
     CHECK(!updDlg.suppressPromptsChecked());
 
@@ -2065,8 +2066,13 @@ void testUpdaterAndDialog() {
     updDlg.setCheckResult(parsed);
     CHECK(updDlg.mode() == UpdateDialog::Mode::UpdateAvailable);
     CHECK(updDlg.titleText().contains(QStringLiteral("1.2.0")));
+#ifdef Q_OS_MACOS
+    CHECK(updDlg.subtitleText().contains(QStringLiteral("系统安装器")));
+    CHECK(updDlg.primaryButtonText() == QStringLiteral("下载安装包 (.pkg)"));
+#else
     CHECK(updDlg.subtitleText().contains(QStringLiteral("应用内")));
     CHECK(updDlg.primaryButtonText() == QStringLiteral("立即更新并重启"));
+#endif
 
     updDlg.setDownloadProgress(512 * 1024, 1024 * 1024);
     CHECK(updDlg.mode() == UpdateDialog::Mode::Downloading);
@@ -2218,15 +2224,41 @@ void testExternalSmartReselect() {
         QEnterEvent enterEv(QPointF(8, 8), QPointF(8, 8), QPointF(8, 8));
         QCoreApplication::sendEvent(tb, &enterEv);
         CHECK(!ov.isExternalHoverActive());
+
+        // Clicking on toolbar panel area (e.g., padding/gap) must NOT clear selection or start re-select
+        const QRect beforeSel = ov.selectionPhysicalRect();
+        const QPoint barPt = tb->mapToParent(QPoint(4, 4));
+        sendMouse(QEvent::MouseButtonPress, QPointF(barPt), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(barPt), Qt::LeftButton, Qt::NoButton);
+        CHECK(ov.selectionPhysicalRect() == beforeSel);
+        CHECK(tb->isVisible());
+
+        // With an annotation tool active, clicking outside selection must NOT wipe selection or reset toolbar tool
+        tb->setActiveTool(ToolType::Rect);
+        emit tb->toolChanged(ToolType::Rect);
+        QCoreApplication::processEvents();
+        sendMouse(QEvent::MouseButtonPress, QPointF(500, 220), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(500, 220), Qt::LeftButton, Qt::NoButton);
+        CHECK(ov.selectionPhysicalRect() == beforeSel);
+        CHECK(tb->activeTool() == ToolType::Rect);
+
+        tb->setActiveTool(ToolType::Select);
+        emit tb->toolChanged(ToolType::Select);
+        QCoreApplication::processEvents();
     }
 
-    // Moving back outside via HoverMove re-activates external smart hover (and duplicate move is safe)
-    QHoverEvent hEv2(QEvent::HoverMove, QPointF(480, 200), QPointF(480, 200), QPointF(500, 220));
+    // Hovering directly over the enlarged toolbar panel must NOT activate external smart hover
+    QHoverEvent hBarEv(QEvent::HoverMove, QPointF(480, 185), QPointF(480, 185), QPointF(500, 220));
+    QCoreApplication::sendEvent(&ov, &hBarEv);
+    CHECK(!ov.isExternalHoverActive());
+
+    // Moving back outside (below enlarged toolbar, inside RightApp) via HoverMove re-activates external smart hover
+    QHoverEvent hEv2(QEvent::HoverMove, QPointF(480, 240), QPointF(480, 240), QPointF(480, 185));
     QCoreApplication::sendEvent(&ov, &hEv2);
     CHECK(ov.isExternalHoverActive());
     ov.syncOriginOffset();
     QCoreApplication::sendEvent(&ov, &hEv2);
-    sendMouse(QEvent::MouseMove, QPointF(480, 200), Qt::NoButton, Qt::NoButton);
+    sendMouse(QEvent::MouseMove, QPointF(480, 240), Qt::NoButton, Qt::NoButton);
     CHECK(ov.isExternalHoverActive());
 
     // Edge-case blurBackdropImage safety (1x1, 16x16, 800x600)
@@ -2446,6 +2478,136 @@ void testRecordModesAndWorkerShutdown() {
     std::printf("[PASS] testRecordModesAndWorkerShutdown\n");
 }
 
+void testPkgCacheAndCleanupLifecycle() {
+    // 1. Cache dir never points to ~/Downloads
+    const QString defaultDir = update_installer::defaultUpdateCacheDir();
+    CHECK(!defaultDir.isEmpty());
+    CHECK(!defaultDir.contains(QStringLiteral("/Downloads"), Qt::CaseInsensitive));
+#ifdef Q_OS_MACOS
+    CHECK(defaultDir.contains(QStringLiteral("/Library/Caches/")));
+    CHECK(defaultDir.endsWith(QStringLiteral("/Updates")));
+#endif
+
+    // 2. .part -> validate -> atomic rename -> cache_meta.json -> reuse & tamper rejection
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString cacheDir = tmp.path();
+    const QString pkgName = QStringLiteral("WhitePin-v1.5.0-macos.pkg");
+    const QString pkgPath = QDir(cacheDir).filePath(pkgName);
+    const QString partPath = pkgPath + QStringLiteral(".part");
+
+    QByteArray payload(1024, 'A');
+    payload[0] = 'x'; payload[1] = 'a'; payload[2] = 'r'; payload[3] = '!';
+    {
+        QFile pf(partPath);
+        CHECK(pf.open(QIODevice::WriteOnly));
+        CHECK(pf.write(payload) == payload.size());
+    }
+    CHECK(update_installer::hasValidPkgHeader(partPath));
+    const QString sha = updater_util::computeFileSha256(partPath);
+    CHECK(sha.size() == 64);
+    CHECK(update_installer::atomicRenameFile(partPath, pkgPath));
+    CHECK(!QFileInfo::exists(partPath));
+    CHECK(QFileInfo::exists(pkgPath));
+
+    CHECK(update_installer::writeCacheMeta(
+        update_installer::CacheMeta{QStringLiteral("1.5.0"), pkgName, payload.size(), sha},
+        cacheDir));
+    const auto readBack = update_installer::readCacheMeta(cacheDir);
+    CHECK(readBack.has_value());
+    CHECK(readBack->version == QStringLiteral("1.5.0"));
+    CHECK(readBack->assetName == pkgName);
+    CHECK(readBack->size == payload.size());
+    CHECK(readBack->sha256 == sha);
+
+    // Exact match reuses cache
+    CHECK(update_installer::findCachedPackage(QStringLiteral("1.5.0"), pkgName, payload.size(), sha, cacheDir) ==
+          QDir::cleanPath(pkgPath));
+    // Wrong size or wrong SHA-256 must reject cache
+    CHECK(update_installer::findCachedPackage(QStringLiteral("1.5.0"), pkgName, payload.size() + 1, sha, cacheDir).isEmpty());
+    CHECK(update_installer::findCachedPackage(QStringLiteral("1.5.0"), pkgName, payload.size(), QString(64, QLatin1Char('0')), cacheDir).isEmpty());
+
+    // 3. Spent package detection & obsolete temp cleanup preserving <= currentVersion .pkg
+    const QString oldPkgPath = QDir(cacheDir).filePath(QStringLiteral("WhitePin-v1.3.4-macos.pkg"));
+    const QString curPkgPath = QDir(cacheDir).filePath(QStringLiteral("WhitePin-v1.4.0-macos.pkg"));
+    const QString strayPart = QDir(cacheDir).filePath(QStringLiteral("WhitePin-v1.4.0-macos.pkg.part"));
+    for (const QString& p : {oldPkgPath, curPkgPath, strayPart}) {
+        QFile f(p);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(payload);
+    }
+
+    update_installer::cleanupObsoleteCache({}, QStringLiteral("1.4.0"), true, cacheDir);
+    CHECK(!QFileInfo::exists(strayPart));       // .part temp cleaned
+    CHECK(QFileInfo::exists(oldPkgPath));       // <= current preserved
+    CHECK(QFileInfo::exists(curPkgPath));       // <= current preserved
+    CHECK(QFileInfo::exists(pkgPath));          // newer cached version preserved via meta
+
+    const auto spent = update_installer::findSpentPackages(QStringLiteral("1.4.0"), cacheDir);
+    CHECK(spent.size() == 2);
+    CHECK(spent[0].fileName == QStringLiteral("WhitePin-v1.3.4-macos.pkg"));
+    CHECK(spent[1].fileName == QStringLiteral("WhitePin-v1.4.0-macos.pkg"));
+
+    // 4. Deleting packages removes .pkg, .part, and stale cache_meta.json and reports freed bytes
+    const qint64 freedSpent = update_installer::deletePackageFiles({oldPkgPath, curPkgPath}, cacheDir);
+    CHECK(freedSpent == payload.size() * 2);
+    CHECK(!QFileInfo::exists(oldPkgPath));
+    CHECK(!QFileInfo::exists(curPkgPath));
+    CHECK(QFileInfo::exists(QDir(cacheDir).filePath(QStringLiteral("cache_meta.json"))));  // still points to 1.5.0
+
+    const qint64 freedMain = update_installer::deletePackageFiles({pkgPath}, cacheDir);
+    CHECK(freedMain == payload.size());
+    CHECK(!QFileInfo::exists(pkgPath));
+    CHECK(!QFileInfo::exists(QDir(cacheDir).filePath(QStringLiteral("cache_meta.json"))));  // stale meta removed
+
+    // 5. UpdateDialog Entry 1 & Entry 2 UI states + cached pkg primary button
+    UpdateDialog dlg(true, false);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    UpdateInfo cachedInfo;
+    cachedInfo.currentVersion = QStringLiteral("1.3.4");
+    cachedInfo.latestVersion = QStringLiteral("1.5.0");
+    cachedInfo.hasUpdate = true;
+    cachedInfo.assetName = pkgName;
+    cachedInfo.downloadUrl = QStringLiteral("https://github.com/Baicaioo1/WhitePin/releases/download/v1.5.0/") + pkgName;
+    cachedInfo.cachedPackageSize = 15 * 1024 * 1024;
+    dlg.setCheckResult(cachedInfo);
+    CHECK(dlg.primaryButtonText() == QStringLiteral("打开安装包 (.pkg)"));
+    CHECK(dlg.subtitleText().contains(QStringLiteral("15.0 MB")));
+
+    dlg.setPkgInstallReady(pkgPath, QStringLiteral("已就绪"));
+    CHECK(dlg.mode() == UpdateDialog::Mode::ReadyToInstall);
+    CHECK(dlg.primaryButtonText() == QStringLiteral("打开安装器 (.pkg)"));
+    CHECK(dlg.isPkgReadyActionsVisible());
+
+    dlg.setPackageDeletedState(pkgName, 12 * 1024 * 1024);
+    CHECK(dlg.mode() == UpdateDialog::Mode::PackageDeleted);
+    CHECK(dlg.subtitleText().contains(QStringLiteral("12.0 MB")));
+
+    dlg.setWhatsNewState(QStringLiteral("1.4.0"), QStringLiteral("更新内容"));
+    dlg.setSpentPackages({update_installer::CachedPackageItem{curPkgPath, QStringLiteral("WhitePin-v1.4.0-macos.pkg"), 18 * 1024 * 1024}});
+    CHECK(dlg.isSpentBannerVisible());
+    CHECK(!dlg.isCleanupNoticeVisible());
+
+    dlg.setSpentPackagesCleaned(18 * 1024 * 1024);
+    CHECK(!dlg.isSpentBannerVisible());
+    CHECK(dlg.isCleanupNoticeVisible());
+    CHECK(dlg.cleanupNoticeText().contains(QStringLiteral("18.0 MB")));
+
+    // 6. Settings top bar has no subtitle slogan next to app name
+    SettingsDialog sd(defaultAppSettings());
+    sd.setAttribute(Qt::WA_DontShowOnScreen, true);
+    bool hasBrandSub = false;
+    for (QLabel* lbl : sd.findChildren<QLabel*>()) {
+        if (lbl->text() == QStringLiteral("偏好设置")) {
+            hasBrandSub = true;
+        }
+    }
+    CHECK(!hasBrandSub);
+
+    std::printf("[PASS] testPkgCacheAndCleanupLifecycle\n");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -2491,8 +2653,9 @@ int main(int argc, char* argv[]) {
     testUpdaterRoutesAndPayloadValidation();
     testHighFpsMovEncoder();
     testRecordModesAndWorkerShutdown();
+    testPkgCacheAndCleanupLifecycle();
 
-    std::printf("ALL 29 WHITEPIN TEST SUITES PASSED.\n");
+    std::printf("ALL 30 WHITEPIN TEST SUITES PASSED.\n");
     std::fflush(stdout);
     return 0;
 }

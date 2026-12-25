@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.4");
+    return QStringLiteral("1.3.5");
 #endif
 }
 
@@ -179,9 +179,11 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.4 更新内容：\n\n"
-        "• 彻底修复 macOS 热更新退出后未替换成功：放弃易受 App Management 拦截且无法回传错误的异步退出后替换，改为在退出前同步执行 ditto 同目录原子替换（真实写探针失败或直写失败自动弹出管理员授权提权），并在关闭旧进程前直接读取磁盘 Info.plist 强校验版本号，确认已更新成功后再自动重启。\n"
-        "• 替换未通过校验时绝不静默关闭旧程序，改为保留运行并保存安装包至下载目录打开向导；全过程日志写入 ~/Library/Application Support/WhitePin/last_update.log 便于排查。");
+        "WhitePin v1.3.5 更新内容：\n\n"
+        "• 加大截图与贴图悬浮工具栏尺寸，并隔离工具栏鼠标/右键事件与已选标注工具状态，截图后再次框选不再误触或影响工具栏。\n"
+        "• 对照 WhiteSee 重绘应用图标：居中放大蓝山风景卡片，缩小图钉并锚定至右下角，提升大小尺寸视觉协调度；同步移除应用内与托盘 Slogan，仅保留应用名 WhitePin。\n"
+        "• 重构 macOS .pkg 下载更新链路：下载至 ~/Library/Caches/<BundleID>/Updates/（不触碰 ~/Downloads），先写 .part 并校验体积、xar! 头与 SHA-256 后原子落盘并记录 cache_meta.json（同版本直接复用缓存），清除隔离属性后直接拉起系统 Installer.app。\n"
+        "• 更新弹窗新增「安装包已就绪」四操作页（打开安装器 / 在访达中显示 / 删除安装包 / 退出当前应用），以及双删除入口与「暂保留」防打扰忽略名单（升级新版本自动重置）。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {
@@ -476,6 +478,7 @@ UpdateInfo parseGitHubReleaseJson(
     QString fallbackUrl;
     QString fallbackName;
     QString fallbackSha;
+    qint64 fallbackSize = 0;
     QString sumsUrl;
     QHash<QString, QString> shaAssetUrls;
     for (const QJsonValue& val : assets) {
@@ -483,6 +486,7 @@ UpdateInfo parseGitHubReleaseJson(
         const QString name = a.value(QStringLiteral("name")).toString().trimmed();
         const QString dl = a.value(QStringLiteral("browser_download_url")).toString().trimmed();
         const QString digest = normalizeSha256Hex(a.value(QStringLiteral("digest")).toString());
+        const qint64 assetSz = static_cast<qint64>(a.value(QStringLiteral("size")).toDouble(0.0));
         if (name.isEmpty() || dl.isEmpty()) continue;
         const QString lowerName = name.toLower();
         if (lowerName == QLatin1String("sha256sums.txt")) {
@@ -496,16 +500,19 @@ UpdateInfo parseGitHubReleaseJson(
         if (info.downloadUrl.isEmpty() && name.endsWith(preferredExt, Qt::CaseInsensitive)) {
             info.assetName = name;
             info.downloadUrl = dl;
+            info.assetSize = assetSz;
             info.expectedSha256 = digest;
         } else if (fallbackUrl.isEmpty() && name.endsWith(fallbackExt, Qt::CaseInsensitive)) {
             fallbackName = name;
             fallbackUrl = dl;
+            fallbackSize = assetSz;
             fallbackSha = digest;
         }
     }
     if (info.downloadUrl.isEmpty() && !fallbackUrl.isEmpty()) {
         info.assetName = fallbackName;
         info.downloadUrl = fallbackUrl;
+        info.assetSize = fallbackSize;
         info.expectedSha256 = fallbackSha;
     }
     if (!info.assetName.isEmpty()) {
@@ -663,6 +670,8 @@ struct UpdateService::Impl {
         QString mirrorMode;
         QString expectedSha256;
         QString sha256Url;
+        QString targetVersion;
+        qint64 expectedSize = 0;
     };
 
     UpdateService* owner = nullptr;
@@ -732,16 +741,42 @@ struct UpdateService::Impl {
                     }
                 }
 
+                if (info.error.isEmpty() && info.hasUpdate &&
+                    info.assetName.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive)) {
+                    update_installer::cleanupObsoleteCache(info.latestVersion, {}, false);
+                    const QString cached = update_installer::findCachedPackage(
+                        info.latestVersion,
+                        info.assetName,
+                        info.assetSize,
+                        info.expectedSha256);
+                    if (!cached.isEmpty()) {
+                        info.cachedPackageSize = QFileInfo(cached).size();
+                    }
+                }
+
                 if (!stop.load()) {
                     emit owner->checkFinished(job.reqId, info);
                 }
             } else {
-                const QString dlDir = update_installer::stagingDir();
                 QString safeName = QFileInfo(job.filename).fileName();
                 if (safeName.isEmpty()) {
                     safeName = QStringLiteral("WhitePin_update.bin");
                 }
+#ifdef Q_OS_MACOS
+                const bool usePkgCache = safeName.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive);
+#else
+                const bool usePkgCache = false;
+#endif
+                const QString dlDir = usePkgCache
+                    ? update_installer::defaultUpdateCacheDir()
+                    : update_installer::stagingDir();
+                QDir().mkpath(dlDir);
                 const QString destPath = QDir(dlDir).filePath(safeName);
+                const QString partPath = destPath + QStringLiteral(".part");
+                QString resolvedVersion = job.targetVersion.trimmed();
+                if (resolvedVersion.isEmpty()) {
+                    resolvedVersion = update_installer::packageVersionFromFilename(safeName);
+                }
 
                 const QString curr = updater_util::currentVersion();
                 const std::vector<std::pair<std::wstring, std::wstring>> headers = {
@@ -787,107 +822,157 @@ struct UpdateService::Impl {
                     }
                 }
 
-                const bool allowMirrors = !expectedSha.isEmpty();
-                QVector<updater_util::DownloadRoute> routes =
-                    updater_util::buildDownloadRoutes(job.url, job.mirrorMode, allowMirrors);
-                if (!allowMirrors && !stop.load() && job.mirrorMode.trimmed().toLower() != QLatin1String("direct")) {
-                    emit owner->routeStatusChanged(reqId, QStringLiteral("未获取到官方 SHA-256，已禁用加速镜像并切换为 GitHub 直连…"));
-                }
-                QVector<int> latencies(routes.size(), 99999);
-                if (job.mirrorMode.trimmed().toLower() == QLatin1String("auto") && routes.size() > 1 && !cancelDownload.load()) {
+                bool reusedCache = false;
+                if (usePkgCache && !resolvedVersion.isEmpty() && !cancelDownload.load()) {
                     if (!stop.load()) {
-                        emit owner->routeStatusChanged(reqId, QStringLiteral("正在测速优选最快下载线路…"));
+                        emit owner->routeStatusChanged(reqId, QStringLiteral("正在校验本地缓存安装包…"));
                     }
-                    std::vector<std::thread> probes;
-                    probes.reserve(static_cast<size_t>(routes.size()));
-                    for (int i = 0; i < routes.size(); ++i) {
-                        const std::wstring wUrl = routes[i].url.toStdWString();
-                        probes.emplace_back([&latencies, i, wUrl]() {
-                            const win_http::ProbeResult pr = win_http::probeUrl(wUrl, 3200);
-                            if (pr.ok) {
-                                latencies[i] = pr.latencyMs;
-                            }
-                        });
+                    update_installer::cleanupObsoleteCache(resolvedVersion, {}, false, dlDir);
+                    const QString cachedPath = update_installer::findCachedPackage(
+                        resolvedVersion, safeName, job.expectedSize, expectedSha, dlDir);
+                    if (!cachedPath.isEmpty()) {
+                        reusedCache = true;
+                        if (!stop.load()) {
+                            emit owner->installStatusChanged(reqId, QStringLiteral("已命中本地缓存安装包，正在校验…"));
+                        }
                     }
-                    for (auto& t : probes) {
-                        if (t.joinable()) t.join();
-                    }
-
-                    QVector<int> order(routes.size());
-                    for (int i = 0; i < routes.size(); ++i) order[i] = i;
-                    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
-                        return latencies[a] < latencies[b];
-                    });
-                    QVector<updater_util::DownloadRoute> sortedRoutes;
-                    QVector<int> sortedLat;
-                    sortedRoutes.reserve(routes.size());
-                    sortedLat.reserve(routes.size());
-                    for (int idx : order) {
-                        sortedRoutes.push_back(routes[idx]);
-                        sortedLat.push_back(latencies[idx]);
-                    }
-                    routes = std::move(sortedRoutes);
-                    latencies = std::move(sortedLat);
                 }
 
                 win_http::DownloadResult dl;
                 QString lastError = QStringLiteral("所有下载线路均不可用");
-                for (int i = 0; i < routes.size(); ++i) {
-                    if (stop.load() || cancelDownload.load()) {
-                        lastError = QStringLiteral("已取消下载");
-                        break;
+                if (reusedCache) {
+                    dl.ok = true;
+                } else {
+                    const bool allowMirrors = !expectedSha.isEmpty();
+                    QVector<updater_util::DownloadRoute> routes =
+                        updater_util::buildDownloadRoutes(job.url, job.mirrorMode, allowMirrors);
+                    if (!allowMirrors && !stop.load() && job.mirrorMode.trimmed().toLower() != QLatin1String("direct")) {
+                        emit owner->routeStatusChanged(reqId, QStringLiteral("未获取到官方 SHA-256，已禁用加速镜像并切换为 GitHub 直连…"));
                     }
-                    const auto& route = routes[i];
-                    if (!stop.load()) {
-                        const QString latTxt = (latencies[i] < 99999)
-                            ? QStringLiteral(" (%1 ms)").arg(latencies[i])
-                            : QString();
-                        emit owner->routeStatusChanged(
-                            reqId, QStringLiteral("正在使用：%1%2").arg(route.label, latTxt));
+                    QVector<int> latencies(routes.size(), 99999);
+                    if (job.mirrorMode.trimmed().toLower() == QLatin1String("auto") && routes.size() > 1 && !cancelDownload.load()) {
+                        if (!stop.load()) {
+                            emit owner->routeStatusChanged(reqId, QStringLiteral("正在测速优选最快下载线路…"));
+                        }
+                        std::vector<std::thread> probes;
+                        probes.reserve(static_cast<size_t>(routes.size()));
+                        for (int i = 0; i < routes.size(); ++i) {
+                            const std::wstring wUrl = routes[i].url.toStdWString();
+                            probes.emplace_back([&latencies, i, wUrl]() {
+                                const win_http::ProbeResult pr = win_http::probeUrl(wUrl, 3200);
+                                if (pr.ok) {
+                                    latencies[i] = pr.latencyMs;
+                                }
+                            });
+                        }
+                        for (auto& t : probes) {
+                            if (t.joinable()) t.join();
+                        }
+
+                        QVector<int> order(routes.size());
+                        for (int i = 0; i < routes.size(); ++i) order[i] = i;
+                        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+                            return latencies[a] < latencies[b];
+                        });
+                        QVector<updater_util::DownloadRoute> sortedRoutes;
+                        QVector<int> sortedLat;
+                        sortedRoutes.reserve(routes.size());
+                        sortedLat.reserve(routes.size());
+                        for (int idx : order) {
+                            sortedRoutes.push_back(routes[idx]);
+                            sortedLat.push_back(latencies[idx]);
+                        }
+                        routes = std::move(sortedRoutes);
+                        latencies = std::move(sortedLat);
                     }
 
-                    QFile::remove(destPath);
-                    auto lastEmit = std::chrono::steady_clock::now();
-                    dl = win_http::downloadToFile(
-                        route.url.toStdWString(),
-                        destPath.toStdWString(),
-                        headers,
-                        [this, reqId, &lastEmit](uint64_t received, uint64_t total) {
-                            if (stop.load()) return;
-                            const auto now = std::chrono::steady_clock::now();
-                            if ((received < total || total == 0) &&
-                                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() < 120) {
-                                return;
-                            }
-                            lastEmit = now;
-                            emit owner->downloadProgress(
-                                reqId,
-                                static_cast<qint64>(received),
-                                static_cast<qint64>(total));
-                        },
-                        &cancelDownload,
-                        120000);
-
-                    if (cancelDownload.load() || QString::fromUtf8(dl.error.c_str()) == QLatin1String("已取消下载")) {
-                        dl.ok = false;
-                        lastError = QStringLiteral("已取消下载");
-                        break;
-                    }
-
-                    if (dl.ok) {
-                        QString validErr;
-                        if (updater_util::validateDownloadedPayload(destPath, safeName, &validErr, -1, expectedSha)) {
+                    const QString writePath = usePkgCache ? partPath : destPath;
+                    for (int i = 0; i < routes.size(); ++i) {
+                        if (stop.load() || cancelDownload.load()) {
+                            lastError = QStringLiteral("已取消下载");
                             break;
                         }
-                        dl.ok = false;
-                        QFile::remove(destPath);
-                        lastError = validErr;
-                    } else {
-                        lastError = QString::fromUtf8(dl.error.c_str());
-                    }
+                        const auto& route = routes[i];
+                        if (!stop.load()) {
+                            const QString latTxt = (latencies[i] < 99999)
+                                ? QStringLiteral(" (%1 ms)").arg(latencies[i])
+                                : QString();
+                            emit owner->routeStatusChanged(
+                                reqId, QStringLiteral("正在使用：%1%2").arg(route.label, latTxt));
+                        }
 
-                    if (i + 1 < routes.size() && !stop.load() && !cancelDownload.load()) {
-                        emit owner->routeStatusChanged(reqId, QStringLiteral("线路不可用，正在切换下一加速线路…"));
+                        QFile::remove(writePath);
+                        auto lastEmit = std::chrono::steady_clock::now();
+                        dl = win_http::downloadToFile(
+                            route.url.toStdWString(),
+                            writePath.toStdWString(),
+                            headers,
+                            [this, reqId, &lastEmit](uint64_t received, uint64_t total) {
+                                if (stop.load()) return;
+                                const auto now = std::chrono::steady_clock::now();
+                                if ((received < total || total == 0) &&
+                                    std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() < 120) {
+                                    return;
+                                }
+                                lastEmit = now;
+                                emit owner->downloadProgress(
+                                    reqId,
+                                    static_cast<qint64>(received),
+                                    static_cast<qint64>(total));
+                            },
+                            &cancelDownload,
+                            120000);
+
+                        if (cancelDownload.load() || QString::fromUtf8(dl.error.c_str()) == QLatin1String("已取消下载")) {
+                            dl.ok = false;
+                            QFile::remove(writePath);
+                            lastError = QStringLiteral("已取消下载");
+                            break;
+                        }
+
+                        if (dl.ok) {
+                            QString validErr;
+                            const qint64 actualSize = QFileInfo(writePath).size();
+                            const bool sizeMatches = (job.expectedSize <= 0) || (actualSize == job.expectedSize);
+                            if (!sizeMatches) {
+                                dl.ok = false;
+                                QFile::remove(writePath);
+                                lastError = QStringLiteral("安装包体积不匹配（期望 %1 字节，实际 %2 字节）")
+                                                .arg(job.expectedSize)
+                                                .arg(actualSize);
+                            } else if (updater_util::validateDownloadedPayload(writePath, safeName, &validErr, -1, expectedSha)) {
+                                if (usePkgCache) {
+                                    const QString actualSha = updater_util::computeFileSha256(writePath, &validErr);
+                                    if (actualSha.isEmpty() || !update_installer::atomicRenameFile(partPath, destPath)) {
+                                        dl.ok = false;
+                                        QFile::remove(partPath);
+                                        lastError = validErr.isEmpty()
+                                            ? QStringLiteral("写入本地安装包缓存失败")
+                                            : validErr;
+                                    } else {
+                                        if (!resolvedVersion.isEmpty()) {
+                                            update_installer::writeCacheMeta(
+                                                update_installer::CacheMeta{resolvedVersion, safeName, actualSize, actualSha},
+                                                dlDir);
+                                        }
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
+                            } else {
+                                dl.ok = false;
+                                QFile::remove(writePath);
+                                lastError = validErr;
+                            }
+                        } else {
+                            QFile::remove(writePath);
+                            lastError = QString::fromUtf8(dl.error.c_str());
+                        }
+
+                        if (i + 1 < routes.size() && !stop.load() && !cancelDownload.load()) {
+                            emit owner->routeStatusChanged(reqId, QStringLiteral("线路不可用，正在切换下一加速线路…"));
+                        }
                     }
                 }
 
@@ -898,7 +983,13 @@ struct UpdateService::Impl {
                         failedRes.message = lastError;
                         emit owner->updateApplied(job.reqId, failedRes);
                     } else {
-                        emit owner->installStatusChanged(job.reqId, QStringLiteral("校验通过，正在准备自动替换并重启…"));
+                        if (!reusedCache) {
+                            emit owner->installStatusChanged(
+                                job.reqId,
+                                usePkgCache
+                                    ? QStringLiteral("校验通过，正在移除隔离属性并拉起系统安装器…")
+                                    : QStringLiteral("校验通过，正在准备自动替换并重启…"));
+                        }
                         const update_installer::InstallResult res = update_installer::prepareAndApplyUpdate(
                             destPath,
                             safeName,
@@ -906,7 +997,8 @@ struct UpdateService::Impl {
                                 if (!stop.load() && !statusText.isEmpty()) {
                                     emit owner->installStatusChanged(reqId, statusText);
                                 }
-                            });
+                            },
+                            resolvedVersion);
                         if (!stop.load()) {
                             emit owner->updateApplied(job.reqId, res);
                         }
@@ -940,12 +1032,23 @@ quint64 UpdateService::downloadAndInstallAsync(
     const QString& suggestedFilename,
     const QString& mirrorMode,
     const QString& expectedSha256,
-    const QString& sha256Url) {
+    const QString& sha256Url,
+    const QString& targetVersion,
+    qint64 expectedSize) {
     m_impl->cancelDownload.store(false);
     const quint64 id = m_nextId.fetch_add(1);
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
-        m_impl->queue.push_back({Impl::JobKind::DownloadAsset, id, url, suggestedFilename, mirrorMode, expectedSha256, sha256Url});
+        m_impl->queue.push_back({
+            Impl::JobKind::DownloadAsset,
+            id,
+            url,
+            suggestedFilename,
+            mirrorMode,
+            expectedSha256,
+            sha256Url,
+            targetVersion,
+            expectedSize});
     }
     m_impl->cv.notify_one();
     return id;

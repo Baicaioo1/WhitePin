@@ -43,6 +43,7 @@ public:
 
     QWidget* mainPanel() const;
     QWidget* stylePanel() const;
+    bool containsPanelPoint(const QPoint& toolbarLocalPos) const;
 
 signals:
     void toolChanged(ToolType tool);

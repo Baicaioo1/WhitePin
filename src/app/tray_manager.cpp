@@ -64,7 +64,7 @@ QIcon makeCrispTrayIcon() {
 
 TrayManager::TrayManager(QObject* parent) : QObject(parent) {
     m_tray = new QSystemTrayIcon(makeCrispTrayIcon(), this);
-    m_tray->setToolTip(QStringLiteral("WhitePin · 轻量截图与贴图"));
+    m_tray->setToolTip(QStringLiteral("WhitePin"));
 
     m_menu = new QMenu();
     theme::polishDarkMenu(m_menu);

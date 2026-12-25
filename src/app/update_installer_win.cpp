@@ -317,7 +317,9 @@ QString buildWindowsPortableScript(
 InstallResult prepareAndApplyUpdate(
     const QString& downloadedFilePath,
     const QString& assetName,
-    const std::function<void(const QString&)>& onStatus) {
+    const std::function<void(const QString&)>& onStatus,
+    const QString& targetVersion) {
+    Q_UNUSED(targetVersion);
     InstallResult result;
     const QString stage = stagingDir();
     const QString appDir = QCoreApplication::applicationDirPath();

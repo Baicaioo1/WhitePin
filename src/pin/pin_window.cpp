@@ -54,21 +54,21 @@ PinWindow::PinWindow(
     }
 
     // Hover mini action pill (floating external bar strictly outside pin bounds)
-    auto* hoverBar = new GlassPanelWidget(7.0, nullptr);
+    auto* hoverBar = new GlassPanelWidget(8.5, nullptr);
     hoverBar->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     hoverBar->setAttribute(Qt::WA_ShowWithoutActivating, true);
     hoverBar->installEventFilter(this);
     m_hoverBar = hoverBar;
     auto* hlay = new QHBoxLayout(m_hoverBar);
-    hlay->setContentsMargins(6, 4, 6, 4);
-    hlay->setSpacing(2);
+    hlay->setContentsMargins(8, 6, 8, 6);
+    hlay->setSpacing(4);
 
     auto addHoverBtn = [&](IconId icon, const QString& tip, const QColor& tint, auto slot) {
         auto* btn = new GlassToolButton(m_hoverBar);
-        btn->setFixedSize(24, 24);
-        btn->setCornerRadius(5.0);
-        btn->setIconSize(QSize(15, 15));
-        btn->setIcon(makeIcon(icon, tint, 15));
+        btn->setFixedSize(30, 30);
+        btn->setCornerRadius(6.0);
+        btn->setIconSize(QSize(19, 19));
+        btn->setIcon(makeIcon(icon, tint, 19));
         btn->setToolTip(tip);
         connect(btn, &QToolButton::clicked, this, slot);
         hlay->addWidget(btn);
@@ -83,9 +83,9 @@ PinWindow::PinWindow(
     toggleBtn->setPillTextMode(true);
     toggleBtn->setCheckable(true);
     toggleBtn->setChecked(true);
-    toggleBtn->setCornerRadius(5.0);
-    toggleBtn->setCustomPaddingX(7);
-    toggleBtn->setFixedHeight(24);
+    toggleBtn->setCornerRadius(6.0);
+    toggleBtn->setCustomPaddingX(9);
+    toggleBtn->setFixedHeight(28);
     toggleBtn->setToolTip(QStringLiteral("切换原文 / 覆盖译文 (Tab)"));
     connect(toggleBtn, &QToolButton::clicked, this, &PinWindow::toggleOverlayTranslationView);
     toggleBtn->setVisible(false);

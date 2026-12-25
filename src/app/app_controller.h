@@ -35,7 +35,7 @@ public:
     explicit AppController(QObject* parent = nullptr);
     ~AppController() override;
 
-    void start(bool launchedFromAutostart = false);
+    void start(bool launchedFromAutostart = false, bool launchedPostUpdate = false);
 
 private:
     struct PendingOverlayTransJob {
@@ -67,6 +67,7 @@ private:
     void openSettings();
     void openUpdateDialogManual();
     void showWhatsNewDialog();
+    void quitAppForInstaller();
     void showMacPermissionsDialog();
     bool ensureScreenRecordingPermissionOrGuide();
     void runStartupUpdateFlow();
@@ -93,6 +94,7 @@ private:
     bool m_pendingUpdateCheckSilent = false;
     bool m_showWhatsNewIfUpToDate = false;
     bool m_launchedFromAutostart = false;
+    bool m_launchedPostUpdate = false;
     quint64 m_pendingDownloadReq = 0;
     quint64 m_pendingTransOcrReq = 0;
     QPoint m_pendingTransAnchor;

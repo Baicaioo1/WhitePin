@@ -248,11 +248,11 @@ OcrActionBar::OcrActionBar(QWidget* parent, bool floatingWindow) : QWidget(paren
     setAttribute(Qt::WA_TranslucentBackground, true);
 
     auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(10, 6, 10, 6);
-    lay->setSpacing(6);
+    lay->setContentsMargins(12, 8, 12, 8);
+    lay->setSpacing(8);
 
     m_statusLabel = new QLabel(QStringLiteral("OCR 识别中..."), this);
-    m_statusLabel->setStyleSheet(QStringLiteral("color: #DCE4F0; font-size: 12px;"));
+    m_statusLabel->setStyleSheet(QStringLiteral("color: #DCE4F0; font-size: 13px;"));
     lay->addWidget(m_statusLabel);
 
     auto makeBtn = [this](const QString& text, bool primary) {
@@ -260,8 +260,9 @@ OcrActionBar::OcrActionBar(QWidget* parent, bool floatingWindow) : QWidget(paren
             text,
             primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
             this);
-        btn->setCornerRadius(5.0);
-        btn->setPadding(11, 4);
+        btn->setCornerRadius(6.0);
+        btn->setFontPixelSize(13);
+        btn->setPadding(13, 6);
         return btn;
     };
 

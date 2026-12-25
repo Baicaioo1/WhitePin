@@ -458,11 +458,11 @@ SelectionTranslateBar::SelectionTranslateBar(QWidget* parent) : QWidget(parent) 
     setAttribute(Qt::WA_TranslucentBackground, true);
 
     auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(12, 7, 12, 7);
-    lay->setSpacing(6);
+    lay->setContentsMargins(14, 8, 14, 8);
+    lay->setSpacing(8);
 
     m_statusLabel = new QLabel(QStringLiteral("正在准备翻译..."), this);
-    m_statusLabel->setStyleSheet(QStringLiteral("color: #DCE4F0; font-size: 12.5px;"));
+    m_statusLabel->setStyleSheet(QStringLiteral("color: #DCE4F0; font-size: 13px;"));
     lay->addWidget(m_statusLabel);
 
     m_langCombo = new QComboBox(this);
@@ -472,12 +472,12 @@ SelectionTranslateBar::SelectionTranslateBar(QWidget* parent) : QWidget(parent) 
     m_langCombo->setCursor(Qt::PointingHandCursor);
     m_langCombo->setStyleSheet(QStringLiteral(
         "QComboBox { background: rgba(255,255,255,14); color: #F5F7FC; border: 1px solid rgba(255,255,255,24); "
-        "border-radius: 5px; padding: 4px 22px 4px 9px; font-size: 12.5px; outline: none; }"
+        "border-radius: 6px; padding: 5px 24px 5px 10px; font-size: 13px; outline: none; }"
         "QComboBox::drop-down { border: none; width: 20px; background: transparent; }"
         "QComboBox::down-arrow { image: url(:/chevron_down.png); width: 10px; height: 10px; }"
         "QComboBoxPrivateContainer { background: transparent; border: none; }"
         "QComboBox QAbstractItemView { background: #1E2028; color: #F5F7FC; border: 1px solid #323644; "
-        "border-radius: 5px; outline: none; selection-background-color: #0A84FF; }"));
+        "border-radius: 6px; outline: none; selection-background-color: #0A84FF; }"));
     theme::polishDarkCombo(m_langCombo);
     connect(m_langCombo, &QComboBox::currentIndexChanged, this, [this]() {
         emit targetLangChanged(m_langCombo->currentData().toString());
@@ -489,9 +489,9 @@ SelectionTranslateBar::SelectionTranslateBar(QWidget* parent) : QWidget(parent) 
             text,
             primary ? GlassActionButton::Variant::Primary : GlassActionButton::Variant::Neutral,
             this);
-        btn->setCornerRadius(5.0);
-        btn->setFontPixelSize(12);
-        btn->setPadding(11, 5);
+        btn->setCornerRadius(6.0);
+        btn->setFontPixelSize(13);
+        btn->setPadding(13, 6);
         return btn;
     };
 

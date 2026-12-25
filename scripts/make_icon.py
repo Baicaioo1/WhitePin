@@ -135,25 +135,29 @@ def sd_mountain(
     return (ridge_y - py) / np.sqrt(1.0 + slope * slope)
 
 
+PIN_TIP_X = 172.0
+PIN_TIP_Y = 188.5
+PIN_LEN = 51.0
+
+
 def sd_pushpin(fx: np.ndarray, fy: np.ndarray, u: float) -> np.ndarray:
-    """Clean Apple SF-Symbol pin.fill-style 45-degree geometric pushpin SDF."""
-    # Anchor needle slightly left of upper-right corner so collar crosses card top edge cleanly
-    tip_x = 136.0 * u
-    tip_y = 113.0 * u
+    """Compact Apple SF-Symbol pin.fill-style 45-degree geometric pushpin at bottom-right."""
+    tip_x = PIN_TIP_X * u
+    tip_y = PIN_TIP_Y * u
     inv_sqrt2 = 0.7071067811865476
     dx = fx - tip_x
     dy = fy - tip_y
     lu = (dx - dy) * inv_sqrt2
     lv = (dx + dy) * inv_sqrt2
 
-    L = 74.0 * u
-    d_needle = sd_uneven_capsule(lv, lu, y0=1.2 * u, r0=1.9 * u, y1=0.39 * L, r1=4.7 * u)
-    d_collar = sd_round_rect(lv, lu, 0.0, 0.43 * L, 21.5 * u, 5.8 * u, 4.5 * u)
-    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=13.0 * u, y1=0.88 * L, w1=9.0 * u, r=1.0 * u)
-    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 17.2 * u, 5.5 * u, 4.3 * u)
+    L = PIN_LEN * u
+    d_needle = sd_uneven_capsule(lv, lu, y0=0.8 * u, r0=1.45 * u, y1=0.39 * L, r1=3.5 * u)
+    d_collar = sd_round_rect(lv, lu, 0.0, 0.43 * L, 15.2 * u, 4.4 * u, 3.4 * u)
+    d_neck = sd_sym_tapered_y(lv, lu, y0=0.45 * L, w0=9.2 * u, y1=0.88 * L, w1=6.4 * u, r=0.85 * u)
+    d_crown = sd_round_rect(lv, lu, 0.0, 0.935 * L, 12.2 * u, 4.2 * u, 3.2 * u)
 
-    upper = smin(d_crown, d_neck, 3.5 * u)
-    upper = smin(upper, d_collar, 3.3 * u)
+    upper = smin(d_crown, d_neck, 2.6 * u)
+    upper = smin(upper, d_collar, 2.4 * u)
     return np.minimum(upper, d_needle)
 
 
@@ -194,13 +198,13 @@ def render_icon_rgba(size: int) -> Image.Image:
     tg = tg * (1.0 - rim) + 0.70 * rim
     tb = tb * (1.0 - rim) + 0.78 * rim
 
-    # Blue screenshot card (nudged slightly lower-left so pin collar cleanly spans upper edge)
-    card_cx, card_cy = 113.0 * u, 146.5 * u
-    card_hx, card_hy, card_r = 66.5 * u, 52.0 * u, 16.0 * u
+    # Centered, enlarged WhiteSee-matched blue landscape photo card (~70% of white tile width)
+    card_cx, card_cy = 128.0 * u, 128.0 * u
+    card_hx, card_hy, card_r = 74.5 * u, 61.5 * u, 19.0 * u
 
     # Soft blue-tinted drop shadow cast by card onto white tile
-    d_card_shad = sd_round_rect(xs, ys - 3.8 * u, card_cx, card_cy, card_hx, card_hy, card_r)
-    sh_card = clamp01(1.0 - np.maximum(0.0, d_card_shad) / max(1.0, 10.0 * u))
+    d_card_shad = sd_round_rect(xs, ys - 4.0 * u, card_cx, card_cy, card_hx, card_hy, card_r)
+    sh_card = clamp01(1.0 - np.maximum(0.0, d_card_shad) / max(1.0, 11.0 * u))
     sh_card = (sh_card * sh_card) * 0.16
     tr = tr * (1.0 - sh_card) + 0.04 * sh_card
     tg = tg * (1.0 - sh_card) + 0.18 * sh_card
@@ -211,49 +215,58 @@ def render_icon_rgba(size: int) -> Image.Image:
     cgx = clamp01((xs - (card_cx - card_hx)) / max(1.0, 2.0 * card_hx))
     cgy = clamp01((ys - (card_cy - card_hy)) / max(1.0, 2.0 * card_hy))
 
-    # WhiteSee-matched rich diagonal sky-cyan -> royal azure gradient
-    ct_r = 0.015 + cgx * 0.24 - cgy * 0.04
-    ct_g = 0.36 + cgx * 0.45 - cgy * 0.14
-    ct_b = 0.91 + cgx * 0.08 - cgy * 0.08
-    sun_glow = np.maximum(0.0, 1.0 - np.hypot((cgx - 0.85) * 1.15, (cgy - 0.18) * 1.35)) * 0.16
+    # WhiteSee-matched rich diagonal royal-azure -> bright sky-cyan gradient
+    ct_r = 0.012 + cgx * 0.25 - cgy * 0.04
+    ct_g = 0.36 + cgx * 0.48 - cgy * 0.14
+    ct_b = 0.92 + cgx * 0.08 - cgy * 0.07
+    sun_glow = np.maximum(0.0, 1.0 - np.hypot((cgx - 0.78) * 1.25, (cgy - 0.26) * 1.4)) * 0.16
     cr = clamp01(ct_r + sun_glow * 0.7)
     cg = clamp01(ct_g + sun_glow * 0.95)
     cb = clamp01(ct_b + sun_glow * 0.4)
 
     if size >= 24:
         d_inner = sd_round_rect(xs, ys, card_cx, card_cy, card_hx, card_hy, card_r)
-        d_sun = np.hypot(xs - 78.5 * u, ys - 122.0 * u) - 10.4 * u
-        sun_cov = clamp01(0.5 - np.maximum(d_sun, d_inner) / aa)
-        s_gy = clamp01((ys - 111.5 * u) / max(1.0, 21.0 * u))
-        cr = cr * (1.0 - sun_cov) + (0.94 - s_gy * 0.16) * sun_cov
-        cg = cg * (1.0 - sun_cov) + (0.988 - s_gy * 0.055) * sun_cov
-        cb = cb * (1.0 - sun_cov) + (0.996 - s_gy * 0.01) * sun_cov
+        # Luminous upper-right sun matching WhiteSee's exact landscape composition
+        sun_cx, sun_cy, sun_rad = 166.0 * u, 100.0 * u, 15.2 * u
+        d_sun_sh = np.hypot(xs - sun_cx, ys - (sun_cy + 2.2 * u)) - sun_rad
+        sun_sh = clamp01(1.0 - np.maximum(0.0, d_sun_sh) / max(1.0, 7.0 * u))
+        sun_sh = (sun_sh * sun_sh) * 0.14 * clamp01(0.5 - d_inner / aa)
+        cr = cr * (1.0 - sun_sh) + 0.02 * sun_sh
+        cg = cg * (1.0 - sun_sh) + 0.30 * sun_sh
+        cb = cb * (1.0 - sun_sh) + 0.68 * sun_sh
 
-        # Right smaller mountain slightly deeper for crisper contrast against bright cyan sky
-        d_mtn2 = np.maximum(sd_mountain(xs, ys, 142.0 * u, 151.0 * u, 0.88, 7.0 * u), d_inner)
+        d_sun = np.hypot(xs - sun_cx, ys - sun_cy) - sun_rad
+        sun_cov = clamp01(0.5 - np.maximum(d_sun, d_inner) / aa)
+        s_gy = clamp01((ys - (sun_cy - sun_rad)) / max(1.0, 2.0 * sun_rad))
+        cr = cr * (1.0 - sun_cov) + (0.95 - s_gy * 0.16) * sun_cov
+        cg = cg * (1.0 - sun_cov) + (0.99 - s_gy * 0.05) * sun_cov
+        cb = cb * (1.0 - sun_cov) + (1.00 - s_gy * 0.01) * sun_cov
+
+        # Right smaller mountain peak (matching WhiteSee proportions)
+        d_mtn2 = np.maximum(sd_mountain(xs, ys, 163.5 * u, 134.5 * u, 0.90, 7.5 * u), d_inner)
         m2_cov = clamp01(0.5 - d_mtn2 / aa)
-        m2_t = clamp01((ys - 151.0 * u) / max(1.0, 48.0 * u))
+        m2_t = clamp01((ys - 134.5 * u) / max(1.0, 56.0 * u))
         m2_r = 0.04 - m2_t * 0.03
-        m2_g = 0.62 - m2_t * 0.22
-        m2_b = 0.97 - m2_t * 0.05
+        m2_g = 0.65 - m2_t * 0.23
+        m2_b = 0.98 - m2_t * 0.05
         cr = cr * (1.0 - m2_cov) + m2_r * m2_cov
         cg = cg * (1.0 - m2_cov) + m2_g * m2_cov
         cb = cb * (1.0 - m2_cov) + m2_b * m2_cov
 
         # Subtle seam shadow cast by left peak onto right peak
-        d_mtn1_sh = np.maximum(sd_mountain(xs - 2.6 * u, ys - 1.5 * u, 97.0 * u, 138.0 * u, 0.92, 7.4 * u), d_inner)
-        m1_sh = clamp01(1.0 - np.maximum(0.0, d_mtn1_sh) / max(1.0, 4.2 * u)) * m2_cov * 0.24
+        d_mtn1_sh = np.maximum(sd_mountain(xs - 3.2 * u, ys - 1.8 * u, 108.5 * u, 113.5 * u, 0.92, 8.5 * u), d_inner)
+        m1_sh = clamp01(1.0 - np.maximum(0.0, d_mtn1_sh) / max(1.0, 5.0 * u)) * m2_cov * 0.28
         cr = cr * (1.0 - m1_sh)
         cg = cg * (1.0 - m1_sh)
         cb = cb * (1.0 - m1_sh)
 
-        # Left taller peak (#0B90FD peak -> #0039BC deep base)
-        d_mtn1 = np.maximum(sd_mountain(xs, ys, 97.0 * u, 138.0 * u, 0.92, 7.4 * u), d_inner)
+        # Left taller peak (#0A8CFF peak -> #0034B8 deep base)
+        d_mtn1 = np.maximum(sd_mountain(xs, ys, 108.5 * u, 113.5 * u, 0.92, 8.5 * u), d_inner)
         m1_cov = clamp01(0.5 - d_mtn1 / aa)
-        m1_t = clamp01((ys - 138.0 * u) / max(1.0, 62.0 * u))
-        m1_r = 0.04 - m1_t * 0.035
-        m1_g = 0.56 - m1_t * 0.34
-        m1_b = 0.98 - m1_t * 0.24
+        m1_t = clamp01((ys - 113.5 * u) / max(1.0, 76.0 * u))
+        m1_r = 0.035 - m1_t * 0.032
+        m1_g = 0.56 - m1_t * 0.36
+        m1_b = 0.98 - m1_t * 0.25
         cr = cr * (1.0 - m1_cov) + m1_r * m1_cov
         cg = cg * (1.0 - m1_cov) + m1_g * m1_cov
         cb = cb * (1.0 - m1_cov) + m1_b * m1_cov
@@ -268,43 +281,43 @@ def render_icon_rgba(size: int) -> Image.Image:
     b = tb * (1.0 - card_cov) + cb * card_cov
 
     inv_sqrt2 = 0.7071067811865476
-    lu = ((xs - 136.0 * u) - (ys - 113.0 * u)) * inv_sqrt2
-    lv = ((xs - 136.0 * u) + (ys - 113.0 * u)) * inv_sqrt2
+    lu = ((xs - PIN_TIP_X * u) - (ys - PIN_TIP_Y * u)) * inv_sqrt2
+    lv = ((xs - PIN_TIP_X * u) + (ys - PIN_TIP_Y * u)) * inv_sqrt2
     d_pin = sd_pushpin(xs, ys, u)
 
-    # Crisp dark-blue pinhole puncture right where needle enters the card (anchored, not floating)
+    # Crisp dark-blue pinhole puncture right where needle enters the card's bottom-right corner
     if size >= 32:
-        hx_n = (xs - 135.6 * u) / (4.5 * u)
-        hy_n = (ys - 114.2 * u) / (2.7 * u)
-        d_hole = (np.hypot(hx_n, hy_n) - 1.0) * 2.7 * u
-        hole = clamp01(0.5 - d_hole / max(1.0, 1.5 * u)) * 0.48 * card_cov
-        r = r * (1.0 - hole) + 0.015 * hole
-        g = g * (1.0 - hole) + 0.09 * hole
-        b = b * (1.0 - hole) + 0.30 * hole
+        hx_n = (xs - (PIN_TIP_X - 0.3) * u) / (3.3 * u)
+        hy_n = (ys - (PIN_TIP_Y + 0.9) * u) / (2.0 * u)
+        d_hole = (np.hypot(hx_n, hy_n) - 1.0) * 2.0 * u
+        hole = clamp01(0.5 - d_hole / max(1.0, 1.3 * u)) * 0.45 * card_cov
+        r = r * (1.0 - hole) + 0.012 * hole
+        g = g * (1.0 - hole) + 0.08 * hole
+        b = b * (1.0 - hole) + 0.28 * hole
 
-    # Tapered white separation halo: ultra-thin right at needle entry so pin looks anchored, full width along collar/shaft
-    tip_t = clamp01((lu - 2.0 * u) / (18.0 * u))
-    base_halo = (2.5 * u if size >= 32 else 1.6 * u)
-    halo_w = base_halo * (0.45 + 0.55 * tip_t)
-    halo_cov = clamp01(0.5 - (d_pin - halo_w) / aa) * card_cov * clamp01(lu / (3.0 * u))
-    r = r * (1.0 - halo_cov) + 0.992 * halo_cov
-    g = g * (1.0 - halo_cov) + 0.994 * halo_cov
-    b = b * (1.0 - halo_cov) + 0.998 * halo_cov
+    # Clean white separation halo around compact bottom-right pin so it reads crisply over the blue card
+    tip_t = clamp01((lu - 1.2 * u) / (10.0 * u))
+    base_halo = (3.8 * u if size >= 32 else 2.6 * u)
+    halo_w = base_halo * (0.65 + 0.35 * tip_t)
+    halo_cov = clamp01(0.5 - (d_pin - halo_w) / aa) * card_cov * clamp01((lu + 1.5 * u) / (3.0 * u))
+    r = r * (1.0 - halo_cov) + 0.994 * halo_cov
+    g = g * (1.0 - halo_cov) + 0.996 * halo_cov
+    b = b * (1.0 - halo_cov) + 1.000 * halo_cov
 
-    # Tight soft shadow under pushpin (pulled close near tip so it feels pinned into surface)
-    d_pin_shad = sd_pushpin(xs - 0.6 * u, ys - 2.9 * u, u)
-    sh_pin = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 6.2 * u))
-    sh_pin = (sh_pin * sh_pin) * (0.20 + 0.06 * tip_t)
+    # Soft drop shadow under compact pushpin
+    d_pin_shad = sd_pushpin(xs - 0.6 * u, ys - 2.5 * u, u)
+    sh_pin = clamp01(1.0 - np.maximum(0.0, d_pin_shad) / max(1.0, 5.8 * u))
+    sh_pin = (sh_pin * sh_pin) * (0.22 + 0.06 * tip_t)
     r = r * (1.0 - sh_pin) + 0.02 * sh_pin
-    g = g * (1.0 - sh_pin) + 0.12 * sh_pin
-    b = b * (1.0 - sh_pin) + 0.38 * sh_pin
+    g = g * (1.0 - sh_pin) + 0.10 * sh_pin
+    b = b * (1.0 - sh_pin) + 0.34 * sh_pin
 
-    # High-contrast royal-to-cobalt blue pushpin
-    pt = clamp01(lu / (74.0 * u))
-    side = clamp01(0.5 - lv / (20.0 * u))
-    pr = clamp01(0.01 + pt * 0.06 + side * 0.13)
-    pg = clamp01(0.28 + pt * 0.30 + side * 0.20)
-    pb = clamp01(0.78 + pt * 0.20 + side * 0.08)
+    # High-contrast deep royal-to-cobalt blue pushpin (distinct from bright cyan right sky)
+    pt = clamp01(lu / (PIN_LEN * u))
+    side = clamp01(0.5 - lv / (15.0 * u))
+    pr = clamp01(0.008 + pt * 0.055 + side * 0.11)
+    pg = clamp01(0.22 + pt * 0.28 + side * 0.18)
+    pb = clamp01(0.74 + pt * 0.22 + side * 0.08)
 
     pin_cov = clamp01(0.5 - d_pin / aa)
     r = r * (1.0 - pin_cov) + pr * pin_cov

@@ -36,7 +36,5 @@
     <string>WhitePin 需要访问桌面文件夹以保存您导出的截图与录屏文件。</string>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>WhitePin 需要访问文稿文件夹以保存或读取截图与录屏目录。</string>
-    <key>NSDownloadsFolderUsageDescription</key>
-    <string>WhitePin 需要访问下载文件夹以保存软件更新安装包。</string>
 </dict>
 </plist>

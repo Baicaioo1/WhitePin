@@ -23,10 +23,12 @@
 #include <QClipboard>
 #include <QCursor>
 #include <QDateTime>
+#include <QDialog>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMimeData>
+#include <QSet>
 #include <QTimer>
 #include <algorithm>
 
@@ -208,6 +210,14 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                         if (m_pinMgr) m_pinMgr->closeAll();
                         QApplication::exit(0);
                     });
+                } else if (res.outcome == update_installer::InstallOutcome::PkgReady) {
+                    if (m_updateDlg) {
+                        m_updateDlg->setPkgInstallReady(res.manualFilePath, res.message);
+                        m_updateDlg->show();
+                        m_updateDlg->raise();
+                        m_updateDlg->activateWindow();
+                    }
+                    update_installer::openWithInstallerApp(res.manualFilePath);
                 } else if (res.outcome == update_installer::InstallOutcome::ManualFallback) {
                     if (m_updateDlg) {
                         m_updateDlg->setManualInstallReady(res.manualFilePath, res.message);
@@ -271,8 +281,9 @@ AppController::~AppController() {
     }
 }
 
-void AppController::start(bool launchedFromAutostart) {
+void AppController::start(bool launchedFromAutostart, bool launchedPostUpdate) {
     m_launchedFromAutostart = launchedFromAutostart;
+    m_launchedPostUpdate = launchedPostUpdate;
     m_settings = loadAppSettings();
     m_trayMgr->show();
     applySettings(m_settings, true, false);
@@ -588,13 +599,64 @@ UpdateDialog* AppController::ensureUpdateDialog() {
             if (!info.downloadUrl.isEmpty()) {
                 m_pendingDownloadReq = m_updateService->downloadAndInstallAsync(
                     info.downloadUrl, info.assetName, m_settings.updateMirrorMode,
-                    info.expectedSha256, info.sha256Url);
+                    info.expectedSha256, info.sha256Url, info.latestVersion, info.assetSize);
             }
         });
         connect(dlg, &UpdateDialog::cancelDownloadRequested, m_updateService, &UpdateService::cancelDownload);
+        connect(dlg, &UpdateDialog::deleteDownloadedPackageRequested, this, [this](const QString& filePath) {
+            const qint64 freed = update_installer::deletePackageFiles({filePath});
+            update_installer::clearPendingUpdatedVersion();
+            if (m_updateDlg) {
+                m_updateDlg->setPackageDeletedState(QFileInfo(filePath).fileName(), freed);
+            }
+        });
+        connect(dlg, &UpdateDialog::quitForInstallerRequested, this, &AppController::quitAppForInstaller);
+        connect(dlg, &UpdateDialog::deleteSpentPackagesRequested, this, [this](const QStringList& filePaths) {
+            const qint64 freed = update_installer::deletePackageFiles(filePaths);
+            update_installer::clearDismissedCleanupPackageNames();
+            if (m_updateDlg) {
+                m_updateDlg->setSpentPackagesCleaned(freed);
+            }
+        });
+        connect(dlg, &UpdateDialog::dismissSpentPackagesRequested, this, [this](const QStringList& fileNames) {
+            update_installer::setDismissedCleanupPackageNames(fileNames);
+            if (m_updateDlg) {
+                m_updateDlg->clearSpentPackages();
+            }
+        });
         m_updateDlg = dlg;
     }
     return m_updateDlg;
+}
+
+void AppController::quitAppForInstaller() {
+    cancelActiveCaptureOrSession();
+    // Close all modal dialogs and standalone settings/utility windows before terminating
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+        if (!w || w == m_updateDlg) continue;
+        if (auto* d = qobject_cast<QDialog*>(w)) {
+            d->reject();
+            d->close();
+        }
+    }
+    if (m_settingsDlg) {
+        m_settingsDlg->close();
+    }
+    if (m_permDlg) {
+        m_permDlg->close();
+    }
+    if (m_translatePopup) {
+        m_translatePopup->hide();
+        m_translatePopup->close();
+    }
+    if (m_pinMgr) {
+        m_pinMgr->closeAll();
+    }
+    if (m_updateDlg) {
+        m_updateDlg->prepareForAppExit();
+    }
+    update_installer::dismissBlockingModalsForTermination();
+    QApplication::exit(0);
 }
 
 void AppController::openUpdateDialogManual() {
@@ -616,12 +678,17 @@ void AppController::openUpdateDialogManual() {
 }
 
 void AppController::showWhatsNewDialog() {
+    const QString currVer = updater_util::currentVersion();
+    update_installer::cleanupObsoleteCache({}, currVer, true);
+    const auto spent = update_installer::findSpentPackages(currVer);
+
     UpdateDialog* dlg = ensureUpdateDialog();
     dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
     dlg->setWhatsNewState(
-        updater_util::currentVersion(),
+        currVer,
         updater_util::currentReleaseNotes(),
         QString::fromUtf8(updater_util::kReleasesListUrl));
+    dlg->setSpentPackages(spent);
     dlg->show();
     dlg->raise();
     dlg->activateWindow();
@@ -651,9 +718,18 @@ bool AppController::ensureScreenRecordingPermissionOrGuide() {
 
 void AppController::runStartupUpdateFlow() {
     const QString currVer = updater_util::currentVersion();
+    const QString pendingVer = update_installer::pendingUpdatedVersion();
+    const bool pendingMatched =
+        !pendingVer.isEmpty() && !updater_util::isNewerVersion(pendingVer, currVer);
+    const bool justUpdated = m_launchedPostUpdate || pendingMatched;
+    if (justUpdated) {
+        update_installer::clearPendingUpdatedVersion();
+    }
+
     const bool isFirstLaunch = m_settings.lastSeenVersion.isEmpty();
-    const bool upgradedSinceLastRun = !isFirstLaunch && (m_settings.lastSeenVersion != currVer);
-    if (isFirstLaunch || upgradedSinceLastRun) {
+    const bool upgradedSinceLastRun =
+        !isFirstLaunch && updater_util::isNewerVersion(currVer, m_settings.lastSeenVersion);
+    if (isFirstLaunch || m_settings.lastSeenVersion != currVer) {
         m_settings.lastSeenVersion = currVer;
         saveAppSettings(m_settings);
         if (m_settingsDlg) {
@@ -661,15 +737,52 @@ void AppController::runStartupUpdateFlow() {
         }
     }
 
-    if (m_settings.autoCheckUpdates) {
-        m_showWhatsNewIfUpToDate = (upgradedSinceLastRun && !m_settings.suppressUpdatePrompts);
-        m_pendingUpdateCheckSilent = true;
-        m_pendingUpdateCheckReq = m_updateService->checkLatestAsync(m_settings.updateMirrorMode);
-        return;
+    if (justUpdated || upgradedSinceLastRun) {
+        update_installer::clearDismissedCleanupPackageNames();
     }
 
-    if (upgradedSinceLastRun && !m_settings.suppressUpdatePrompts) {
-        showWhatsNewDialog();
+    update_installer::cleanupObsoleteCache({}, currVer, true);
+    const auto allSpent = update_installer::findSpentPackages(currVer);
+    const QStringList dismissedList = update_installer::dismissedCleanupPackageNames();
+    const QSet<QString> dismissedSet(dismissedList.cbegin(), dismissedList.cend());
+    QVector<update_installer::CachedPackageItem> visibleSpent;
+    for (const auto& item : allSpent) {
+        if (justUpdated || upgradedSinceLastRun || !dismissedSet.contains(item.fileName)) {
+            visibleSpent.push_back(item);
+        }
+    }
+
+    if (justUpdated || (upgradedSinceLastRun && !m_settings.suppressUpdatePrompts)) {
+        UpdateDialog* dlg = ensureUpdateDialog();
+        dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+        dlg->setWhatsNewState(
+            currVer,
+            updater_util::currentReleaseNotes(),
+            QString::fromUtf8(updater_util::kReleasesListUrl));
+        dlg->setSpentPackages(visibleSpent);
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
+    } else if (!visibleSpent.isEmpty() && !m_settings.suppressUpdatePrompts) {
+        UpdateInfo upToDate;
+        upToDate.currentVersion = currVer;
+        upToDate.latestVersion = currVer;
+        upToDate.hasUpdate = false;
+        upToDate.releaseNotes = updater_util::currentReleaseNotes();
+        upToDate.releaseUrl = QString::fromUtf8(updater_util::kReleasesListUrl);
+        UpdateDialog* dlg = ensureUpdateDialog();
+        dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+        dlg->setCheckResult(upToDate);
+        dlg->setSpentPackages(visibleSpent);
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
+    }
+
+    if (m_settings.autoCheckUpdates && !m_settings.suppressUpdatePrompts) {
+        m_showWhatsNewIfUpToDate = false;
+        m_pendingUpdateCheckSilent = true;
+        m_pendingUpdateCheckReq = m_updateService->checkLatestAsync(m_settings.updateMirrorMode);
     }
 }
 
@@ -701,6 +814,11 @@ void AppController::onUpdateCheckFinished(quint64 reqId, const UpdateInfo& info)
     UpdateDialog* dlg = ensureUpdateDialog();
     dlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
     dlg->setCheckResult(info);
+    if (info.error.isEmpty() && !info.hasUpdate) {
+        const QString currVer = updater_util::currentVersion();
+        update_installer::cleanupObsoleteCache({}, currVer, true);
+        dlg->setSpentPackages(update_installer::findSpentPackages(currVer));
+    }
     dlg->show();
     dlg->raise();
     dlg->activateWindow();

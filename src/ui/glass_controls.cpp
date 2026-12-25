@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QStyleOptionButton>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -140,6 +141,7 @@ QRectF mapBackdropSourceRect(const QWidget* target, const GlassBackdropSource& s
 GlassPanelWidget::GlassPanelWidget(qreal radius, QWidget* parent)
     : QWidget(parent), m_radius(radius) {
     setAttribute(Qt::WA_TranslucentBackground, true);
+    setCursor(Qt::ArrowCursor);
 }
 
 void GlassPanelWidget::setCornerRadius(qreal radius) {
@@ -162,6 +164,26 @@ void GlassPanelWidget::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     const QRectF srcRect = mapBackdropSourceRect(this, m_backdrop);
     theme::paintMacGlassPanel(p, rect(), m_radius, m_backdrop.blurred, srcRect);
+}
+
+void GlassPanelWidget::mousePressEvent(QMouseEvent* event) {
+    event->accept();
+}
+
+void GlassPanelWidget::mouseMoveEvent(QMouseEvent* event) {
+    event->accept();
+}
+
+void GlassPanelWidget::mouseReleaseEvent(QMouseEvent* event) {
+    event->accept();
+}
+
+void GlassPanelWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+    event->accept();
+}
+
+void GlassPanelWidget::wheelEvent(QWheelEvent* event) {
+    event->accept();
 }
 
 // ============================================================================
@@ -212,11 +234,11 @@ QSize GlassToolButton::sizeHint() const {
     if (m_pillTextMode) {
         QFont f = font();
         f.setFamily(theme::uiFontFamily());
-        f.setPixelSize(11);
+        f.setPixelSize(12);
         f.setWeight(isChecked() ? QFont::DemiBold : QFont::Medium);
         const QFontMetrics fm(f);
         const int w = std::max(minimumWidth(), fm.horizontalAdvance(text()) + m_padX * 2);
-        const int h = std::max(22, minimumHeight());
+        const int h = std::max(26, minimumHeight());
         return QSize(w, h);
     }
     return QToolButton::sizeHint();
@@ -289,7 +311,7 @@ void GlassToolButton::paintEvent(QPaintEvent* event) {
     if (m_pillTextMode && !text().isEmpty()) {
         QFont f = font();
         f.setFamily(theme::uiFontFamily());
-        f.setPixelSize(11);
+        f.setPixelSize(12);
         f.setWeight(checked ? QFont::DemiBold : QFont::Medium);
         p.setFont(f);
         const QColor fg = checked
@@ -449,11 +471,11 @@ DotSizeButton::DotSizeButton(int dotPx, QWidget* parent)
     setAttribute(Qt::WA_Hover, true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
-    setFixedSize(22, 22);
+    setFixedSize(28, 28);
 }
 
 void DotSizeButton::setDotPx(int dotPx) {
-    m_dotPx = std::clamp(dotPx, 3, 16);
+    m_dotPx = std::clamp(dotPx, 3, 18);
     update();
 }
 
@@ -496,13 +518,13 @@ void DotSizeButton::paintEvent(QPaintEvent* event) {
 
     const QRectF r(rect());
     if (m_selected) {
-        theme::paintSmoothRoundedRect(p, r, 5.0, QColor(10, 132, 255, 62), QColor(46, 156, 255, 224), 1.0);
+        theme::paintSmoothRoundedRect(p, r, 6.0, QColor(10, 132, 255, 62), QColor(46, 156, 255, 224), 1.0);
     } else if (m_hovered) {
         theme::paintSmoothRoundedRect(
-            p, r, 5.0, QColor(255, 255, 255, m_pressed ? 12 : 22), QColor(255, 255, 255, 28), 1.0);
+            p, r, 6.0, QColor(255, 255, 255, m_pressed ? 12 : 22), QColor(255, 255, 255, 28), 1.0);
     }
 
-    const qreal d = std::min<qreal>(m_dotPx, std::min(width(), height()) - 8.0);
+    const qreal d = std::min<qreal>(m_dotPx, std::min(width(), height()) - 10.0);
     const QPointF center(width() * 0.5, height() * 0.5);
     p.setPen(Qt::NoPen);
     p.setBrush(m_selected ? QColor(255, 255, 255) : QColor(216, 218, 226, 232));
@@ -518,7 +540,7 @@ ColorSwatchButton::ColorSwatchButton(const QColor& color, QWidget* parent)
     setAttribute(Qt::WA_Hover, true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
-    setFixedSize(20, 20);
+    setFixedSize(26, 26);
 }
 
 void ColorSwatchButton::setSwatchColor(const QColor& color) {
@@ -564,16 +586,16 @@ void ColorSwatchButton::paintEvent(QPaintEvent* event) {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QPointF center(width() * 0.5, height() * 0.5);
-    const qreal dotRadius = m_pressed ? 5.6 : (m_selected ? 6.0 : (m_hovered ? 6.6 : 6.2));
+    const qreal dotRadius = m_pressed ? 7.2 : (m_selected ? 7.8 : (m_hovered ? 8.6 : 8.0));
 
     if (m_selected) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(255, 255, 255, 240), 1.4));
-        p.drawEllipse(center, 8.2, 8.2);
+        p.setPen(QPen(QColor(255, 255, 255, 240), 1.6));
+        p.drawEllipse(center, 10.6, 10.6);
     } else if (m_hovered) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(255, 255, 255, 118), 1.0));
-        p.drawEllipse(center, 8.0, 8.0);
+        p.setPen(QPen(QColor(255, 255, 255, 118), 1.1));
+        p.drawEllipse(center, 10.4, 10.4);
     }
 
     const bool isVeryDark = m_color.lightnessF() < 0.22;

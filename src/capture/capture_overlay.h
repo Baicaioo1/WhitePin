@@ -128,6 +128,7 @@ private:
     QRectF toLocalLogical(const QRectF& physRect) const;
     QRect toLocalLogicalInt(const QRect& physRect) const;
 
+    bool isPointOverFloatingBar(const QPoint& logicalPos) const;
     bool isExternalSmartReselectActive(const QPoint& logicalPos) const;
     void handleHoverMoveAt(const QPoint& logicalPos);
     void updateHoverHighlight(const QPoint& logicalPos);

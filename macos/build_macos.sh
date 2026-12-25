@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build-macos}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
-VERSION="${VERSION:-1.3.4}"
+VERSION="${VERSION:-1.3.5}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PACKAGE_DMG="${PACKAGE_DMG:-1}"
 INSTALL_DEPS=0

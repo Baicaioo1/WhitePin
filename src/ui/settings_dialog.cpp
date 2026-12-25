@@ -176,17 +176,10 @@ SettingsDialog::SettingsDialog(
     if (!appPm.isNull()) {
         iconLbl->setPixmap(appPm.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
-    auto* brandTextCol = new QVBoxLayout();
-    brandTextCol->setContentsMargins(0, 0, 0, 0);
-    brandTextCol->setSpacing(0);
     auto* brandTitle = new QLabel(QStringLiteral("WhitePin"), topBar);
-    brandTitle->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 15px; font-weight: 700;"));
-    auto* brandSub = new QLabel(QStringLiteral("偏好设置"), topBar);
-    brandSub->setStyleSheet(QStringLiteral("color: #9CA2B2; font-size: 12px;"));
-    brandTextCol->addWidget(brandTitle);
-    brandTextCol->addWidget(brandSub);
-    brandRow->addWidget(iconLbl);
-    brandRow->addLayout(brandTextCol);
+    brandTitle->setStyleSheet(QStringLiteral("color: #F5F8FF; font-size: 16px; font-weight: 700;"));
+    brandRow->addWidget(iconLbl, 0, Qt::AlignVCenter);
+    brandRow->addWidget(brandTitle, 0, Qt::AlignVCenter);
     topLay->addLayout(brandRow);
     topLay->addStretch(1);
 
@@ -901,7 +894,13 @@ SettingsDialog::SettingsDialog(
 
         verLay->addWidget(makeSettingRow(QStringLiteral("当前版本"), verActionWrap, verCard));
         lay->addWidget(verCard);
+#ifdef Q_OS_MACOS
+        lay->addWidget(makeHintLabel(
+            QStringLiteral("安装包将下载到应用专属缓存目录，校验通过后自动打开系统「安装器」，升级后支持一键删除安装包释放空间。"),
+            page));
+#else
         lay->addWidget(makeHintLabel(QStringLiteral("更新包下载校验通过后，将等待旧进程完全退出并完成全部文件替换或安装，再自动重新打开 WhitePin。"), page));
+#endif
         lay->addStretch(1);
         m_stack->addWidget(wrapScrollPage(page));
     }
