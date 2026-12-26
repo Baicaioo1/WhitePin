@@ -5,7 +5,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 CMAKE_VER="$(sed -n 's/^project(WhitePin VERSION \([0-9.]*\).*/\1/p' "$ROOT_DIR/CMakeLists.txt" | head -n 1)"
-RAW_TAG="${1:-v${CMAKE_VER}}"
+RAW_TAG=""
+NO_INSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-install) NO_INSTALL=1 ;;
+        *)
+            if [[ -z "$RAW_TAG" ]]; then
+                RAW_TAG="$arg"
+            fi
+            ;;
+    esac
+done
+if [[ -z "$RAW_TAG" ]]; then
+    RAW_TAG="v${CMAKE_VER}"
+fi
 TAG="v${RAW_TAG#v}"
 VERSION="${TAG#v}"
 if [[ -n "$CMAKE_VER" && "$VERSION" != "$CMAKE_VER" ]]; then
@@ -39,9 +53,13 @@ if [[ "$HAS_QT" == "0" ]]; then
     NEED_DEPS=1
 fi
 
-BUILD_FLAGS=(--install)
+if [[ "$NO_INSTALL" == "1" ]]; then
+    BUILD_FLAGS=()
+else
+    BUILD_FLAGS=(--install)
+fi
 if [[ "$NEED_DEPS" == "1" ]]; then
-    BUILD_FLAGS=(--install-deps --install)
+    BUILD_FLAGS=(--install-deps "${BUILD_FLAGS[@]}")
 fi
 
 chmod +x macos/build_macos.sh

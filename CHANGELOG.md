@@ -1,5 +1,12 @@
 # WhitePin 更新日志
 
+## v1.3.8 (2026-12-27)
+
+- **安全与配置加固**：`custom_json` 翻译模板改为单遍 `{{...}}` 占位符扫描，防止用户输入注入 `{{key}}` 泄露 API Key；配置文件落盘自动收紧为 `0600` 权限，并在读取损坏/越界 INI 时钳位修复。
+- **macOS 抓屏、网络取消与多屏稳定性**：`frame_capturer_mac` 停机增加 `dispatch_sync` 排空队列，`mac_http` 改用显式串行队列与 200ms 取消轮询；截图与滚轮回调改用互斥 `shared_ptr` 状态与 `timedOut` 守卫，`mac_coords.h` 支持纯 C++ 引用并补齐混合 DPI 最近屏幕回退。
+- **长截图、批注缓存与录屏可靠性**：`ScrollStitcher` 首帧拒绝 `< 32×48` 图像、锁定粘性页脚并重写 `previewImage` 为 O(1) 缩放切片；连续 5 帧空帧自动停止滚动采集；批注马赛克/模糊新增 64 项有界缓存，`pin_window` 草稿绘制消除全模型拷贝，`mp4_encoder_mac` 强制单调时间戳。
+- **测试与构建流水线**：补齐 5 组极端边界套件（共 36 组离线 CTest），`build_macos.sh` 新增 `--dev` 增量构建、`--clean` 与 BSD 兼容的 3 份备份保留，发布脚本新增 `--no-install`。
+
 ## v1.3.7 (2026-12-25)
 
 - **修复 Windows 远程桌面长截图消失并升级自动上下识别长截图**：将长截图与录屏边框移至选区外侧并规避远程桌面下 `WDA_EXCLUDEFROMCAPTURE` 隐身问题，补齐 GDI/Qt 抓图与虚拟桌面光标回退；升级自动快速回顶探测、动态自适应步长加速拼接与底部识别，并在 macOS 缓存 `SCContentFilter` 消除逐帧 XPC 卡顿。

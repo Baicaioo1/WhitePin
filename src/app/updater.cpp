@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.7");
+    return QStringLiteral("1.3.8");
 #endif
 }
 
@@ -179,14 +179,11 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.7 更新内容：\n\n"
-        "• 修复 Windows 远程桌面长截图点击瞬间消失，并升级自动快速识别顶部/底部与自适应提速长截图。\n"
-        "• 启动后台预热 macOS ScreenCaptureKit、延后 4K/5K 模糊与收紧 AX 预算，消除 Mac 首次截屏卡顿与交互掉帧。\n"
-        "• 修复 Mac 权限引导二次不弹问题并重排双行底部按钮，不再把「重启应用使权限生效」挤出画面。\n"
-        "• Mac 状态栏图标左右键均打开功能页，菜单采用灰色细线分组排版并右对齐展示快捷键。\n"
-        "• 设置页以上沿为基准随内容自适应高度；微缩截图工具条并统一 Windows/macOS 深灰石墨色板。\n"
-        "• 升级全应用实时 DPR 矢量高清图标与抗锯齿无毛刺卡片/弹窗边框。\n"
-        "• 全面增强录屏界面：新增分辨率档位、3s/5s 倒计时、点击高亮、录中实时画笔标注/清屏、一键截帧与录完预览/定位目录栏。");
+        "WhitePin v1.3.8 更新内容：\n\n"
+        "• 加固 custom_json 翻译模板为单遍占位符扫描，防止输入文本注入 {{key}} 泄露 API Key；配置文件权限收紧为 0600。\n"
+        "• 修复 ScreenCaptureKit 停机竞态、HTTP 取消挂起、异步截图回调悬空状态及混合 DPI 最近屏幕回退。\n"
+        "• 修复长截图首帧小图漏检与粘性页脚丢失，重写 previewImage 为 O(1) 缩放切片，并新增批注效果缓存与单调 MP4 时间戳守卫。\n"
+        "• 补齐 5 组极端边界测试（共 36 组离线 CTest 套件），并新增 --dev 增量 Ninja 构建与 --no-install 发布选项。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {

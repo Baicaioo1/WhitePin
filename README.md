@@ -8,7 +8,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.7"><img src="https://img.shields.io/badge/release-v1.3.7-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.7" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.8"><img src="https://img.shields.io/badge/release-v1.3.8-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.8" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%2F11-27272A?style=flat-square&labelColor=18181B" alt="Platform" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=18181B" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272A?style=flat-square&labelColor=18181B" alt="MIT License" /></a>
@@ -30,10 +30,10 @@
 <!-- AUTO:DOWNLOADS:START -->
 | 平台 | 安装包 | 版本与要求 |
 | :--- | :--- | :--- |
-| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.7/WhitePin-v1.3.7-macos.pkg) (`26.8 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.7/WhitePin-v1.3.7-macos.dmg) (`30.2 MB`) | macOS 14+ · Apple Silicon / Intel |
-| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.7/WhitePin-v1.3.7-win64-Setup.exe) (`9.63 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.7/WhitePin-v1.3.7-win64-portable.zip) (`11.3 MB`) | Windows 10/11 (x64) |
+| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.8/WhitePin-v1.3.8-macos.pkg) (_待上传_) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.8/WhitePin-v1.3.8-macos.dmg) (_待上传_) | macOS 14+ · Apple Silicon / Intel |
+| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.8/WhitePin-v1.3.8-win64-Setup.exe) (_待上传_) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.8/WhitePin-v1.3.8-win64-portable.zip) (_待上传_) | Windows 10/11 (x64) |
 
-<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.7/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
+<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.8/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
 <!-- AUTO:DOWNLOADS:END -->
 
 <a id="features"></a>
@@ -49,15 +49,12 @@
 
 <!-- AUTO:WHATS_NEW:START -->
 <details>
-<summary><strong>最新更新 · v1.3.7（2026-12-25）</strong></summary>
+<summary><strong>最新更新 · v1.3.8（2026-12-27）</strong></summary>
 
-- **修复 Windows 远程桌面长截图消失并升级自动上下识别长截图**：将长截图与录屏边框移至选区外侧并规避远程桌面下 `WDA_EXCLUDEFROMCAPTURE` 隐身问题，补齐 GDI/Qt 抓图与虚拟桌面光标回退；升级自动快速回顶探测、动态自适应步长加速拼接与底部识别，并在 macOS 缓存 `SCContentFilter` 消除逐帧 XPC 卡顿。
-- **大幅优化 macOS 首次截图速度与整体交互流畅度**：应用启动后台异步预热 `ScreenCaptureKit` 及截屏管线，移除双份 4K/5K 全屏蒙层拷贝并延后毛玻璃模糊，同时缓存显示器拓扑、收紧 AX 控件遍历预算，显著消除首启卡顿与拖拽掉帧。
-- **修复 macOS 权限引导遗漏与排版溢出**：授权首个权限后重进应用继续引导剩余未授权项（录屏 / 辅助功能）；底部按钮重构为双行布局，彻底解决「重启应用使权限生效」被挤出窗外的问题。
-- **重构 macOS 状态栏交互与分类菜单**：macOS 状态栏图标左右键点击均打开功能页；菜单采用灰色细线分组排版（截录 / 贴图剪贴板 / 设置与权限 / 版本更新 / 退出）并原生右对齐显示快捷键符号（`⌥1`、`⌘,` 等），同时新增一键「GIF 录制」入口。
-- **设置页上沿自适应、工具条微缩与双端色板统一**：收窄设置页宽度并在切换分类/子页时锁定上沿 `y` 坐标自适应高度；截图工具条按钮回调至 `31px`（图标 `19px`）黄金比例；去除 Windows 偏蓝 DWM/输入框着色，双端统一为中性深灰石墨色板。
-- **全应用矢量高清图标与无毛刺边框升级**：`icon_factory` 升级为实时 DPR 矢量 `QIconEngine` 并修复设置页/更新弹窗图标 1x 硬缩放模糊；`makeMacCard`、更新提示卡及悬浮边框全面升级为 `QPainter` 抗锯齿内缩绘制，消除残留圆角毛刺。
-- **录屏界面功能全面增强**：录前新增分辨率/画质缩放档位（原画 / 1080p / 720p / 50%）、倒计时（无 / 3s / 5s）、点击高亮波纹与快捷保存目录切换；录中支持实时红笔画笔标注 + 清屏与一键截帧；录完直接展示快捷操作栏（播放预览 / 打开目录 / 复制路径）。
+- **安全与配置加固**：`custom_json` 翻译模板改为单遍 `{{...}}` 占位符扫描，防止用户输入注入 `{{key}}` 泄露 API Key；配置文件落盘自动收紧为 `0600` 权限，并在读取损坏/越界 INI 时钳位修复。
+- **macOS 抓屏、网络取消与多屏稳定性**：`frame_capturer_mac` 停机增加 `dispatch_sync` 排空队列，`mac_http` 改用显式串行队列与 200ms 取消轮询；截图与滚轮回调改用互斥 `shared_ptr` 状态与 `timedOut` 守卫，`mac_coords.h` 支持纯 C++ 引用并补齐混合 DPI 最近屏幕回退。
+- **长截图、批注缓存与录屏可靠性**：`ScrollStitcher` 首帧拒绝 `< 32×48` 图像、锁定粘性页脚并重写 `previewImage` 为 O(1) 缩放切片；连续 5 帧空帧自动停止滚动采集；批注马赛克/模糊新增 64 项有界缓存，`pin_window` 草稿绘制消除全模型拷贝，`mp4_encoder_mac` 强制单调时间戳。
+- **测试与构建流水线**：补齐 5 组极端边界套件（共 36 组离线 CTest），`build_macos.sh` 新增 `--dev` 增量构建、`--clean` 与 BSD 兼容的 3 份备份保留，发布脚本新增 `--no-install`。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 </details>
@@ -108,22 +105,22 @@
 <!-- AUTO:BUILD_CMD:START -->
 #### macOS（Mac mini 一键编译、测试、安装并上传）
 ```bash
-./macos/upload_release.sh v1.3.7
+./macos/upload_release.sh v1.3.8
 # 仅本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
-产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.7-macos.dmg`、`dist/WhitePin-v1.3.7-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.8-macos.dmg`、`dist/WhitePin-v1.3.8-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 #### Windows（VS 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
-产物：`dist/WhitePin`、`dist/WhitePin-v1.3.7-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.7-win64-Setup.exe`）。
+产物：`dist/WhitePin`、`dist/WhitePin-v1.3.8-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.8-win64-Setup.exe`）。
 
 #### 发版与 README 自动同步
 ```bash
-git tag -a v1.3.7 -m "WhitePin v1.3.7"
-git push origin v1.3.7
+git tag -a v1.3.8 -m "WhitePin v1.3.8"
+git push origin v1.3.8
 # 本地预览/校验同步结果：
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check
