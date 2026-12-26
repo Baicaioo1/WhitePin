@@ -19,7 +19,7 @@
 
 <br />
 
-<img src="docs/assets/showcase-capture-translate.png" width="860" alt="WhitePin 截图与原位覆盖翻译" />
+<img src="docs/assets/preview.png" width="860" alt="WhitePin 截图与原位覆盖翻译" />
 
 </div>
 
@@ -46,19 +46,6 @@
 - **长截图与录屏** — 自动/手动滚动长截图拼接，以及原生 H.264 `.mov` / `.mp4` / `.gif` 区域与窗口录制。
 - **桌面贴图与离线 OCR** — 一键置顶贴图、滚轮缩放调透，并直接调用系统离线文字识别。
 - **应用内更新** — 校验校验和与签名，macOS 专属缓存拉起原生 `.pkg` 安装器，Windows 自动替换重启。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/showcase-settings.png" width="420" alt="偏好设置" /><br />
-      <sub>偏好设置 · 16 家翻译引擎与高级参数</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/showcase-updater-popup.png" width="420" alt="更新中心与对照翻译弹窗" /><br />
-      <sub>更新中心与独立对照翻译弹窗</sub>
-    </td>
-  </tr>
-</table>
 
 <!-- AUTO:WHATS_NEW:START -->
 <details>

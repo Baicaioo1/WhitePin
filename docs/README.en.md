@@ -17,7 +17,7 @@ Lightweight native screenshot, annotation, pinning, and in-place translation too
 
 <br />
 
-<img src="assets/showcase-capture-translate.png" width="860" alt="WhitePin capture and in-place translation" />
+<img src="assets/preview.png" width="860" alt="WhitePin capture and in-place translation" />
 
 </div>
 
@@ -42,19 +42,6 @@ Lightweight native screenshot, annotation, pinning, and in-place translation too
 - **Scrolling capture & recording** — Auto/manual scrolling stitcher plus native H.264 `.mov` / `.mp4` / `.gif` recording.
 - **Pinning & offline OCR** — Always-on-top floating pins with scroll zoom/opacity and built-in OS offline OCR.
 - **In-app updates** — Verified checksums, app-cache `.pkg` handoff to macOS Installer, and seamless Windows upgrades.
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/showcase-settings.png" width="420" alt="Preferences" /><br />
-      <sub>Preferences · 16 translation engines &amp; parameters</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/showcase-updater-popup.png" width="420" alt="Updater and translation popup" /><br />
-      <sub>Updater center &amp; standalone translation popup</sub>
-    </td>
-  </tr>
-</table>
 
 <details>
 <summary><strong>What's New · v1.3.7 (2026-12-25)</strong></summary>
