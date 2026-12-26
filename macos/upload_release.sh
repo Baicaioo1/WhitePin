@@ -59,11 +59,11 @@ else
     BUILD_FLAGS=(--install)
 fi
 if [[ "$NEED_DEPS" == "1" ]]; then
-    BUILD_FLAGS=(--install-deps "${BUILD_FLAGS[@]}")
+    BUILD_FLAGS=(--install-deps ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"})
 fi
 
 chmod +x macos/build_macos.sh
-VERSION="$VERSION" ./macos/build_macos.sh "${BUILD_FLAGS[@]}"
+VERSION="$VERSION" ./macos/build_macos.sh ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}
 
 DMG_FILE="dist/WhitePin-v${VERSION}-macos.dmg"
 PKG_FILE="dist/WhitePin-v${VERSION}-macos.pkg"
