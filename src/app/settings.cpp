@@ -59,8 +59,12 @@ AppSettings defaultAppSettings() {
 }
 
 AppSettings loadAppSettings() {
+    return loadAppSettings(settingsFilePath());
+}
+
+AppSettings loadAppSettings(const QString& filePath) {
     AppSettings d = defaultAppSettings();
-    QSettings ini(settingsFilePath(), QSettings::IniFormat);
+    QSettings ini(filePath, QSettings::IniFormat);
 
     d.hotkeyCapture = ini.value(QStringLiteral("hotkeys/capture"), d.hotkeyCapture).toString().trimmed();
     d.hotkeyPin = ini.value(QStringLiteral("hotkeys/pin"), d.hotkeyPin).toString().trimmed();
@@ -171,7 +175,11 @@ AppSettings loadAppSettings() {
 }
 
 void saveAppSettings(const AppSettings& s) {
-    QSettings ini(settingsFilePath(), QSettings::IniFormat);
+    saveAppSettings(s, settingsFilePath());
+}
+
+void saveAppSettings(const AppSettings& s, const QString& filePath) {
+    QSettings ini(filePath, QSettings::IniFormat);
     ini.setValue(QStringLiteral("hotkeys/capture"), s.hotkeyCapture);
     ini.setValue(QStringLiteral("hotkeys/pin"), s.hotkeyPin);
     ini.setValue(QStringLiteral("hotkeys/togglePins"), s.hotkeyTogglePins);
@@ -223,6 +231,8 @@ void saveAppSettings(const AppSettings& s) {
     ini.setValue(QStringLiteral("update/ignoredVersion"), s.ignoredUpdateVersion);
     ini.setValue(QStringLiteral("update/lastSeenVersion"), s.lastSeenVersion);
     ini.sync();
+    // Protect stored translate/apiKey from being world-readable on Unix/macOS.
+    QFile::setPermissions(filePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
 bool syncPlatformAutostart(bool enabled, bool elevated, QString* statusNoteOut) {

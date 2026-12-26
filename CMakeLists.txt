@@ -6,6 +6,14 @@ endif()
 
 project(WhitePin VERSION 1.3.7 LANGUAGES CXX)
 
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    if(APPLE)
+        set(CMAKE_OBJCXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    endif()
+endif()
+
 if(WIN32)
     enable_language(RC)
 elseif(APPLE)
@@ -258,3 +266,7 @@ if(MSVC)
         $<$<CONFIG:Release>:/LTCG>
     )
 endif()
+
+enable_testing()
+add_test(NAME whitepin_tests COMMAND whitepin_tests)
+set_tests_properties(whitepin_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

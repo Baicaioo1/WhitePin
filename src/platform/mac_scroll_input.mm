@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <dispatch/dispatch.h>
+#include <memory>
 #include <mutex>
 
 namespace {
@@ -149,22 +150,48 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
         cfg.capturesAudio = NO;
         cfg.pixelFormat = kCVPixelFormatType_32BGRA;
 
-        __block CGImageRef captured = nullptr;
-        __block NSError* capErr = nil;
+        struct CaptureState {
+            std::mutex mtx;
+            bool timedOut = false;
+            CGImageRef img = nullptr;
+            uint32_t errCode = 0;
+        };
+        auto capState = std::make_shared<CaptureState>();
         dispatch_semaphore_t capSema = dispatch_semaphore_create(0);
         [SCScreenshotManager captureImageWithFilter:filter
                                       configuration:cfg
                                   completionHandler:^(CGImageRef img, NSError* err) {
-                                      capErr = err;
-                                      if (!err && img) {
-                                          captured = CGImageRetain(img);
+                                      std::lock_guard<std::mutex> lock(capState->mtx);
+                                      if (!capState->timedOut) {
+                                          if (err) {
+                                              capState->errCode = static_cast<uint32_t>(err.code);
+                                          } else if (img) {
+                                              capState->img = CGImageRetain(img);
+                                          }
                                       }
                                       dispatch_semaphore_signal(capSema);
                                   }];
-        if (dispatch_semaphore_wait(capSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC)) != 0 ||
-            capErr || !captured) {
+        const long waitRes = dispatch_semaphore_wait(capSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC));
+        CGImageRef captured = nullptr;
+        uint32_t errCode = 0;
+        {
+            std::lock_guard<std::mutex> lock(capState->mtx);
+            if (waitRes != 0) {
+                capState->timedOut = true;
+                if (capState->img) {
+                    CGImageRelease(capState->img);
+                    capState->img = nullptr;
+                }
+                errCode = 4u;
+            } else {
+                captured = capState->img;
+                capState->img = nullptr;
+                errCode = capState->errCode;
+            }
+        }
+        if (waitRes != 0 || errCode != 0 || !captured) {
             if (captured) CGImageRelease(captured);
-            if (lastErrorOut) *lastErrorOut = capErr ? static_cast<uint32_t>(capErr.code) : 4u;
+            if (lastErrorOut) *lastErrorOut = errCode != 0 ? errCode : 4u;
             return {};
         }
 

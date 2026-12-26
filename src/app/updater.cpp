@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.6");
+    return QStringLiteral("1.3.7");
 #endif
 }
 
@@ -910,7 +910,7 @@ struct UpdateService::Impl {
                             route.url.toStdWString(),
                             writePath.toStdWString(),
                             headers,
-                            [this, reqId, &lastEmit](uint64_t received, uint64_t total) {
+                            [this, reqId, lastEmit](uint64_t received, uint64_t total) mutable {
                                 if (stop.load()) return;
                                 const auto now = std::chrono::steady_clock::now();
                                 if ((received < total || total == 0) &&

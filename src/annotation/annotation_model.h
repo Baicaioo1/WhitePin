@@ -28,6 +28,7 @@ public:
     void removeItem(int index);
 
     void render(QPainter& painter, const QImage& baseImage, int selectedIndex = -1) const;
+    static void renderItem(QPainter& painter, const QImage& baseImage, const AnnotationItem& item);
     QImage bake(const QImage& baseImage) const;
 
 private:

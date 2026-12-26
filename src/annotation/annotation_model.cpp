@@ -2,7 +2,10 @@
 
 #include <QFont>
 #include <QFontMetricsF>
+#include <QHash>
 #include <QLinearGradient>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPainterPath>
 #include <QPainterPathStroker>
 #include <QPen>
@@ -186,6 +189,20 @@ void drawArrow(QPainter& p, const AnnotationItem& item) {
     p.drawPolygon(poly);
 }
 
+struct EffectCacheKey {
+    qint64 imgKey = 0;
+    QRect roi;
+    int block = 0;
+    bool isBlur = false;
+    bool operator==(const EffectCacheKey& o) const {
+        return imgKey == o.imgKey && roi == o.roi && block == o.block && isBlur == o.isBlur;
+    }
+};
+
+inline size_t qHash(const EffectCacheKey& k, size_t seed = 0) noexcept {
+    return qHashMulti(seed, k.imgKey, k.roi.x(), k.roi.y(), k.roi.width(), k.roi.height(), k.block, k.isBlur);
+}
+
 void drawPixelEffect(QPainter& p, const QImage& baseImage, const AnnotationItem& item, bool isBlur) {
     if (baseImage.isNull()) return;
     const QRect imgBounds = baseImage.rect();
@@ -193,9 +210,28 @@ void drawPixelEffect(QPainter& p, const QImage& baseImage, const AnnotationItem&
     const QRect roi = rawBounds.toAlignedRect().intersected(imgBounds);
     if (roi.isEmpty()) return;
 
-    const QImage effectImg = isBlur
-        ? makeBlurRoi(baseImage, roi, std::max(6, item.style.mosaicBlockSize))
-        : makeMosaicRoi(baseImage, roi, item.style.mosaicBlockSize);
+    const int block = std::max(6, item.style.mosaicBlockSize);
+    static QMutex cacheMu;
+    static QHash<EffectCacheKey, QImage> effectCache;
+    const EffectCacheKey key{baseImage.cacheKey(), roi, block, isBlur};
+    QImage effectImg;
+    {
+        QMutexLocker lock(&cacheMu);
+        auto it = effectCache.constFind(key);
+        if (it != effectCache.constEnd()) {
+            effectImg = it.value();
+        }
+    }
+    if (effectImg.isNull()) {
+        effectImg = isBlur ? makeBlurRoi(baseImage, roi, block) : makeMosaicRoi(baseImage, roi, item.style.mosaicBlockSize);
+        if (!effectImg.isNull()) {
+            QMutexLocker lock(&cacheMu);
+            if (effectCache.size() > 64) {
+                effectCache.clear();
+            }
+            effectCache.insert(key, effectImg);
+        }
+    }
     if (effectImg.isNull()) return;
 
     p.save();
@@ -506,6 +542,10 @@ void AnnotationModel::removeItem(int index) {
     m_undoStack.push_back(m_items);
     m_redoStack.clear();
     m_items.removeAt(index);
+}
+
+void AnnotationModel::renderItem(QPainter& painter, const QImage& baseImage, const AnnotationItem& item) {
+    drawSingleItem(painter, baseImage, item);
 }
 
 void AnnotationModel::render(QPainter& painter, const QImage& baseImage, int selectedIndex) const {

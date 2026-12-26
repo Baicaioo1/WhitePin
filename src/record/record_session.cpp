@@ -953,7 +953,9 @@ void RecordSession::captureSnapshotFrame() {
     QDir().mkpath(dir);
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
     const QString path = QDir(dir).filePath(QStringLiteral("WhitePin_Frame_%1.png").arg(ts));
-    snap.save(path, "PNG");
+    std::thread([snap, path]() {
+        snap.save(path, "PNG");
+    }).detach();
     QApplication::clipboard()->setImage(snap);
     m_statusLabel->setText(QStringLiteral("✓ 已截帧并复制"));
 }

@@ -7,8 +7,10 @@
 #include <cmath>
 #include <vector>
 
+#ifdef __OBJC__
 #import <Cocoa/Cocoa.h>
-#import <CoreGraphics/CoreGraphics.h>
+#endif
+#include <CoreGraphics/CoreGraphics.h>
 
 namespace mac_coords {
 
@@ -26,6 +28,7 @@ struct DisplayTopology {
     double maxDpr = 1.0;
 };
 
+#ifdef __OBJC__
 inline double queryDisplayScale(CGDirectDisplayID did) {
     double scale = 1.0;
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(did);
@@ -74,17 +77,19 @@ inline DisplayTopology queryTopology() {
             std::max(1, qRound(cg.size.height)));
         info.deviceName = QStringLiteral("Display %1").arg(i + 1);
 
-        @autoreleasepool {
-            for (NSScreen* scr in [NSScreen screens]) {
-                NSNumber* num = scr.deviceDescription[@"NSScreenNumber"];
-                if (num && static_cast<CGDirectDisplayID>(num.unsignedIntValue) == did) {
-                    if (scr.backingScaleFactor > 0.0) {
-                        info.dpr = static_cast<double>(scr.backingScaleFactor);
+        if ([NSThread isMainThread]) {
+            @autoreleasepool {
+                for (NSScreen* scr in [NSScreen screens]) {
+                    NSNumber* num = scr.deviceDescription[@"NSScreenNumber"];
+                    if (num && static_cast<CGDirectDisplayID>(num.unsignedIntValue) == did) {
+                        if (scr.backingScaleFactor > 0.0) {
+                            info.dpr = static_cast<double>(scr.backingScaleFactor);
+                        }
+                        if (scr.localizedName && scr.localizedName.length > 0) {
+                            info.deviceName = QString::fromNSString(scr.localizedName);
+                        }
+                        break;
                     }
-                    if (scr.localizedName && scr.localizedName.length > 0) {
-                        info.deviceName = QString::fromNSString(scr.localizedName);
-                    }
-                    break;
                 }
             }
         }
@@ -101,23 +106,52 @@ inline DisplayTopology queryTopology() {
     }
     return topo;
 }
+#endif  // __OBJC__
+
+inline double rectDistSq(const QRectF& r, double x, double y) {
+    const double dx = x < r.left() ? (r.left() - x) : (x > r.right() ? (x - r.right()) : 0.0);
+    const double dy = y < r.top() ? (r.top() - y) : (y > r.bottom() ? (y - r.bottom()) : 0.0);
+    return dx * dx + dy * dy;
+}
 
 inline const DisplayCoordInfo* findDisplayForCgPoint(const DisplayTopology& topo, CGPoint pt) {
+    if (topo.displays.empty()) return nullptr;
     for (const auto& d : topo.displays) {
         if (CGRectContainsPoint(d.cgBounds, pt)) {
             return &d;
         }
     }
-    return topo.displays.empty() ? nullptr : &topo.displays.front();
+    const DisplayCoordInfo* best = &topo.displays.front();
+    double bestD = rectDistSq(QRectF(best->cgBounds.origin.x, best->cgBounds.origin.y, best->cgBounds.size.width, best->cgBounds.size.height), pt.x, pt.y);
+    for (size_t i = 1; i < topo.displays.size(); ++i) {
+        const auto& d = topo.displays[i];
+        const double dist = rectDistSq(QRectF(d.cgBounds.origin.x, d.cgBounds.origin.y, d.cgBounds.size.width, d.cgBounds.size.height), pt.x, pt.y);
+        if (dist < bestD) {
+            bestD = dist;
+            best = &d;
+        }
+    }
+    return best;
 }
 
 inline const DisplayCoordInfo* findDisplayForPhysPoint(const DisplayTopology& topo, const QPoint& pt) {
+    if (topo.displays.empty()) return nullptr;
     for (const auto& d : topo.displays) {
         if (d.physicalRect.contains(pt)) {
             return &d;
         }
     }
-    return topo.displays.empty() ? nullptr : &topo.displays.front();
+    const DisplayCoordInfo* best = &topo.displays.front();
+    double bestD = rectDistSq(QRectF(best->physicalRect), pt.x(), pt.y());
+    for (size_t i = 1; i < topo.displays.size(); ++i) {
+        const auto& d = topo.displays[i];
+        const double dist = rectDistSq(QRectF(d.physicalRect), pt.x(), pt.y());
+        if (dist < bestD) {
+            bestD = dist;
+            best = &d;
+        }
+    }
+    return best;
 }
 
 inline QPoint cgPointToPhysical(const DisplayTopology& topo, CGPoint pt) {

@@ -63,6 +63,7 @@ private:
     int m_dupStreak = 0;
     int m_missStreak = 0;
     int m_noProgressStreak = 0;
+    int m_captureFailStreak = 0;
     bool m_scrollEnded = false;
     bool m_autoCursorPlaced = false;
     bool m_paneCursorAdjusted = false;

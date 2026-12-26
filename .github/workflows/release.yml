@@ -46,17 +46,20 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
+          cache: true
 
       - name: Resolve Version
         id: ver
         shell: pwsh
         run: |
+          $cmakeVer = (Select-String -Path "CMakeLists.txt" -Pattern '^project\(WhitePin VERSION ([0-9.]+)').Matches[0].Groups[1].Value
           $raw = "${{ github.ref_name }}"
           if ("${{ github.event.inputs.tag }}" -ne "") { $raw = "${{ github.event.inputs.tag }}" }
           if ($raw -match '^v?(\d+\.\d+\.\d+)') {
             $v = $Matches[1]
+            if ($v -ne $cmakeVer) { throw "Tag v$v does not match CMakeLists.txt version $cmakeVer" }
           } else {
-            $v = "1.2.1"
+            $v = $cmakeVer
           }
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 

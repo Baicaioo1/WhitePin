@@ -4,9 +4,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-RAW_TAG="${1:-v1.3.6}"
+CMAKE_VER="$(sed -n 's/^project(WhitePin VERSION \([0-9.]*\).*/\1/p' "$ROOT_DIR/CMakeLists.txt" | head -n 1)"
+RAW_TAG="${1:-v${CMAKE_VER}}"
 TAG="v${RAW_TAG#v}"
 VERSION="${TAG#v}"
+if [[ -n "$CMAKE_VER" && "$VERSION" != "$CMAKE_VER" ]]; then
+    echo "ERROR: Tag ${TAG} does not match CMakeLists.txt version ${CMAKE_VER}" >&2
+    exit 1
+fi
 REPO="${GITHUB_REPO:-Baicaioo1/WhitePin}"
 
 echo "==> Preparing WhitePin ${TAG} (macOS)..."

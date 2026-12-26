@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstring>
 #include <dispatch/dispatch.h>
+#include <memory>
 #include <mutex>
 
 namespace {
@@ -105,18 +106,35 @@ CGImageRef captureDisplayWithScreenCaptureKit(
     config.capturesAudio = NO;
     config.pixelFormat = kCVPixelFormatType_32BGRA;
 
-    __block CGImageRef captured = nullptr;
+    struct CaptureState {
+        std::mutex mtx;
+        bool timedOut = false;
+        CGImageRef img = nullptr;
+    };
+    auto capState = std::make_shared<CaptureState>();
     dispatch_semaphore_t sema = dispatch_semaphore_create(0);
     [SCScreenshotManager captureImageWithFilter:filter
                                   configuration:config
                               completionHandler:^(CGImageRef sampleImage, NSError* error) {
                                   if (!error && sampleImage) {
-                                      captured = CGImageRetain(sampleImage);
+                                      std::lock_guard<std::mutex> lock(capState->mtx);
+                                      if (!capState->timedOut) {
+                                          capState->img = CGImageRetain(sampleImage);
+                                      }
                                   }
                                   dispatch_semaphore_signal(sema);
                               }];
-    dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
-    return captured;
+    const long waitRes = dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
+    std::lock_guard<std::mutex> lock(capState->mtx);
+    if (waitRes != 0) {
+        capState->timedOut = true;
+        if (capState->img) {
+            CGImageRelease(capState->img);
+            capState->img = nullptr;
+        }
+        return nullptr;
+    }
+    return capState->img;
 }
 
 }  // namespace

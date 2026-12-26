@@ -367,28 +367,44 @@ DownloadResult downloadToFile(
         }
 
         WhitePinDownloadDelegate* del = [[WhitePinDownloadDelegate alloc] initWithState:state];
+        NSOperationQueue* delegateQueue = [[NSOperationQueue alloc] init];
+        delegateQueue.maxConcurrentOperationCount = 1;
         NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         cfg.timeoutIntervalForRequest = 30.0;
         cfg.timeoutIntervalForResource = tm / 1000.0;
-        NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg delegate:del delegateQueue:nil];
+        NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg delegate:del delegateQueue:delegateQueue];
         NSURLSessionDataTask* task = [session dataTaskWithRequest:req];
         [task resume];
         [session finishTasksAndInvalidate];
 
-        const long waitRes = dispatch_semaphore_wait(
-            state->sema, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(tm + 5000) * NSEC_PER_MSEC));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(tm + 5000);
+        long waitRes = -1;
+        bool cancelled = false;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
+                cancelled = true;
+                break;
+            }
+            waitRes = dispatch_semaphore_wait(state->sema, dispatch_time(DISPATCH_TIME_NOW, 200LL * NSEC_PER_MSEC));
+            if (waitRes == 0) {
+                break;
+            }
+        }
         if (waitRes != 0) {
             [session invalidateAndCancel];
+            // Wait for any in-flight delegate callback to exit before returning to caller's stack/object lifetime.
+            [delegateQueue waitUntilAllOperationsAreFinished];
             {
                 std::lock_guard<std::mutex> lock(state->mtx);
-                state->error = "下载超时";
+                state->error = cancelled ? "已取消下载" : "下载超时";
                 state->onProgress = {};
                 state->closeStreamLocked();
             }
             fs::remove(partPath, ec);
-            res.error = "下载超时";
+            res.error = cancelled ? "已取消下载" : "下载超时";
             return res;
         }
+        [delegateQueue waitUntilAllOperationsAreFinished];
 
         win_http::ProgressCallback finalCb;
         uint64_t expectedBytes = 0;

@@ -6,11 +6,21 @@ $Root = Split-Path -Parent $PSScriptRoot
 $BuildDir = Join-Path $Root "build"
 $PrimaryDistDir = Join-Path $Root "dist\WhitePin"
 $FallbackDistDir = Join-Path $Root "dist\WhitePin_new"
-$QtPrefix = "C:\Qt\6.8.3\msvc2022_64"
+$QtPrefix = if ($env:QT_PREFIX) { $env:QT_PREFIX } else { "C:\Qt\6.8.3\msvc2022_64" }
 $QtBin = Join-Path $QtPrefix "bin"
-$CMakeBin = "C:\Program Files\CMake\bin"
-$NinjaBin = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages\Ninja-build.Ninja_Microsoft.Winget.Source_8wekyb3d8bbwe"
+$CMakeCmd = Get-Command cmake -ErrorAction SilentlyContinue
+$CMakeBin = if ($CMakeCmd) { Split-Path -Parent $CMakeCmd.Source } else { "C:\Program Files\CMake\bin" }
+$NinjaCmd = Get-Command ninja -ErrorAction SilentlyContinue
+$NinjaBin = if ($NinjaCmd) { Split-Path -Parent $NinjaCmd.Source } else { Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages\Ninja-build.Ninja_Microsoft.Winget.Source_8wekyb3d8bbwe" }
+$VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $Vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+if (Test-Path $VsWhere) {
+    $vsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($vsPath) {
+        $cand = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+        if (Test-Path $cand) { $Vcvars = $cand }
+    }
+}
 
 $RulesNinja = Join-Path $BuildDir "CMakeFiles\rules.ninja"
 $ZhPrefix = "msvc_deps_prefix = $([char]0x6CE8)$([char]0x610F): $([char]0x5305)$([char]0x542B)$([char]0x6587)$([char]0x4EF6):  "

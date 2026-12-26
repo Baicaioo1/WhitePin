@@ -345,9 +345,16 @@ void ScrollCaptureSession::captureTick() {
     uint32_t err = 0;
     const QImage frame = capturePhysicalRegion(m_physicalRect, false, &err);
     if (frame.isNull()) {
-        m_statusLabel->setText(QStringLiteral("抓取画面失败 (err=%1)").arg(err));
+        ++m_captureFailStreak;
+        if (m_captureFailStreak >= 5) {
+            m_timer.stop();
+            m_statusLabel->setText(QStringLiteral("连续抓取失败，已暂停滚动捕获 (err=%1)").arg(err));
+        } else {
+            m_statusLabel->setText(QStringLiteral("抓取画面失败 (err=%1)").arg(err));
+        }
         return;
     }
+    m_captureFailStreak = 0;
 
     if (m_autoMode && m_phase == AutoPhase::DetectingTop) {
         handleDetectTopTick(frame);

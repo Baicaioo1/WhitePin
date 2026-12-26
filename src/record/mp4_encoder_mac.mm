@@ -17,6 +17,7 @@ struct Mp4Encoder::Impl {
     int width = 0;
     int height = 0;
     int fps = 15;
+    qint64 lastPtsMs = -1;
     bool opened = false;
     bool finished = false;
     AVAssetWriter* writer = nil;
@@ -27,6 +28,7 @@ struct Mp4Encoder::Impl {
         adaptor = nil;
         input = nil;
         writer = nil;
+        lastPtsMs = -1;
         opened = false;
     }
 };
@@ -178,8 +180,15 @@ bool Mp4Encoder::writeFrame(const QImage& rawFrame, qint64 timestampMs, qint64) 
         }
         CVPixelBufferUnlockBaseAddress(pb, 0);
 
-        const CMTime pts = CMTimeMake(std::max<qint64>(0, timestampMs), 1000);
+        const qint64 rawMs = std::max<qint64>(0, timestampMs);
+        const qint64 safeMs = (m_impl->lastPtsMs >= 0 && rawMs <= m_impl->lastPtsMs)
+            ? (m_impl->lastPtsMs + 1)
+            : rawMs;
+        const CMTime pts = CMTimeMake(safeMs, 1000);
         const BOOL ok = [m_impl->adaptor appendPixelBuffer:pb withPresentationTime:pts];
+        if (ok == YES) {
+            m_impl->lastPtsMs = safeMs;
+        }
         CVPixelBufferRelease(pb);
         return ok == YES;
     }

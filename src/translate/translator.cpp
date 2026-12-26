@@ -831,13 +831,37 @@ BuiltHttpRequest buildTranslateRequest(
     applyHeaderLines(req.headers, cfg.customAuthHeader, cfg);
     applyHeaderLines(req.headers, cfg.extraHeaders, cfg);
 
-    QString body = cfg.customBody;
-    body.replace(QStringLiteral("{{text_json}}"), jsonQuotedString(text));
-    body.replace(QStringLiteral("{{text}}"), text);
-    body.replace(QStringLiteral("{{target}}"), target);
-    body.replace(QStringLiteral("{{target_name}}"), targetLanguageName(target));
-    body.replace(QStringLiteral("{{key}}"), cfg.apiKey.trimmed());
-    body.replace(QStringLiteral("{{model}}"), cfg.model.trimmed());
+    // Single-pass token substitution so translated source text containing `{{key}}`
+    // can never be re-substituted with the user's API key.
+    QString body;
+    const QString& tmpl = cfg.customBody;
+    body.reserve(tmpl.size() + text.size() + 64);
+    for (qsizetype i = 0; i < tmpl.size();) {
+        if (tmpl.mid(i, 2) == QLatin1String("{{")) {
+            const qsizetype close = tmpl.indexOf(QLatin1String("}}"), i + 2);
+            if (close > i + 2) {
+                const QString token = tmpl.mid(i, close - i + 2);
+                if (token == QLatin1String("{{text_json}}")) {
+                    body += jsonQuotedString(text);
+                } else if (token == QLatin1String("{{text}}")) {
+                    body += text;
+                } else if (token == QLatin1String("{{target}}")) {
+                    body += target;
+                } else if (token == QLatin1String("{{target_name}}")) {
+                    body += targetLanguageName(target);
+                } else if (token == QLatin1String("{{key}}")) {
+                    body += cfg.apiKey.trimmed();
+                } else if (token == QLatin1String("{{model}}")) {
+                    body += cfg.model.trimmed();
+                } else {
+                    body += token;
+                }
+                i = close + 2;
+                continue;
+            }
+        }
+        body += tmpl[i++];
+    }
     req.body = body.toUtf8();
     return req;
 }

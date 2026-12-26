@@ -169,7 +169,10 @@ struct PlatformFrameCapturer::Impl {
                 stream = nil;
             }
             output = nil;
-            sampleQueue = nil;
+            if (sampleQueue) {
+                dispatch_sync(sampleQueue, ^{});
+                sampleQueue = nil;
+            }
         }
     }
 };

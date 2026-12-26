@@ -618,21 +618,25 @@ void PinWindow::paintEvent(QPaintEvent* event) {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     QImage display = m_orientedCache;
-    if (m_drawingAnnotation && !m_originalImage.isNull()) {
-        AnnotationModel preview = m_annotations;
-        preview.push(m_draftItem);
-        QImage baked = preview.bake(activeBaseImage());
-        baked.setDevicePixelRatio(1.0);
-        if (m_rotationDeg != 0 || m_flipH || m_flipV) {
-            baked = baked.transformed(originalToOrientedTransform(), Qt::SmoothTransformation);
-        }
-        display = baked;
-    } else {
-        display.setDevicePixelRatio(1.0);
-    }
-
+    display.setDevicePixelRatio(1.0);
     p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 4.0);
     p.drawImage(rect(), display);
+
+    // Draw only the active draft item on top of the cached image (avoids copying AnnotationModel / full bake at 60-120Hz).
+    if (m_drawingAnnotation && !m_originalImage.isNull() && !display.isNull()) {
+        const QImage baseImg = activeBaseImage();
+        p.save();
+        QTransform xf;
+        const qreal sx = static_cast<qreal>(rect().width()) / std::max(1, display.width());
+        const qreal sy = static_cast<qreal>(rect().height()) / std::max(1, display.height());
+        xf.scale(sx, sy);
+        if (m_rotationDeg != 0 || m_flipH || m_flipV) {
+            xf = originalToOrientedTransform() * xf;
+        }
+        p.setTransform(xf, true);
+        AnnotationModel::renderItem(p, baseImg, m_draftItem);
+        p.restore();
+    }
 
     // Subtle crisp border so white screenshots remain clearly visible (omit hard rect on rounded transparent pins unless annotating)
     if (!m_hasTransparentCorners) {

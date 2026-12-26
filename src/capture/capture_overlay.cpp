@@ -383,8 +383,10 @@ QPointF CaptureOverlay::toLocalPhysical(const QPointF& logicalPt) const {
 
 QPoint CaptureOverlay::toLocalPhysicalInt(const QPoint& logicalPt) const {
     const QPoint off = monitorOriginOffset();
-    const int px = std::clamp(qRound((logicalPt.x() + off.x()) * scaleX()), 0, m_snap.image.width());
-    const int py = std::clamp(qRound((logicalPt.y() + off.y()) * scaleY()), 0, m_snap.image.height());
+    const int maxX = std::max(0, m_snap.image.width() - 1);
+    const int maxY = std::max(0, m_snap.image.height() - 1);
+    const int px = std::clamp(qRound((logicalPt.x() + off.x()) * scaleX()), 0, maxX);
+    const int py = std::clamp(qRound((logicalPt.y() + off.y()) * scaleY()), 0, maxY);
     return QPoint(px, py);
 }
 

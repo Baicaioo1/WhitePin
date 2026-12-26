@@ -68,5 +68,7 @@ struct AppSettings {
 QString settingsFilePath();
 AppSettings defaultAppSettings();
 AppSettings loadAppSettings();
+AppSettings loadAppSettings(const QString& filePath);
 void saveAppSettings(const AppSettings& s);
+void saveAppSettings(const AppSettings& s, const QString& filePath);
 bool syncPlatformAutostart(bool enabled, bool elevated, QString* statusNoteOut = nullptr);

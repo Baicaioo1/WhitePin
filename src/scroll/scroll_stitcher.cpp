@@ -257,7 +257,7 @@ bool ScrollStitcher::framesNearlyIdentical(const QImage& a, const QImage& b) {
 
 StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
     StitchOutcome out;
-    if (rawFrame.isNull()) return out;
+    if (rawFrame.isNull() || rawFrame.width() < 32 || rawFrame.height() < 48) return out;
 
     QImage curr = rawFrame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const double rawDpr = rawFrame.devicePixelRatio() > 0.0 ? rawFrame.devicePixelRatio() : 1.0;
@@ -436,6 +436,9 @@ StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
         if (m_bandTop > 0) {
             m_header = m_firstFrame.copy(0, 0, w, m_bandTop);
         }
+        if (m_bandBottom < h) {
+            m_footer = m_firstFrame.copy(0, m_bandBottom, w, h - m_bandBottom);
+        }
         m_bodyStrips.push_back(m_firstFrame.copy(0, m_bandTop, w, m_bandBottom - m_bandTop));
         m_bodyHeight = m_bandBottom - m_bandTop;
     } else {
@@ -572,9 +575,27 @@ QImage ScrollStitcher::resultImage() const {
 }
 
 QImage ScrollStitcher::previewImage(int maxWidth, int maxHeight) const {
-    const QImage full = resultImage();
-    if (full.isNull()) return {};
-    QImage copy = full;
-    copy.setDevicePixelRatio(1.0);
-    return copy.scaled(maxWidth, maxHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (maxWidth <= 0 || maxHeight <= 0 || m_width <= 0) return {};
+    const int totH = totalHeight();
+    if (totH <= 0) return {};
+    const double scale = std::min(static_cast<double>(maxWidth) / m_width,
+                                  static_cast<double>(maxHeight) / totH);
+    const int outW = std::max(1, static_cast<int>(std::lround(m_width * scale)));
+    const int outH = std::max(1, static_cast<int>(std::lround(totH * scale)));
+    QImage out(outW, outH, QImage::Format_ARGB32);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    int y = 0;
+    auto drawSlice = [&](const QImage& img) {
+        if (img.isNull() || img.height() <= 0) return;
+        const QRectF dst(0.0, y * scale, outW, std::max(1.0, img.height() * scale));
+        p.drawImage(dst, img);
+        y += img.height();
+    };
+    if (!m_header.isNull()) drawSlice(m_header);
+    for (const QImage& s : m_bodyStrips) drawSlice(s);
+    if (!m_footer.isNull()) drawSlice(m_footer);
+    p.end();
+    return out;
 }

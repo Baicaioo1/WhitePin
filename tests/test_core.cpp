@@ -25,6 +25,7 @@
 #include <QProcess>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <vector>
 
 #include "annotation/annotation_model.h"
@@ -50,6 +52,9 @@
 #include "platform/win_hotkey.h"
 #include "platform/win_ocr.h"
 #include "platform/win_window_detector.h"
+#ifdef Q_OS_MACOS
+#include "platform/mac_coords.h"
+#endif
 #include "record/gif_encoder.h"
 #include "record/mp4_encoder.h"
 #include "record/record_session.h"
@@ -2663,6 +2668,166 @@ void testUiPolishAndScrollRecordUpgrades() {
     std::printf("[PASS] testUiPolishAndScrollRecordUpgrades\n");
 }
 
+void testScrollStitcherEdgeCases() {
+    ScrollStitcher st;
+    st.reset(300);
+    CHECK(!st.appendFrame(QImage()).matched);
+    CHECK(!st.appendFrame(QImage(1, 1, QImage::Format_ARGB32)).matched);
+    CHECK(!st.appendFrame(QImage(31, 47, QImage::Format_ARGB32)).matched);
+    CHECK(st.previewImage(0, 0).isNull());
+    CHECK(st.previewImage(-10, 50).isNull());
+
+    // Solid-color frames must not match or loop.
+    QImage solid(200, 300, QImage::Format_ARGB32);
+    solid.fill(Qt::white);
+    CHECK(st.appendFrame(solid).matched);
+    CHECK(!st.appendFrame(solid).matched || st.appendFrame(solid).duplicate);
+    QImage diffSz(199, 300, QImage::Format_ARGB32);
+    diffSz.fill(Qt::white);
+    CHECK(!st.appendFrame(diffSz).matched);
+
+    // Sticky header (40px) + footer (32px) with textured bands and maxHeight == frame height must retain footer.
+    st.reset(300);
+    auto paintPattern = [](QImage& img, int offsetY) {
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.save();
+        p.setClipRect(QRect(0, 40, img.width(), 228));
+        for (int idx = 0; idx < 40; ++idx) {
+            const int screenY = 40 + idx * 16 - offsetY;
+            if (screenY + 10 < 40 || screenY >= 268) continue;
+            const int barW = 70 + (idx * 17) % (img.width() - 96);
+            p.fillRect(16, screenY, barW, 10, QColor((idx * 37) % 220, (idx * 73) % 220, (idx * 109) % 220));
+        }
+        p.restore();
+        p.fillRect(0, 0, img.width(), 40, QColor(30, 30, 40));
+        p.fillRect(20, 12, 160, 12, QColor(220, 220, 230));
+        p.fillRect(0, img.height() - 32, img.width(), 32, QColor(200, 40, 40));
+        p.fillRect(20, 274, 160, 8, QColor(250, 240, 240));
+    };
+    QImage f1(240, 300, QImage::Format_ARGB32);
+    QImage f2(240, 300, QImage::Format_ARGB32);
+    paintPattern(f1, 0);
+    paintPattern(f2, 64);
+    st.appendFrame(f1);
+    const StitchOutcome o2 = st.appendFrame(f2);
+    CHECK(o2.limitReached);
+    const QImage res = st.resultImage();
+    CHECK(!res.isNull());
+    CHECK(QColor(res.pixel(120, res.height() - 6)).red() > 160);
+    const QImage pv = st.previewImage(120, 180);
+    CHECK(!pv.isNull() && pv.width() <= 120 && pv.height() <= 180);
+
+    std::printf("[PASS] testScrollStitcherEdgeCases\n");
+}
+
+void testTranslatorSecurityAndMalformed() {
+    TranslateConfig cfg;
+    cfg.provider = QStringLiteral("custom_json");
+    cfg.apiUrl = QStringLiteral("https://example.com/translate");
+    cfg.apiKey = QStringLiteral("sk-SECRET-999");
+    cfg.customBody = QStringLiteral(R"({"q": {{text_json}}, "target": "{{target}}", "k": "{{key}}"})");
+    const QString hostile = QStringLiteral("leak {{key}} {{target}} \"\\ \n");
+    const auto req = translator_util::buildTranslateRequest(cfg, hostile, QStringLiteral("en"));
+    CHECK(req.error.isEmpty());
+    const QJsonDocument doc = QJsonDocument::fromJson(req.body);
+    CHECK(doc.isObject());
+    CHECK(doc.object().value(QStringLiteral("q")).toString() == hostile);
+    CHECK(!doc.object().value(QStringLiteral("q")).toString().contains(QStringLiteral("sk-SECRET-999")));
+    CHECK(doc.object().value(QStringLiteral("k")).toString() == QStringLiteral("sk-SECRET-999"));
+
+    // Malformed payloads & bad JSON paths must never crash.
+    for (const QByteArray& bad : {QByteArray(), QByteArray("{"), QByteArray("[]"), QByteArray("null"), QByteArray("<html>502</html>")}) {
+        CHECK(!translator_util::parseTranslateResponse(cfg, 200, bad).error.isEmpty());
+    }
+    CHECK(translator_util::extractJsonPath(QJsonObject{}, QStringLiteral("a..b")).isEmpty());
+    CHECK(translator_util::extractJsonPath(QJsonObject{}, QStringLiteral("arr[-1]")).isEmpty());
+    CHECK(translator_util::extractJsonPath(QJsonObject{}, QStringLiteral("arr[999999]")).isEmpty());
+    CHECK(overlay_translator::unpackTranslatedLines(QStringLiteral("[[[99]]] x [[[0]]] a"), 2).size() == 2);
+    CHECK(overlay_translator::unpackTranslatedLines(QString(), 0).isEmpty());
+
+    std::printf("[PASS] testTranslatorSecurityAndMalformed\n");
+}
+
+void testSettingsCorruptedIni() {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString path = QDir(tmp.path()).filePath(QStringLiteral("whitepin.ini"));
+    {
+        QSettings raw(path, QSettings::IniFormat);
+        raw.setValue(QStringLiteral("save/jpegQuality"), -50);
+        raw.setValue(QStringLiteral("record/fps"), 999);
+        raw.setValue(QStringLiteral("translate/provider"), QStringLiteral("bing_free"));
+        raw.setValue(QStringLiteral("translate/timeoutSec"), -1);
+        raw.setValue(QStringLiteral("translate/temperature"), 99.0);
+        raw.sync();
+    }
+    AppSettings loaded = loadAppSettings(path);
+    CHECK(loaded.jpegQuality >= 50 && loaded.jpegQuality <= 100);
+    CHECK(loaded.recordFps >= 10 && loaded.recordFps <= 60);
+    CHECK(loaded.translateProvider != QLatin1String("bing_free"));
+    loaded.translateApiKey = QStringLiteral("sk-perm-test");
+    saveAppSettings(loaded, path);
+#ifdef Q_OS_UNIX
+    const auto perms = QFileInfo(path).permissions();
+    CHECK((perms & QFileDevice::ReadGroup) == 0);
+    CHECK((perms & QFileDevice::ReadOther) == 0);
+#endif
+    std::printf("[PASS] testSettingsCorruptedIni\n");
+}
+
+void testMacCoordsMixedDpi() {
+#ifdef Q_OS_MACOS
+    mac_coords::DisplayTopology topo;
+    topo.maxDpr = 2.0;
+    mac_coords::DisplayCoordInfo d1;
+    d1.displayId = 1;
+    d1.cgBounds = CGRectMake(0, 0, 1920, 1080);
+    d1.dpr = 1.0;
+    d1.physicalRect = QRect(0, 0, 1920, 1080);
+    mac_coords::DisplayCoordInfo d2;
+    d2.displayId = 2;
+    d2.cgBounds = CGRectMake(1920, 0, 1440, 900);
+    d2.dpr = 2.0;
+    d2.physicalRect = QRect(3840, 0, 2880, 1800);
+    topo.displays = {d1, d2};
+
+    const QPoint edgePt(d2.physicalRect.right() + 1, 200);
+    const mac_coords::DisplayCoordInfo* picked = mac_coords::findDisplayForPhysPoint(topo, edgePt);
+    CHECK(picked != nullptr && picked->displayId == 2);
+
+    mac_coords::DisplayTopology empty;
+    CHECK(mac_coords::findDisplayForPhysPoint(empty, QPoint(10, 10)) == nullptr);
+#endif
+    std::printf("[PASS] testMacCoordsMixedDpi\n");
+}
+
+void testEncoderAndUpdaterEdgeCases() {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    Mp4Encoder enc;
+    CHECK(!enc.open(QDir(tmp.path()).filePath(QStringLiteral("bad.mp4")), 0, 0, 30));
+    const QString goodPath = QDir(tmp.path()).filePath(QStringLiteral("mono.mp4"));
+    if (enc.open(goodPath, 64, 64, 30)) {
+        QImage frame(64, 64, QImage::Format_ARGB32);
+        frame.fill(QColor(40, 80, 160));
+        // Duplicate and backward timestamps must be clamped monotonically without failing AVAssetWriter.
+        CHECK(enc.writeFrame(frame, 0, 16));
+        CHECK(enc.writeFrame(frame, 0, 16));
+        CHECK(enc.writeFrame(frame, 16, 16));
+        CHECK(enc.writeFrame(frame, 10, 16));
+        CHECK(enc.writeFrame(frame, 32, 16));
+        CHECK(enc.finish());
+    }
+
+    CHECK(!updater_util::isTrustedGitHubUrl(QStringLiteral("https://github.com.evil.com/Baicaioo1/WhitePin/x")));
+    CHECK(!updater_util::isTrustedGitHubUrl(QStringLiteral("https://github.com@evil.com/Baicaioo1/WhitePin/x")));
+    CHECK(!updater_util::isTrustedGitHubUrl(QStringLiteral("http://github.com/Baicaioo1/WhitePin/releases")));
+    CHECK(updater_util::parseSha256Manifest(QStringLiteral("deadbeef *WhitePin.pkg\r\n"), QStringLiteral("WhitePin.pkg")).isEmpty());
+
+    std::printf("[PASS] testEncoderAndUpdaterEdgeCases\n");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -2679,39 +2844,63 @@ int main(int argc, char* argv[]) {
     app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
 #endif
 
-    testAnnotationModel();
-    testColorUtils();
-    testOcrPostProcess();
-    testCardRenderer();
-    testHotkeyParser();
-    testWinOcrSmoke();
-    testScrollStitcher();
-    testGifEncoder();
-    testMp4Encoder();
-    testTranslatorProviders();
-    testScrollStitcherSplitPane();
-    testGeminiAndGoogleFreeTranslator();
-    testRoundedCornersAndUiSmoke();
-    testTranslatorPresetsAndPrompts();
-    testOverlayTranslator();
-    testHighDpiAnnotationAndPinBrush();
-    testToolbarContentSizedStyleBar();
-    testWindowDetectorRectStack();
-    testTranslatorAdvancedParams();
-    testInSelectionTranslateAndExternalPinHoverBar();
-    testNumberBadgeAndVisualPreview();
-    testOcrSmallDarkAndMultilingual();
-    testTranslatePopupAndSaveDirDialog();
-    testUpdaterAndDialog();
-    testExternalSmartReselect();
-    testTwoLevelSettingsAndLiquidControls();
-    testUpdaterRoutesAndPayloadValidation();
-    testHighFpsMovEncoder();
-    testRecordModesAndWorkerShutdown();
-    testPkgCacheAndCleanupLifecycle();
-    testUiPolishAndScrollRecordUpgrades();
+    QString filter;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (QLatin1String(argv[i]) == QLatin1String("--filter")) {
+            filter = QString::fromLocal8Bit(argv[i + 1]);
+            break;
+        }
+    }
 
-    std::printf("ALL 31 WHITEPIN TEST SUITES PASSED.\n");
+    const QVector<QPair<QString, std::function<void()>>> suites = {
+        {QStringLiteral("testAnnotationModel"), testAnnotationModel},
+        {QStringLiteral("testColorUtils"), testColorUtils},
+        {QStringLiteral("testOcrPostProcess"), testOcrPostProcess},
+        {QStringLiteral("testCardRenderer"), testCardRenderer},
+        {QStringLiteral("testHotkeyParser"), testHotkeyParser},
+        {QStringLiteral("testWinOcrSmoke"), testWinOcrSmoke},
+        {QStringLiteral("testScrollStitcher"), testScrollStitcher},
+        {QStringLiteral("testGifEncoder"), testGifEncoder},
+        {QStringLiteral("testMp4Encoder"), testMp4Encoder},
+        {QStringLiteral("testTranslatorProviders"), testTranslatorProviders},
+        {QStringLiteral("testScrollStitcherSplitPane"), testScrollStitcherSplitPane},
+        {QStringLiteral("testGeminiAndGoogleFreeTranslator"), testGeminiAndGoogleFreeTranslator},
+        {QStringLiteral("testRoundedCornersAndUiSmoke"), testRoundedCornersAndUiSmoke},
+        {QStringLiteral("testTranslatorPresetsAndPrompts"), testTranslatorPresetsAndPrompts},
+        {QStringLiteral("testOverlayTranslator"), testOverlayTranslator},
+        {QStringLiteral("testHighDpiAnnotationAndPinBrush"), testHighDpiAnnotationAndPinBrush},
+        {QStringLiteral("testToolbarContentSizedStyleBar"), testToolbarContentSizedStyleBar},
+        {QStringLiteral("testWindowDetectorRectStack"), testWindowDetectorRectStack},
+        {QStringLiteral("testTranslatorAdvancedParams"), testTranslatorAdvancedParams},
+        {QStringLiteral("testInSelectionTranslateAndExternalPinHoverBar"), testInSelectionTranslateAndExternalPinHoverBar},
+        {QStringLiteral("testNumberBadgeAndVisualPreview"), testNumberBadgeAndVisualPreview},
+        {QStringLiteral("testOcrSmallDarkAndMultilingual"), testOcrSmallDarkAndMultilingual},
+        {QStringLiteral("testTranslatePopupAndSaveDirDialog"), testTranslatePopupAndSaveDirDialog},
+        {QStringLiteral("testUpdaterAndDialog"), testUpdaterAndDialog},
+        {QStringLiteral("testExternalSmartReselect"), testExternalSmartReselect},
+        {QStringLiteral("testTwoLevelSettingsAndLiquidControls"), testTwoLevelSettingsAndLiquidControls},
+        {QStringLiteral("testUpdaterRoutesAndPayloadValidation"), testUpdaterRoutesAndPayloadValidation},
+        {QStringLiteral("testHighFpsMovEncoder"), testHighFpsMovEncoder},
+        {QStringLiteral("testRecordModesAndWorkerShutdown"), testRecordModesAndWorkerShutdown},
+        {QStringLiteral("testPkgCacheAndCleanupLifecycle"), testPkgCacheAndCleanupLifecycle},
+        {QStringLiteral("testUiPolishAndScrollRecordUpgrades"), testUiPolishAndScrollRecordUpgrades},
+        {QStringLiteral("testScrollStitcherEdgeCases"), testScrollStitcherEdgeCases},
+        {QStringLiteral("testTranslatorSecurityAndMalformed"), testTranslatorSecurityAndMalformed},
+        {QStringLiteral("testSettingsCorruptedIni"), testSettingsCorruptedIni},
+        {QStringLiteral("testMacCoordsMixedDpi"), testMacCoordsMixedDpi},
+        {QStringLiteral("testEncoderAndUpdaterEdgeCases"), testEncoderAndUpdaterEdgeCases},
+    };
+
+    int ran = 0;
+    for (const auto& s : suites) {
+        if (!filter.isEmpty() && !s.first.contains(filter, Qt::CaseInsensitive)) {
+            continue;
+        }
+        s.second();
+        ++ran;
+    }
+
+    std::printf("ALL %d WHITEPIN TEST SUITES PASSED.\n", ran);
     std::fflush(stdout);
     return 0;
 }

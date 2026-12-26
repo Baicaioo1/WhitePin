@@ -4,11 +4,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build-macos}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
-VERSION="${VERSION:-1.3.6}"
+CMAKE_VER="$(sed -n 's/^project(WhitePin VERSION \([0-9.]*\).*/\1/p' "$ROOT_DIR/CMakeLists.txt" | head -n 1)"
+VERSION="${VERSION:-${CMAKE_VER:-1.3.7}}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PACKAGE_DMG="${PACKAGE_DMG:-1}"
 INSTALL_DEPS=0
 INSTALL_LOCAL=0
+DO_CLEAN=0
+DEV_MODE=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -16,9 +19,11 @@ while [[ $# -gt 0 ]]; do
         --install) INSTALL_LOCAL=1 ;;
         --skip-tests) RUN_TESTS=0 ;;
         --no-package) PACKAGE_DMG=0 ;;
+        --clean) DO_CLEAN=1 ;;
+        --dev) DEV_MODE=1; PACKAGE_DMG=0 ;;
         *)
             echo "Unknown option: $1" >&2
-            echo "Usage: $0 [--install-deps] [--install] [--skip-tests] [--no-package]" >&2
+            echo "Usage: $0 [--dev] [--clean] [--install-deps] [--install] [--skip-tests] [--no-package]" >&2
             exit 2
             ;;
     esac
@@ -65,30 +70,39 @@ if [[ ! -f "$SRC_ICON" ]]; then
 fi
 ICONSET_DIR="$ROOT_DIR/macos/AppIcon.iconset"
 ICNS_PATH="$ROOT_DIR/macos/AppIcon.icns"
-rm -rf "$ICONSET_DIR" "$ICNS_PATH"
-mkdir -p "$ICONSET_DIR"
-
-for sz in 16 32 128 256 512; do
-    sips -z "$sz" "$sz" "$SRC_ICON" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
-    sz2=$((sz * 2))
-    sips -z "$sz2" "$sz2" "$SRC_ICON" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
-rm -rf "$ICONSET_DIR"
-if [[ ! -s "$ICNS_PATH" ]]; then
-    echo "ERROR: Failed to generate non-empty $ICNS_PATH" >&2
-    exit 1
+if [[ ! -s "$ICNS_PATH" || "$SRC_ICON" -nt "$ICNS_PATH" ]]; then
+    rm -rf "$ICONSET_DIR" "$ICNS_PATH"
+    mkdir -p "$ICONSET_DIR"
+    for sz in 16 32 128 256 512; do
+        sips -z "$sz" "$sz" "$SRC_ICON" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
+        sz2=$((sz * 2))
+        sips -z "$sz2" "$sz2" "$SRC_ICON" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
+    rm -rf "$ICONSET_DIR"
+    if [[ ! -s "$ICNS_PATH" ]]; then
+        echo "ERROR: Failed to generate non-empty $ICNS_PATH" >&2
+        exit 1
+    fi
+    echo "==> Built macOS AppIcon.icns ($(wc -c < "$ICNS_PATH" | tr -d ' ') bytes)"
+else
+    echo "==> Reusing up-to-date macOS AppIcon.icns"
 fi
-echo "==> Built macOS AppIcon.icns ($(wc -c < "$ICNS_PATH" | tr -d ' ') bytes)"
 
 GENERATOR_ARGS=()
 if command -v ninja >/dev/null 2>&1; then
     GENERATOR_ARGS=(-G Ninja)
 fi
 
-rm -rf "$BUILD_DIR"
+if [[ "$DO_CLEAN" == "1" ]]; then
+    rm -rf "$BUILD_DIR"
+fi
+BUILD_TYPE="Release"
+if [[ "$DEV_MODE" == "1" ]]; then
+    BUILD_TYPE="RelWithDebInfo"
+fi
 cmake -S "$ROOT_DIR" -B "$BUILD_DIR" "${GENERATOR_ARGS[@]}" \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
     -DCMAKE_PREFIX_PATH="$QT_PREFIX"
 
@@ -96,16 +110,13 @@ NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 cmake --build "$BUILD_DIR" --parallel "$NCPU"
 
 if [[ "$RUN_TESTS" == "1" ]]; then
-    echo "==> Running whitepin_tests..."
-    TEST_BIN="$BUILD_DIR/whitepin_tests"
-    if [[ ! -x "$TEST_BIN" && -x "$BUILD_DIR/Release/whitepin_tests" ]]; then
-        TEST_BIN="$BUILD_DIR/Release/whitepin_tests"
-    fi
-    if pgrep -x WindowServer >/dev/null 2>&1 && [[ -z "${CI:-}" ]]; then
-        "$TEST_BIN"
-    else
-        QT_QPA_PLATFORM=offscreen "$TEST_BIN"
-    fi
+    echo "==> Running ctest (offscreen)..."
+    ctest --test-dir "$BUILD_DIR" --output-on-failure
+fi
+
+if [[ "$DEV_MODE" == "1" ]]; then
+    echo "==> Dev incremental build & tests complete: $BUILD_DIR"
+    exit 0
 fi
 
 APP_BUNDLE="$BUILD_DIR/WhitePin.app"
@@ -294,6 +305,10 @@ if [[ "$INSTALL_LOCAL" == "1" ]]; then
         BACKUP_TGZ="$BACKUP_DIR/WhitePin-$(date +%Y%m%d_%H%M%S).tar.gz"
         tar -czf "$BACKUP_TGZ" -C /Applications WhitePin.app 2>/dev/null || true
         echo "    Archived previous WhitePin.app to $BACKUP_TGZ"
+        # Retain only the latest 3 backups so disk usage stays bounded.
+        ls -1t "$BACKUP_DIR"/WhitePin-*.tar.gz 2>/dev/null | tail -n +4 | while IFS= read -r old_bak; do
+            [[ -n "$old_bak" ]] && rm -f -- "$old_bak"
+        done
     fi
     if [[ -x "$LSREG" ]]; then
         "$LSREG" -u "$BUILD_DIR/WhitePin.app" >/dev/null 2>&1 || true
