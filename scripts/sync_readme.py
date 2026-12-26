@@ -156,15 +156,14 @@ def update_hero_svg(svg_text: str, version: str, core_mb: str, providers: int) -
 
 
 def render_badges(version: str, core_mb: str, suites: int) -> str:
+    del core_mb, suites
     ver_esc = version.replace("-", "--")
     return (
         f'<p>\n'
-        f'  <a href="https://github.com/{GITHUB_REPO}/releases/tag/v{version}"><img src="https://img.shields.io/badge/release-v{ver_esc}-38BDF8?style=flat-square&labelColor=0F172A" alt="Release v{version}" /></a>\n'
-        f'  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2014%2B-64748B?style=flat-square&labelColor=0F172A" alt="Platform" />\n'
-        f'  <img src="https://img.shields.io/badge/core-{core_mb.replace(" ", "%20")}-0A84FF?style=flat-square&labelColor=0F172A" alt="Core Size" />\n'
-        f'  <img src="https://img.shields.io/badge/tests-{suites}%2F{suites}%20passed-22C55E?style=flat-square&labelColor=0F172A" alt="Tests" />\n'
-        f'  <a href="https://github.com/{GITHUB_REPO}/actions"><img src="https://img.shields.io/github/actions/workflow/status/{GITHUB_REPO}/release.yml?branch=main&style=flat-square&label=CI&labelColor=0F172A" alt="CI Status" /></a>\n'
-        f'  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square&labelColor=0F172A" alt="MIT License" /></a>\n'
+        f'  <a href="https://github.com/{GITHUB_REPO}/releases/tag/v{version}"><img src="https://img.shields.io/badge/release-v{ver_esc}-0A84FF?style=flat-square&labelColor=18181B" alt="Release v{version}" /></a>\n'
+        f'  <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%2F11-27272A?style=flat-square&labelColor=18181B" alt="Platform" />\n'
+        f'  <a href="https://github.com/{GITHUB_REPO}/actions"><img src="https://img.shields.io/github/actions/workflow/status/{GITHUB_REPO}/release.yml?branch=main&style=flat-square&label=CI&labelColor=18181B" alt="CI Status" /></a>\n'
+        f'  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272A?style=flat-square&labelColor=18181B" alt="MIT License" /></a>\n'
         f'</p>'
     )
 
@@ -183,22 +182,21 @@ def render_kpi(core_mb: str, providers: int, suites: int) -> str:
 def render_whats_new(version: str, entries: list[dict[str, str]]) -> str:
     current = next((e for e in entries if e["version"] == version), entries[0] if entries else None)
     if not current:
-        return f"### 最新版本 · v{version}\n\n- 查看 [CHANGELOG.md](CHANGELOG.md) 获取完整更新说明。"
+        return (
+            "<details>\n"
+            f"<summary><strong>最新更新 · v{version}</strong></summary>\n\n"
+            "完整记录见 [CHANGELOG.md](CHANGELOG.md)。\n"
+            "</details>"
+        )
 
     header_date = f"（{current['date']}）" if current["date"] else ""
-    lines = [f"### 最新更新 · `v{current['version']}` {header_date}", "", current["body"]]
-
-    history = [e for e in entries if e["version"] != current["version"]][:3]
-    if history:
-        lines.extend(["", "<details>", "<summary>查看近期历史版本变更（来自 CHANGELOG.md）</summary>", ""])
-        for h in history:
-            hdate = f" ({h['date']})" if h["date"] else ""
-            lines.append(f"#### v{h['version']}{hdate}")
-            lines.append("")
-            lines.append(h["body"])
-            lines.append("")
-        lines.extend([f"完整记录见 [CHANGELOG.md](CHANGELOG.md)。", "</details>"])
-    return "\n".join(lines)
+    return (
+        "<details>\n"
+        f"<summary><strong>最新更新 · v{current['version']}{header_date}</strong></summary>\n\n"
+        f"{current['body']}\n\n"
+        "完整记录见 [CHANGELOG.md](CHANGELOG.md)。\n"
+        "</details>"
+    )
 
 
 def size_label(raw: str) -> str:
@@ -212,16 +210,11 @@ def render_downloads(version: str, meta: dict[str, str]) -> str:
     mac_dmg = size_label(meta.get("mac_dmg_size", ""))
     mac_pkg = size_label(meta.get("mac_pkg_size", ""))
     return (
-        "| 平台 | 推荐版本 | 体积 | 直接下载（自动同步至最新正式版） |\n"
-        "| :--- | :--- | :---: | :--- |\n"
-        f"| **Windows 10/11 (x64)** | 安装向导版（推荐） | {win_setup} | "
-        f"[<img src=\"https://img.shields.io/badge/Setup-v{version}-2B7DA3?style=flat-square&labelColor=0F172A\" height=\"22\" alt=\"Windows Setup\">]({base}/WhitePin-v{version}-win64-Setup.exe) |\n"
-        f"| **Windows 10/11 (x64)** | 免安装便携版 | {win_port} | "
-        f"[<img src=\"https://img.shields.io/badge/Portable-v{version}-559EC4?style=flat-square&labelColor=0F172A\" height=\"22\" alt=\"Windows Portable\">]({base}/WhitePin-v{version}-win64-portable.zip) |\n"
-        f"| **macOS 14+ (Apple / Intel)** | DMG 拖放版 | {mac_dmg} | "
-        f"[<img src=\"https://img.shields.io/badge/DMG-macOS%2014%2B-000000?style=flat-square&logo=apple&logoColor=white\" height=\"22\" alt=\"macOS DMG\">]({base}/WhitePin-v{version}-macos.dmg) |\n"
-        f"| **macOS 14+ (Apple / Intel)** | PKG 安装包（热更新默认） | {mac_pkg} | "
-        f"[<img src=\"https://img.shields.io/badge/PKG-macOS%2014%2B-0A84FF?style=flat-square&logo=apple&logoColor=white\" height=\"22\" alt=\"macOS PKG\">]({base}/WhitePin-v{version}-macos.pkg) |"
+        "| 平台 | 安装包 | 版本与要求 |\n"
+        "| :--- | :--- | :--- |\n"
+        f"| **macOS** | [PKG]({base}/WhitePin-v{version}-macos.pkg) ({mac_pkg}) · [DMG]({base}/WhitePin-v{version}-macos.dmg) ({mac_dmg}) | macOS 14+ · Apple Silicon / Intel |\n"
+        f"| **Windows** | [Setup]({base}/WhitePin-v{version}-win64-Setup.exe) ({win_setup}) · [Portable]({base}/WhitePin-v{version}-win64-portable.zip) ({win_port}) | Windows 10/11 (x64) |\n\n"
+        f"<sub>校验清单：[SHA256SUMS.txt]({base}/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/{GITHUB_REPO}/releases)</sub>"
     )
 
 
@@ -292,9 +285,8 @@ def sync_repo(root: pathlib.Path, fetch_release: bool = False, check_only: bool 
     old_readme = readme_path.read_text(encoding="utf-8")
     new_readme = old_readme
     new_readme = replace_block(new_readme, "BADGES", render_badges(version, core_mb, suites))
-    new_readme = replace_block(new_readme, "KPI", render_kpi(core_mb, providers, suites))
-    new_readme = replace_block(new_readme, "WHATS_NEW", render_whats_new(version, entries))
     new_readme = replace_block(new_readme, "DOWNLOADS", render_downloads(version, meta))
+    new_readme = replace_block(new_readme, "WHATS_NEW", render_whats_new(version, entries))
     new_readme = replace_block(new_readme, "BUILD_CMD", render_build_cmd(version))
 
     targets: list[tuple[pathlib.Path, str, str]] = [
@@ -320,7 +312,8 @@ def sync_repo(root: pathlib.Path, fetch_release: bool = False, check_only: bool 
     for p, old, new in targets:
         if old != new:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(new, encoding="utf-8", newline="\n")
+            with p.open("w", encoding="utf-8", newline="\n") as f:
+                f.write(new)
             print(f"Updated {p.relative_to(root)}")
     if not changed:
         print(f"Already in sync (v{version}).")
@@ -377,7 +370,7 @@ def run_self_test() -> int:
         (r / "README.md").write_text(
             "\n".join(
                 f"<!-- AUTO:{n}:START -->\nold\n<!-- AUTO:{n}:END -->"
-                for n in ("BADGES", "KPI", "WHATS_NEW", "DOWNLOADS", "BUILD_CMD")
+                for n in ("BADGES", "DOWNLOADS", "WHATS_NEW", "BUILD_CMD")
             ),
             encoding="utf-8",
         )
@@ -385,9 +378,9 @@ def run_self_test() -> int:
         assert sync_repo(r) == 0
         assert sync_repo(r, check_only=True) == 0
         rm = (r / "README.md").read_text(encoding="utf-8")
-        assert "v1.2.3" in rm and "测试热更新" in rm and "30 / 30 PASS" in rm and "2 家接口" in rm
-        assert "9.80 MB" in rm and "26.0 MB" in rm and "v1.2.0" in rm
-        assert "license-MIT" in rm
+        assert "v1.2.3" in rm and "测试热更新" in rm
+        assert "9.80 MB" in rm and "26.0 MB" in rm and "SHA256SUMS.txt" in rm
+        assert "license-MIT" in rm and "labelColor=18181B" in rm
         hero = (r / "docs" / "assets" / "hero-dark.svg").read_text(encoding="utf-8")
         assert ">v1.2.3<" in hero and ">1.25 MB 核心<" in hero and ">2 翻译引擎<" in hero
 
