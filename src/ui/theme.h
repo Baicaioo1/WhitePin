@@ -95,7 +95,7 @@ inline void paintMacGlassPanel(
 
     // Separate outer dark hairline inset 1.0px so translucent window edges never clip AA fringe
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(0, 0, 0, 92), 1.0));
+    p.setPen(QPen(QColor(0, 0, 0, 62), 1.0));
     p.drawRoundedRect(outer, rOuter, rOuter);
 
     const QRectF body = rect.adjusted(1.5, 1.5, -1.5, -1.5);
@@ -113,21 +113,21 @@ inline void paintMacGlassPanel(
         p.drawImage(body, *blurredBackdrop, backdropSrcRect);
     }
 
-    // Unified neutral smoked-graphite HUD glaze (identical visual tone across Windows & macOS)
+    // Airy neutral smoked-graphite Liquid Glass glaze (lower opacity for crisp translucency)
     QLinearGradient glaze(body.topLeft(), body.bottomLeft());
     if (hasBlur) {
-        glaze.setColorAt(0.0, QColor(30, 30, 34, 196));
-        glaze.setColorAt(1.0, QColor(20, 20, 24, 214));
+        glaze.setColorAt(0.0, QColor(28, 28, 34, 124));
+        glaze.setColorAt(1.0, QColor(18, 18, 24, 148));
     } else {
-        glaze.setColorAt(0.0, QColor(32, 32, 36, 238));
-        glaze.setColorAt(1.0, QColor(22, 22, 26, 246));
+        glaze.setColorAt(0.0, QColor(28, 28, 34, 174));
+        glaze.setColorAt(1.0, QColor(18, 18, 24, 194));
     }
     p.fillRect(body, glaze);
     p.restore();
 
-    // Clean interior 1.0px neutral rim
+    // Clean interior 1.0px luminous rim
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
+    p.setPen(QPen(QColor(255, 255, 255, 42), 1.0));
     p.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), std::max<qreal>(2.0, rInner - 0.5), std::max<qreal>(2.0, rInner - 0.5));
 
     p.restore();
@@ -329,9 +329,9 @@ inline QString darkDialogQss() {
             padding: 0px;
         }
         QLineEdit, QPlainTextEdit {
-            background-color: rgba(20, 20, 24, 184);
+            background-color: rgba(18, 18, 24, 126);
             color: #F4F4F8;
-            border: 1px solid rgba(255, 255, 255, 24);
+            border: 1px solid rgba(255, 255, 255, 28);
             border-radius: 7px;
             padding: 5px 10px;
             font-size: 13.5px;
@@ -339,9 +339,9 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox {
-            background-color: rgba(26, 26, 30, 196);
+            background-color: rgba(24, 24, 30, 136);
             color: #F4F4F8;
-            border: 1px solid rgba(255, 255, 255, 26);
+            border: 1px solid rgba(255, 255, 255, 30);
             border-radius: 7px;
             padding: 5px 28px 5px 10px;
             font-size: 13.5px;
@@ -349,13 +349,13 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox:hover {
-            background-color: rgba(34, 34, 40, 212);
-            border-color: rgba(255, 255, 255, 40);
+            background-color: rgba(34, 34, 40, 168);
+            border-color: rgba(255, 255, 255, 44);
         }
         QSpinBox, QDoubleSpinBox {
-            background-color: rgba(26, 26, 30, 196);
+            background-color: rgba(24, 24, 30, 136);
             color: #F4F4F8;
-            border: 1px solid rgba(255, 255, 255, 26);
+            border: 1px solid rgba(255, 255, 255, 30);
             border-radius: 7px;
             padding: 4px 24px 4px 9px;
             font-size: 13.5px;
@@ -364,7 +364,7 @@ inline QString darkDialogQss() {
         }
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
             border-color: #38A3FF;
-            background-color: rgba(22, 22, 27, 220);
+            background-color: rgba(22, 22, 27, 172);
         }
         QComboBox::drop-down {
             subcontrol-origin: padding;
@@ -448,9 +448,9 @@ inline QString darkDialogQss() {
             padding: 4px 8px;
         }
         QToolTip {
-            background-color: rgba(24, 24, 28, 244);
+            background-color: rgba(24, 24, 30, 196);
             color: #F5F8FF;
-            border: 1px solid rgba(255, 255, 255, 34);
+            border: 1px solid rgba(255, 255, 255, 40);
             border-radius: 7px;
             padding: 5px 10px;
             font-size: 12.5px;
@@ -498,9 +498,9 @@ inline QString darkDialogQss() {
 inline QString darkMenuQss() {
     return QStringLiteral(R"(
         QMenu {
-            background-color: rgba(28, 28, 32, 242);
+            background-color: rgba(26, 26, 32, 194);
             color: #F4F4F8;
-            border: 1px solid rgba(255, 255, 255, 28);
+            border: 1px solid rgba(255, 255, 255, 38);
             border-radius: 8px;
             padding: 4px;
             outline: none;

@@ -18,8 +18,10 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QHoverEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QMoveEvent>
 #include <QPainter>
@@ -28,6 +30,7 @@
 #include <QPointer>
 #include <QResizeEvent>
 #include <QShowEvent>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -492,6 +495,8 @@ void CaptureOverlay::clearSelection() {
     }
     m_state = State::Hovering;
     m_selectionPhys = {};
+    m_compareOverflowConfirmed = false;
+    hideCompareOverflowPrompt();
     m_annotations.clear();
     m_selectedAnnotationIdx = -1;
     m_externalHoverActive = false;
@@ -562,6 +567,10 @@ bool CaptureOverlay::isPointOverFloatingBar(const QPoint& logicalPos) const {
         return true;
     }
     if (m_recordModeBar && m_recordModeBar->isVisible() && m_recordModeBar->geometry().contains(logicalPos)) {
+        return true;
+    }
+    if (m_compareOverflowPrompt && m_compareOverflowPrompt->isVisible() &&
+        m_compareOverflowPrompt->geometry().contains(logicalPos)) {
         return true;
     }
     return false;
@@ -902,6 +911,12 @@ void CaptureOverlay::triggerTranslateWithMode(const QString& mode) {
     // Instant zero-request switch between overlay <-> compare when already in translation mode.
     if (m_inSelectionTransMode) {
         if (m_activeTransDisplayMode == norm) return;
+        if (norm == QLatin1String("compare") && !m_compareOverflowConfirmed &&
+            !overlay_translator::canPlaceComparePanelOneToOne(toLocalLogical(QRectF(m_selectionPhys)), rect(), 12.0, 8.0)) {
+            showCompareOverflowPrompt(nullptr, true);
+            return;
+        }
+        hideCompareOverflowPrompt();
         m_activeTransDisplayMode = norm;
         if (norm == QLatin1String("overlay") && !m_translatedOverlayImg.isNull()) {
             m_showingTranslation = true;
@@ -929,8 +944,122 @@ void CaptureOverlay::triggerTranslateWithMode(const QString& mode) {
     startInSelectionOverlayTranslate(nullptr, norm);
 }
 
+bool CaptureOverlay::isCompareOverflowPromptVisible() const {
+    return m_compareOverflowPrompt && m_compareOverflowPrompt->isVisible();
+}
+
+void CaptureOverlay::hideCompareOverflowPrompt() {
+    m_hasPendingCompareOcr = false;
+    m_pendingCompareOcr = {};
+    m_pendingCompareFromActive = false;
+    if (m_compareOverflowPrompt) {
+        m_compareOverflowPrompt->hide();
+    }
+}
+
+void CaptureOverlay::confirmCompareOverflowKeep() {
+    const bool fromActive = m_pendingCompareFromActive;
+    const bool hasOcr = m_hasPendingCompareOcr;
+    const OcrQtResult preOcr = m_pendingCompareOcr;
+    hideCompareOverflowPrompt();
+    m_compareOverflowConfirmed = true;
+    if (fromActive) {
+        triggerTranslateWithMode(QStringLiteral("compare"));
+    } else {
+        startInSelectionOverlayTranslate(hasOcr ? &preOcr : nullptr, QStringLiteral("compare"));
+    }
+}
+
+void CaptureOverlay::confirmCompareOverflowSwitchToOverlay() {
+    const bool fromActive = m_pendingCompareFromActive;
+    const bool hasOcr = m_hasPendingCompareOcr;
+    const OcrQtResult preOcr = m_pendingCompareOcr;
+    hideCompareOverflowPrompt();
+    if (fromActive) {
+        triggerTranslateWithMode(QStringLiteral("overlay"));
+    } else {
+        startInSelectionOverlayTranslate(hasOcr ? &preOcr : nullptr, QStringLiteral("overlay"));
+    }
+}
+
+void CaptureOverlay::showCompareOverflowPrompt(const OcrQtResult* precomputedOcr, bool fromActiveTrans) {
+    m_pendingCompareFromActive = fromActiveTrans;
+    m_hasPendingCompareOcr = (precomputedOcr != nullptr && !precomputedOcr->lines.isEmpty());
+    m_pendingCompareOcr = m_hasPendingCompareOcr ? *precomputedOcr : OcrQtResult{};
+
+    if (!m_compareOverflowPrompt) {
+        const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+        m_compareOverflowPrompt = new GlassPanelWidget(11.0, this);
+        m_compareOverflowPrompt->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+        m_compareOverflowPrompt->installEventFilter(this);
+
+        auto* lay = new QVBoxLayout(m_compareOverflowPrompt);
+        lay->setContentsMargins(18, 15, 18, 15);
+        lay->setSpacing(10);
+
+        auto* titleLbl = new QLabel(QStringLiteral("当前选区较大，无法 1:1 摆放对照译图"), m_compareOverflowPrompt);
+        titleLbl->setStyleSheet(QStringLiteral("color: #F4F4F8; font-size: 14px; font-weight: 700; background: transparent;"));
+        auto* descLbl = new QLabel(
+            QStringLiteral("屏幕剩余空间不足以按原尺寸并排展示译图，你可以缩放继续对照，或直接切换为覆盖翻译。"),
+            m_compareOverflowPrompt);
+        descLbl->setWordWrap(true);
+        descLbl->setFixedWidth(330);
+        descLbl->setStyleSheet(QStringLiteral("color: #C2C5D2; font-size: 12.5px; background: transparent;"));
+
+        auto* btnRow = new QHBoxLayout();
+        btnRow->setContentsMargins(0, 4, 0, 0);
+        btnRow->setSpacing(8);
+
+        auto* cancelBtn = new GlassActionButton(QStringLiteral("取消"), GlassActionButton::Variant::Neutral, m_compareOverflowPrompt);
+        cancelBtn->setCornerRadius(6.0);
+        cancelBtn->setPadding(11, 5);
+        connect(cancelBtn, &QPushButton::clicked, this, [this]() {
+            hideCompareOverflowPrompt();
+            setFocus();
+            update();
+        });
+
+        auto* keepBtn = new GlassActionButton(QStringLiteral("仍要对照"), GlassActionButton::Variant::Neutral, m_compareOverflowPrompt);
+        keepBtn->setCornerRadius(6.0);
+        keepBtn->setPadding(12, 5);
+        connect(keepBtn, &QPushButton::clicked, this, &CaptureOverlay::confirmCompareOverflowKeep);
+
+        auto* switchBtn = new GlassActionButton(QStringLiteral("切换覆盖翻译"), GlassActionButton::Variant::Primary, m_compareOverflowPrompt);
+        switchBtn->setCornerRadius(6.0);
+        switchBtn->setPadding(13, 5);
+        connect(switchBtn, &QPushButton::clicked, this, &CaptureOverlay::confirmCompareOverflowSwitchToOverlay);
+
+        btnRow->addWidget(cancelBtn);
+        btnRow->addStretch(1);
+        btnRow->addWidget(keepBtn);
+        btnRow->addWidget(switchBtn);
+
+        lay->addWidget(titleLbl);
+        lay->addWidget(descLbl);
+        lay->addLayout(btnRow);
+    }
+
+    m_compareOverflowPrompt->adjustSize();
+    const QSize sz = m_compareOverflowPrompt->sizeHint();
+    const int px = std::clamp((width() - sz.width()) / 2, 12, std::max(12, width() - sz.width() - 12));
+    const int py = std::clamp((height() - sz.height()) / 2, 12, std::max(12, height() - sz.height() - 12));
+    m_compareOverflowPrompt->move(px, py);
+    m_compareOverflowPrompt->show();
+    m_compareOverflowPrompt->raise();
+    update();
+}
+
 void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr, const QString& mode) {
     if (m_selectionPhys.isEmpty()) return;
+    const QString targetMode = (mode == QLatin1String("compare"))
+        ? QStringLiteral("compare")
+        : QStringLiteral("overlay");
+    if (targetMode == QLatin1String("compare") && !m_compareOverflowConfirmed &&
+        !overlay_translator::canPlaceComparePanelOneToOne(toLocalLogical(QRectF(m_selectionPhys)), rect(), 12.0, 8.0)) {
+        showCompareOverflowPrompt(precomputedOcr, false);
+        return;
+    }
+    hideCompareOverflowPrompt();
     if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
@@ -942,9 +1071,7 @@ void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomp
 
     m_inSelectionTransMode = false;
     m_showingTranslation = false;
-    m_activeTransDisplayMode = (mode == QLatin1String("compare"))
-        ? QStringLiteral("compare")
-        : QStringLiteral("overlay");
+    m_activeTransDisplayMode = targetMode;
     m_comparePanelLog = {};
     m_translatedOverlayImg = {};
     m_transOcrLines.clear();
@@ -1065,6 +1192,8 @@ void CaptureOverlay::exitSelectionTranslateMode() {
     m_activeTransReq = 0;
     m_inSelectionTransMode = false;
     m_showingTranslation = false;
+    m_compareOverflowConfirmed = false;
+    hideCompareOverflowPrompt();
     m_activeTransDisplayMode = QStringLiteral("overlay");
     m_comparePanelLog = {};
     m_transBaseNoCorners = {};
@@ -1957,6 +2086,8 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
     }
 
     if (m_state == State::MovingSelection || m_state == State::ResizingSelection) {
+        m_compareOverflowConfirmed = false;
+        hideCompareOverflowPrompt();
         if (m_selectionPhys.width() < kMinSelPx || m_selectionPhys.height() < kMinSelPx) {
             m_selectionPhys.setSize(QSize(std::max(kMinSelPx, m_selectionPhys.width()),
                                           std::max(kMinSelPx, m_selectionPhys.height())));
@@ -2036,6 +2167,12 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
     }
 
     if (event->key() == Qt::Key_Escape) {
+        if (isCompareOverflowPromptVisible()) {
+            hideCompareOverflowPrompt();
+            setFocus();
+            update();
+            return;
+        }
         if (m_textEditor && m_textEditor->isVisible()) {
             m_textEditor->finishAndCommit();
             return;

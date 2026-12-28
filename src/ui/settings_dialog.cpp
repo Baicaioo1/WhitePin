@@ -902,8 +902,10 @@ SettingsDialog::SettingsDialog(
 
         m_recordFpsCombo = new QComboBox(recCard);
         configureCombo(m_recordFpsCombo);
-        for (int f : {15, 24, 30, 60}) {
-            const QString suffix = (f == 60) ? QStringLiteral(" FPS（高帧率流畅）") : QStringLiteral(" FPS");
+        for (int f : {15, 24, 30, 60, 120}) {
+            const QString suffix = (f == 120)
+                ? QStringLiteral(" FPS（极速高刷）")
+                : ((f == 60) ? QStringLiteral(" FPS（高帧率流畅）") : QStringLiteral(" FPS"));
             m_recordFpsCombo->addItem(QString::number(f) + suffix, f);
         }
 
@@ -1481,7 +1483,9 @@ void SettingsDialog::setSettings(const AppSettings& s) {
     const int rFmtIdx = m_recordFormatCombo->findData(s.recordFormat);
     m_recordFormatCombo->setCurrentIndex(rFmtIdx >= 0 ? rFmtIdx : 1);
     int rFpsIdx = m_recordFpsCombo->findData(s.recordFps);
-    if (rFpsIdx < 0) rFpsIdx = (s.recordFps >= 45) ? 3 : ((s.recordFps >= 27) ? 2 : ((s.recordFps >= 20) ? 1 : 0));
+    if (rFpsIdx < 0) {
+        rFpsIdx = (s.recordFps >= 90) ? 4 : ((s.recordFps >= 45) ? 3 : ((s.recordFps >= 27) ? 2 : ((s.recordFps >= 20) ? 1 : 0)));
+    }
     m_recordFpsCombo->setCurrentIndex(rFpsIdx);
     m_recordCursorSwitch->setChecked(s.recordCursor);
 

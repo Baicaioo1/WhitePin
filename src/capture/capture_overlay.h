@@ -18,6 +18,7 @@
 #include <vector>
 
 class CaptureToolbar;
+class GlassPanelWidget;
 class LiquidSegmentedBar;
 class OcrService;
 class SelectionTranslateBar;
@@ -86,6 +87,9 @@ public:
     bool isShowingTranslatedOverlay() const { return m_inSelectionTransMode && m_showingTranslation; }
     QString activeTranslateDisplayMode() const { return m_activeTransDisplayMode; }
     QRectF comparePanelLogicalRect() const { return m_comparePanelLog; }
+    bool isCompareOverflowPromptVisible() const;
+    void confirmCompareOverflowKeep();
+    void confirmCompareOverflowSwitchToOverlay();
     SelectionTranslateBar* translateBar() const { return m_transBar; }
     CaptureToolbar* toolbar() const { return m_toolbar; }
     void pinCurrentSelection();
@@ -155,6 +159,8 @@ private:
     void triggerTranslate(bool alternateMode = false);
     void triggerTranslateWithMode(const QString& mode);
     void startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr = nullptr, const QString& mode = QString());
+    void showCompareOverflowPrompt(const OcrQtResult* precomputedOcr, bool fromActiveTrans);
+    void hideCompareOverflowPrompt();
     void runSelectionTranslationForLines();
     void toggleSelectionTranslationView();
     void exitSelectionTranslateMode();
@@ -222,6 +228,11 @@ private:
 
     // In-selection direct overlay / compare translation state
     SelectionTranslateBar* m_transBar = nullptr;
+    GlassPanelWidget* m_compareOverflowPrompt = nullptr;
+    bool m_compareOverflowConfirmed = false;
+    bool m_pendingCompareFromActive = false;
+    bool m_hasPendingCompareOcr = false;
+    OcrQtResult m_pendingCompareOcr;
     bool m_inSelectionTransMode = false;
     bool m_showingTranslation = false;
     QString m_activeTransDisplayMode = QStringLiteral("overlay");

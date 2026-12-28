@@ -53,7 +53,7 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
 
     m_impl->width = std::max(16, width & ~1);
     m_impl->height = std::max(16, height & ~1);
-    m_impl->fps = std::clamp(fps, 1, 60);
+    m_impl->fps = std::clamp(fps, 1, 120);
     m_impl->opened = false;
     m_impl->finished = false;
 
@@ -76,7 +76,7 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
         const uint64_t calcBitrate =
             (static_cast<uint64_t>(m_impl->width) * static_cast<uint64_t>(m_impl->height) *
              static_cast<uint64_t>(m_impl->fps) * 14ULL) / 100ULL;
-        const int bitrate = static_cast<int>(std::clamp<uint64_t>(calcBitrate, 2500000ULL, 28000000ULL));
+        const int bitrate = static_cast<int>(std::clamp<uint64_t>(calcBitrate, 2500000ULL, 60000000ULL));
         NSDictionary* compression = @{
             AVVideoAverageBitRateKey : @(bitrate),
             AVVideoExpectedSourceFrameRateKey : @(m_impl->fps),
@@ -130,8 +130,8 @@ bool Mp4Encoder::writeFrame(const QImage& rawFrame, qint64 timestampMs, qint64) 
     }
 
     @autoreleasepool {
-        for (int waitIter = 0; waitIter < 20 && !m_impl->input.readyForMoreMediaData; ++waitIter) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int waitIter = 0; waitIter < 40 && !m_impl->input.readyForMoreMediaData; ++waitIter) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
         if (!m_impl->input.readyForMoreMediaData) {
             return false;

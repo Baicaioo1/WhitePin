@@ -392,6 +392,27 @@ QString normalizeTranslateDisplayMode(const QString& mode) {
     return QStringLiteral("overlay");
 }
 
+bool canPlaceComparePanelOneToOne(
+    const QRectF& selectionRect,
+    const QRectF& canvasBounds,
+    qreal gap,
+    qreal margin) {
+    if (selectionRect.isEmpty() || canvasBounds.isEmpty()) {
+        return false;
+    }
+    const QRectF safe = canvasBounds.adjusted(margin, margin, -margin, -margin);
+    if (safe.isEmpty()) {
+        return false;
+    }
+    const qreal w = selectionRect.width();
+    const qreal h = selectionRect.height();
+    const bool fitAbove = (w <= safe.width() + 0.5) && (selectionRect.top() - gap - h >= safe.top() - 0.5);
+    const bool fitBelow = (w <= safe.width() + 0.5) && (selectionRect.bottom() + gap + h <= safe.bottom() + 0.5);
+    const bool fitRight = (h <= safe.height() + 0.5) && (selectionRect.right() + gap + w <= safe.right() + 0.5);
+    const bool fitLeft = (h <= safe.height() + 0.5) && (selectionRect.left() - gap - w >= safe.left() - 0.5);
+    return fitAbove || fitBelow || fitRight || fitLeft;
+}
+
 QRectF computeComparePanelRect(
     const QRectF& selectionRect,
     const QRectF& canvasBounds,
@@ -412,22 +433,22 @@ QRectF computeComparePanelRect(
 
     // 1. Preferred: directly above selection with identical dimensions & layout
     const qreal aboveY = selectionRect.top() - gap - h;
-    if (aboveY >= safe.top()) {
+    if (w <= safe.width() + 0.5 && aboveY >= safe.top() - 0.5) {
         return QRectF(clampedX, aboveY, w, h);
     }
     // 2. Fallback: directly below selection
     const qreal belowY = selectionRect.bottom() + gap;
-    if (belowY + h <= safe.bottom()) {
+    if (w <= safe.width() + 0.5 && belowY + h <= safe.bottom() + 0.5) {
         return QRectF(clampedX, belowY, w, h);
     }
     // 3. Fallback: right side
     const qreal rightX = selectionRect.right() + gap;
-    if (rightX + w <= safe.right()) {
+    if (h <= safe.height() + 0.5 && rightX + w <= safe.right() + 0.5) {
         return QRectF(rightX, clampedY, w, h);
     }
     // 4. Fallback: left side
     const qreal leftX = selectionRect.left() - gap - w;
-    if (leftX >= safe.left()) {
+    if (h <= safe.height() + 0.5 && leftX >= safe.left() - 0.5) {
         return QRectF(leftX, clampedY, w, h);
     }
 

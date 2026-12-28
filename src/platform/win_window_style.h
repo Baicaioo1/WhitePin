@@ -16,6 +16,7 @@ void applyLiquidGlassBackdrop(QWidget* w, bool acrylic = true);
 bool setAutostartEnabled(bool enabled, bool elevated = false, QString* errorOut = nullptr);
 bool isAutostartEnabled();
 bool isAutostartElevatedEnabled();
+bool isAutostartPathCurrent();
 bool isProcessElevated();
 bool relaunchElevated();
 double currentProcessWorkingSetMB();

@@ -1,5 +1,13 @@
 # WhitePin 更新日志
 
+## v1.3.12 (2026-12-29)
+
+- **大截图对照溢出智能提醒与一键切换**：新增 `canPlaceComparePanelOneToOne` 1:1 空间检测，当选区过大导致对照译图无法按原尺寸并排摆放时，弹出透明毛玻璃浮窗提供「仍要对照」（缩放继续展示，当前选区不再重复提醒）与「切换覆盖翻译」（直接复用 OCR 切入覆盖翻译）。
+- **全局 UI 毛玻璃更通透**：拉低 `paintMacGlassPanel`（有模糊 `124–148` / 独立浮条 `174–194`）、顶部胶囊轨道、输入框、右键菜单与 Tooltip 不透明度并提亮内圈 1px 玻璃高光边；设置/更新/权限对话框同步叠加柔和通透度。
+- **开机自启等设置跨更新持久化与自动重同步**：将 `general/autostart` 写入 `whitepin.ini` 持久化记忆；双端新增 `isAutostartPathCurrent()` 检测系统自启路径漂移，启动与更新后自动重建/刷新 macOS LaunchAgent（补齐 `launchctl enable`）与 Windows 注册表/计划任务自启项。
+- **录屏全链路支持 120 帧**：设置页与录屏控制条新增 `120 FPS（极速高刷）` 选项，macOS `SCStream`/`AVAssetWriter` 与 Windows 采集线程/MediaFoundation 全链路放开至 `120 FPS`（码率上限提至 `60 Mbps`、帧间隔下限 `8ms`、队列扩容至 `24`，老旧 Windows GPU 自动回退帧率头保留原始时间戳）。
+- **稳定性测试**：新增 `testCompareOverflowAutostart120FpsAndStability`，共 **41** 组离线测试套件连续 3 轮全量通过。
+
 ## v1.3.11 (2026-12-28)
 
 - **截图翻译 1:1 段落排版还原与长文智能分块防漏译**：macOS Vision OCR 放开小字号阈值（`minimumTextHeight = 0.0f`）并增加非反相优先识别；`youdao_free` / `google_free` / `MyMemory` 支持 `<= 400` 字符智能分块与按行二分自愈，消除长文截断与漏译；升级段落级 `TranslationBlock` 聚类、全局字号层级统一、前景色采样、无边框背景擦除（纯色/纵向渐变）及 `QTextLayout` 均匀渲染，并保留无需翻译的原始文本。

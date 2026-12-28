@@ -314,6 +314,20 @@ void AppController::start(bool launchedFromAutostart, bool launchedPostUpdate) {
     m_trayMgr->show();
     applySettings(m_settings, true, false);
 
+    // Reconcile persisted autostart preference on startup / post-update so updating the app
+    // always remembers and refreshes the platform LaunchAgent / Run / Scheduled Task entry.
+    const bool versionUpgraded =
+        !m_settings.lastSeenVersion.isEmpty() &&
+        m_settings.lastSeenVersion != updater_util::currentVersion();
+    const bool osEnabled = isAutostartEnabled();
+    const bool needAutostartSync =
+        (m_settings.autostart != osEnabled) ||
+        (m_settings.autostart && (!isAutostartPathCurrent() || m_launchedPostUpdate || versionUpgraded));
+    if (needAutostartSync) {
+        QString note;
+        syncPlatformAutostart(m_settings.autostart, m_settings.autostartElevated, &note);
+    }
+
     if (isMacPermissionFlowSupported()) {
         const PlatformPermissionStatus st = queryPlatformPermissions();
         if (st.screenRecording) {
@@ -342,7 +356,9 @@ void AppController::applySettings(const AppSettings& s, bool showConflicts, bool
     m_settings = s;
     if (persist) {
         saveAppSettings(m_settings);
-        if (autostartChanged) {
+        const bool osOutOfSync =
+            (s.autostart != isAutostartEnabled()) || (s.autostart && !isAutostartPathCurrent());
+        if (autostartChanged || osOutOfSync) {
             QString note;
             syncPlatformAutostart(s.autostart, s.autostartElevated, &note);
             if (!note.isEmpty()) {

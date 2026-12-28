@@ -118,7 +118,7 @@ struct PlatformFrameCapturer::Impl {
         ScopedTimerResolution timerRes(1);
         ReusableCaptureDc dc;
 
-        const auto frameInterval = std::chrono::microseconds(1000000 / std::clamp(fps, 1, 60));
+        const auto frameInterval = std::chrono::microseconds(1000000 / std::clamp(fps, 1, 120));
         auto nextDeadline = std::chrono::steady_clock::now();
         auto lastEmitBounds = std::chrono::steady_clock::now();
         const auto startTime = std::chrono::steady_clock::now();
@@ -260,7 +260,7 @@ bool PlatformFrameCapturer::start(
     m_impl->stopFlag.store(false);
     m_impl->paused.store(false);
     m_impl->target = target;
-    m_impl->fps = std::clamp(fps, 1, 60);
+    m_impl->fps = std::clamp(fps, 1, 120);
     m_impl->captureCursor = captureCursor;
     m_impl->onFrame = std::move(onFrame);
     m_impl->onBoundsChanged = std::move(onBoundsChanged);

@@ -8,7 +8,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.11"><img src="https://img.shields.io/badge/release-v1.3.11-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.11" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.12"><img src="https://img.shields.io/badge/release-v1.3.12-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.12" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%2F11-27272A?style=flat-square&labelColor=18181B" alt="Platform" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=18181B" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272A?style=flat-square&labelColor=18181B" alt="MIT License" /></a>
@@ -30,10 +30,10 @@
 <!-- AUTO:DOWNLOADS:START -->
 | 平台 | 安装包 | 版本与要求 |
 | :--- | :--- | :--- |
-| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.11/WhitePin-v1.3.11-macos.pkg) (`26.9 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.11/WhitePin-v1.3.11-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
-| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.11/WhitePin-v1.3.11-win64-Setup.exe) (`9.69 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.11/WhitePin-v1.3.11-win64-portable.zip) (`11.3 MB`) | Windows 10/11 (x64) |
+| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.12/WhitePin-v1.3.12-macos.pkg) (`26.9 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.12/WhitePin-v1.3.12-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
+| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.12/WhitePin-v1.3.12-win64-Setup.exe) (`9.69 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.12/WhitePin-v1.3.12-win64-portable.zip) (`11.3 MB`) | Windows 10/11 (x64) |
 
-<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.11/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
+<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.12/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
 <!-- AUTO:DOWNLOADS:END -->
 
 <a id="features"></a>
@@ -49,14 +49,13 @@
 
 <!-- AUTO:WHATS_NEW:START -->
 <details>
-<summary><strong>最新更新 · v1.3.11（2026-12-28）</strong></summary>
+<summary><strong>最新更新 · v1.3.12（2026-12-29）</strong></summary>
 
-- **截图翻译 1:1 段落排版还原与长文智能分块防漏译**：macOS Vision OCR 放开小字号阈值（`minimumTextHeight = 0.0f`）并增加非反相优先识别；`youdao_free` / `google_free` / `MyMemory` 支持 `<= 400` 字符智能分块与按行二分自愈，消除长文截断与漏译；升级段落级 `TranslationBlock` 聚类、全局字号层级统一、前景色采样、无边框背景擦除（纯色/纵向渐变）及 `QTextLayout` 均匀渲染，并保留无需翻译的原始文本。
-- **右键菜单栏排版重塑**：将顶部核心截图与录屏共 7 项合并为统一无分隔线区块（`开始截图`、`翻译截图`、`滚动长截图`、`区域录屏`、`App 窗口录屏`、`全屏录屏`、`GIF 录制`），全部配备 macOS 原生自适应单色模板图标（新增 `Crop`、`VideoCam`、`GIF` 矢量图标）；下方贴图与设置区保持纯文字对齐，低频操作收纳至 `更多贴图操作 >`，版本与检查更新合并为单行。
-- **滚动长截图防黑屏与可靠性升级**：修复首帧未锁定拼接时预览透明导致的黑屏问题；macOS 补齐 `cfg.scalesToFit = YES`、`CGRectIntegral` 源框对齐与 `8×8` 全黑/透明帧自动回退全屏 CPU 裁剪，指针定位改用 `CGWarpMouseCursorPosition` 并新增像素平滑滚动（连续重复自动切换兼容行滚轮）；Windows 补齐 `BitBlt` 黑帧回退；拼接器升级 3 锚点向下最大可达范围匹配，精确全重叠 `rectMad` 优先，遇悬浮按钮/光标/气泡遮挡时自动回退截尾 80% 最优行 `trimmedRectMad`，并强化暗色低对比度识别。
-- **新增「滚动长截图」设置页**：在「设置 → 录屏与保存 → 滚动长截图」提供默认滚动方式（自动/手动）、滚动速度（慢/中/快）、最大拼接高度（`12000`–`60000 px`）、自动裁剪静态侧边栏、自动滚动前先回到顶部（默认关闭，防止聊天/无限流误触下拉刷新）与触底自动停止共 6 项持久化设置。
-- **App 窗口录屏改版为系统窗口列表选择器**：托盘点击 `App 窗口录屏` 或录屏浮层切换 `App 窗口` 标签时直接弹出毛玻璃窗口选择器，双端枚举包含被遮挡与最小化在内的已开启常规应用窗口（含应用图标、名称、标题、尺寸与后台徽标），支持实时搜索与刷新；选中后自动取消最小化、唤出前置，并在 240ms 动画结束后重查实时边界启动录制；同步修正托盘 `区域录屏`/`GIF 录制` 被默认模式覆盖的问题。
-- **回归测试**：新增 `testBlockLayoutAndChunkedTranslation` 与 `testScrollReliabilitySettingsAndAppPicker`（共 **40** 组离线 CTest 套件全部通过）。
+- **大截图对照溢出智能提醒与一键切换**：新增 `canPlaceComparePanelOneToOne` 1:1 空间检测，当选区过大导致对照译图无法按原尺寸并排摆放时，弹出透明毛玻璃浮窗提供「仍要对照」（缩放继续展示，当前选区不再重复提醒）与「切换覆盖翻译」（直接复用 OCR 切入覆盖翻译）。
+- **全局 UI 毛玻璃更通透**：拉低 `paintMacGlassPanel`（有模糊 `124–148` / 独立浮条 `174–194`）、顶部胶囊轨道、输入框、右键菜单与 Tooltip 不透明度并提亮内圈 1px 玻璃高光边；设置/更新/权限对话框同步叠加柔和通透度。
+- **开机自启等设置跨更新持久化与自动重同步**：将 `general/autostart` 写入 `whitepin.ini` 持久化记忆；双端新增 `isAutostartPathCurrent()` 检测系统自启路径漂移，启动与更新后自动重建/刷新 macOS LaunchAgent（补齐 `launchctl enable`）与 Windows 注册表/计划任务自启项。
+- **录屏全链路支持 120 帧**：设置页与录屏控制条新增 `120 FPS（极速高刷）` 选项，macOS `SCStream`/`AVAssetWriter` 与 Windows 采集线程/MediaFoundation 全链路放开至 `120 FPS`（码率上限提至 `60 Mbps`、帧间隔下限 `8ms`、队列扩容至 `24`，老旧 Windows GPU 自动回退帧率头保留原始时间戳）。
+- **稳定性测试**：新增 `testCompareOverflowAutostart120FpsAndStability`，共 **41** 组离线测试套件连续 3 轮全量通过。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 </details>
@@ -107,22 +106,22 @@
 <!-- AUTO:BUILD_CMD:START -->
 #### macOS（Mac mini 一键编译、测试、安装并上传）
 ```bash
-./macos/upload_release.sh v1.3.11
+./macos/upload_release.sh v1.3.12
 # 仅本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
-产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.11-macos.dmg`、`dist/WhitePin-v1.3.11-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.12-macos.dmg`、`dist/WhitePin-v1.3.12-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 #### Windows（VS 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
-产物：`dist/WhitePin`、`dist/WhitePin-v1.3.11-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.11-win64-Setup.exe`）。
+产物：`dist/WhitePin`、`dist/WhitePin-v1.3.12-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.12-win64-Setup.exe`）。
 
 #### 发版与 README 自动同步
 ```bash
-git tag -a v1.3.11 -m "WhitePin v1.3.11"
-git push origin v1.3.11
+git tag -a v1.3.12 -m "WhitePin v1.3.12"
+git push origin v1.3.12
 # 本地预览/校验同步结果：
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check

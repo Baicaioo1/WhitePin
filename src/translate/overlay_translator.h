@@ -22,6 +22,11 @@ struct TranslationBlock {
 };
 
 QString normalizeTranslateDisplayMode(const QString& mode);
+bool canPlaceComparePanelOneToOne(
+    const QRectF& selectionRect,
+    const QRectF& canvasBounds,
+    qreal gap = 12.0,
+    qreal margin = 8.0);
 QRectF computeComparePanelRect(
     const QRectF& selectionRect,
     const QRectF& canvasBounds,

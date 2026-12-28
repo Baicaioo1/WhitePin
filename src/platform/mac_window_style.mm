@@ -224,6 +224,9 @@ void activateAppForDialog(QWidget* w) {
 
 void applyLiquidGlassBackdrop(QWidget* w, bool) {
     applyWin11DarkWindowChrome(w);
+    if (w) {
+        w->setWindowOpacity(0.92);
+    }
 }
 
 bool isProcessElevated() {
@@ -280,11 +283,24 @@ bool setAutostartEnabled(bool enabled, bool, QString* errorOut) {
     f.close();
 
     QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
+    QProcess::execute(QStringLiteral("/bin/launchctl"),
+                      {QStringLiteral("enable"), QStringLiteral("%1/local.baicai.whitepin").arg(domain)});
     return true;
 }
 
 bool isAutostartEnabled() {
     return QFileInfo::exists(launchAgentPlistPath());
+}
+
+bool isAutostartPathCurrent() {
+    const QString plistPath = launchAgentPlistPath();
+    QFile f(plistPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return false;
+    }
+    const QString content = QString::fromUtf8(f.readAll());
+    const QString expected = QStringLiteral("<string>%1</string>").arg(xmlEscape(QCoreApplication::applicationFilePath()));
+    return content.contains(expected);
 }
 
 bool relaunchElevated() {

@@ -100,7 +100,7 @@ AppSettings loadAppSettings(const QString& filePath) {
         d.recordFormat != QLatin1String("gif")) {
         d.recordFormat = QStringLiteral("mp4");
     }
-    d.recordFps = std::clamp(ini.value(QStringLiteral("record/fps"), d.recordFps).toInt(), 10, 60);
+    d.recordFps = std::clamp(ini.value(QStringLiteral("record/fps"), d.recordFps).toInt(), 10, 120);
     d.recordCursor = ini.value(QStringLiteral("record/cursor"), d.recordCursor).toBool();
 
     d.scrollMode = ini.value(QStringLiteral("scroll/mode"), d.scrollMode).toString().trimmed().toLower();
@@ -185,8 +185,13 @@ AppSettings loadAppSettings(const QString& filePath) {
     d.lastSeenVersion = ini.value(QStringLiteral("update/lastSeenVersion"), d.lastSeenVersion).toString().trimmed();
 
     d.autostartElevated = ini.value(QStringLiteral("general/autostartElevated"), d.autostartElevated).toBool();
-    d.autostart = isAutostartEnabled();
-    if (d.autostart && ini.contains(QStringLiteral("general/autostartElevated"))) {
+    const bool osAutostart = isAutostartEnabled();
+    if (ini.contains(QStringLiteral("general/autostart"))) {
+        d.autostart = ini.value(QStringLiteral("general/autostart")).toBool();
+    } else {
+        d.autostart = osAutostart;
+    }
+    if (d.autostart && !ini.contains(QStringLiteral("general/autostartElevated"))) {
         d.autostartElevated = isAutostartElevatedEnabled() || d.autostartElevated;
     }
     return d;
@@ -212,11 +217,12 @@ void saveAppSettings(const AppSettings& s, const QString& filePath) {
     ini.setValue(QStringLiteral("pin/doubleClick"), s.pinDoubleClickAction);
     ini.setValue(QStringLiteral("ocr/language"), s.ocrLanguage);
 
+    ini.setValue(QStringLiteral("general/autostart"), s.autostart);
     ini.setValue(QStringLiteral("general/autostartElevated"), s.autostartElevated);
 
     ini.setValue(QStringLiteral("record/mode"), s.recordMode);
     ini.setValue(QStringLiteral("record/format"), s.recordFormat);
-    ini.setValue(QStringLiteral("record/fps"), std::clamp(s.recordFps, 10, 60));
+    ini.setValue(QStringLiteral("record/fps"), std::clamp(s.recordFps, 10, 120));
     ini.setValue(QStringLiteral("record/cursor"), s.recordCursor);
 
     ini.setValue(QStringLiteral("scroll/mode"), s.scrollMode);

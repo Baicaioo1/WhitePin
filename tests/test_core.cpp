@@ -2882,7 +2882,7 @@ void testSettingsCorruptedIni() {
     }
     AppSettings loaded = loadAppSettings(path);
     CHECK(loaded.jpegQuality >= 50 && loaded.jpegQuality <= 100);
-    CHECK(loaded.recordFps >= 10 && loaded.recordFps <= 60);
+    CHECK(loaded.recordFps >= 10 && loaded.recordFps <= 120);
     CHECK(loaded.translateProvider != QLatin1String("bing_free"));
     loaded.translateApiKey = QStringLiteral("sk-perm-test");
     saveAppSettings(loaded, path);
@@ -3450,6 +3450,142 @@ void testScrollReliabilitySettingsAndAppPicker() {
     std::printf("[PASS] testScrollReliabilitySettingsAndAppPicker\n");
 }
 
+void testCompareOverflowAutostart120FpsAndStability() {
+    // 1. canPlaceComparePanelOneToOne distinguishes fitting vs overflowing selections
+    const QRectF canvas(0, 0, 1200, 800);
+    CHECK(overlay_translator::canPlaceComparePanelOneToOne(QRectF(200, 420, 320, 220), canvas, 12.0, 8.0));
+    CHECK(overlay_translator::canPlaceComparePanelOneToOne(QRectF(40, 100, 460, 500), canvas, 12.0, 8.0));
+    CHECK(!overlay_translator::canPlaceComparePanelOneToOne(QRectF(120, 80, 960, 640), canvas, 12.0, 8.0));
+
+    // 2. CaptureOverlay shows overflow prompt on huge compare selection, supporting both
+    //    "切换覆盖翻译" and "仍要对照"
+    MonitorSnapshot snap;
+    snap.image = QImage(1200, 800, QImage::Format_ARGB32_Premultiplied);
+    snap.image.fill(QColor(240, 244, 250));
+    snap.physicalRect = QRect(0, 0, 1200, 800);
+    snap.logicalRect = QRect(0, 0, 1200, 800);
+    snap.dpr = 1.0;
+    std::vector<DetectedRect> wins;
+    UiaElementCache uiaCache;
+    TranslateConfig cfg;
+    cfg.provider = QStringLiteral("google_free");
+    cfg.targetLang = QStringLiteral("zh-CN");
+
+    auto dragHugeSelect = [&](CaptureOverlay& ov) {
+        const QPointF p1(120.0, 80.0);
+        const QPointF p2(1080.0, 720.0);
+        QMouseEvent mp(QEvent::MouseButtonPress, p1, ov.mapToGlobal(p1.toPoint()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mm(QEvent::MouseMove, p2, ov.mapToGlobal(p2.toPoint()), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mr(QEvent::MouseButtonRelease, p2, ov.mapToGlobal(p2.toPoint()), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&ov, &mp);
+        QCoreApplication::sendEvent(&ov, &mm);
+        QCoreApplication::sendEvent(&ov, &mr);
+        QCoreApplication::processEvents();
+    };
+
+    {
+        CaptureOverlay ov(
+            snap, &wins, &uiaCache, nullptr, QStringLiteral("auto"),
+            CaptureOverlay::Intent::Translate, 0, QStringLiteral("compare"), nullptr, cfg);
+        ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+        ov.show();
+        QCoreApplication::processEvents();
+        dragHugeSelect(ov);
+        CHECK(ov.hasSelection());
+        CHECK(ov.isCompareOverflowPromptVisible());
+        CHECK(!ov.isSelectionTranslateActive());
+
+        ov.confirmCompareOverflowSwitchToOverlay();
+        QCoreApplication::processEvents();
+        CHECK(!ov.isCompareOverflowPromptVisible());
+        CHECK(ov.isSelectionTranslateActive());
+        CHECK(ov.activeTranslateDisplayMode() == QLatin1String("overlay"));
+        ov.close();
+    }
+
+    {
+        CaptureOverlay ov(
+            snap, &wins, &uiaCache, nullptr, QStringLiteral("auto"),
+            CaptureOverlay::Intent::Translate, 0, QStringLiteral("compare"), nullptr, cfg);
+        ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+        ov.show();
+        QCoreApplication::processEvents();
+        dragHugeSelect(ov);
+        CHECK(ov.isCompareOverflowPromptVisible());
+
+        ov.confirmCompareOverflowKeep();
+        QCoreApplication::processEvents();
+        CHECK(!ov.isCompareOverflowPromptVisible());
+        CHECK(ov.isSelectionTranslateActive());
+        CHECK(ov.activeTranslateDisplayMode() == QLatin1String("compare"));
+        ov.close();
+    }
+
+    // 3. Autostart & 120 FPS preferences persist cleanly in INI across updates & SettingsDialog
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString iniPath = QDir(tmp.path()).filePath(QStringLiteral("whitepin.ini"));
+    AppSettings s = defaultAppSettings();
+    s.autostart = true;
+    s.autostartElevated = true;
+    s.recordFps = 120;
+    s.lastSeenVersion = QStringLiteral("1.3.10");
+    saveAppSettings(s, iniPath);
+
+    const AppSettings reloaded = loadAppSettings(iniPath);
+    CHECK(reloaded.autostart == true);
+    CHECK(reloaded.autostartElevated == true);
+    CHECK(reloaded.recordFps == 120);
+
+    s.autostart = false;
+    saveAppSettings(s, iniPath);
+    CHECK(loadAppSettings(iniPath).autostart == false);
+
+    SettingsDialog sd(reloaded);
+    sd.setAttribute(Qt::WA_DontShowOnScreen, true);
+    sd.show();
+    QCoreApplication::processEvents();
+    const AppSettings fromDlg = sd.currentSettings();
+    CHECK(fromDlg.autostart == true);
+    CHECK(fromDlg.recordFps == 120);
+    sd.close();
+
+    // 4. 120 FPS H.264 MP4 & MOV encoding + rapid session lifecycle stability check
+    for (const QString& ext : {QStringLiteral("mov"), QStringLiteral("mp4")}) {
+        const QString vidPath = QDir(tmp.path()).filePath(QStringLiteral("test_120fps.%1").arg(ext));
+        Mp4Encoder enc;
+        QString err;
+        CHECK(enc.open(vidPath, 320, 180, 120, &err));
+        QImage frame(320, 180, QImage::Format_ARGB32_Premultiplied);
+        for (int i = 0; i < 36; ++i) {
+            frame.fill(QColor(20 + (i * 5) % 180, 40, 80 + (i * 3) % 140));
+            CHECK(enc.writeFrame(frame, i * 8, 8));
+        }
+        CHECK(enc.finish());
+        CHECK(QFileInfo(vidPath).size() > 1024);
+    }
+
+    for (int iter = 0; iter < 5; ++iter) {
+        RecordTarget tgt{RecordMode::Region, QRect(0, 0, 640, 360), QRect(0, 0, 320, 180), 0, QString(), 2.0};
+        RecordSession sess(tgt, tmp.path(), QStringLiteral("mp4"), 120, true);
+        CHECK(sess.selectedFps() == 120);
+        sess.stopAndDiscard();
+        QCoreApplication::processEvents();
+    }
+
+    // 5. Lowered glass panel opacity renders cleanly without artifacts across blur/no-blur modes
+    QImage glassCanvas(240, 80, QImage::Format_ARGB32_Premultiplied);
+    glassCanvas.fill(Qt::transparent);
+    {
+        QPainter gp(&glassCanvas);
+        theme::paintMacGlassPanel(gp, QRectF(0, 0, 240, 80), 8.0);
+    }
+    const int centerAlpha = qAlpha(glassCanvas.pixel(120, 40));
+    CHECK(centerAlpha >= 165 && centerAlpha <= 205);
+
+    std::printf("[PASS] testCompareOverflowAutostart120FpsAndStability\n");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -3515,6 +3651,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("testBlockLayoutAndChunkedTranslation"), testBlockLayoutAndChunkedTranslation},
         {QStringLiteral("testEncoderAndUpdaterEdgeCases"), testEncoderAndUpdaterEdgeCases},
         {QStringLiteral("testScrollReliabilitySettingsAndAppPicker"), testScrollReliabilitySettingsAndAppPicker},
+        {QStringLiteral("testCompareOverflowAutostart120FpsAndStability"), testCompareOverflowAutostart120FpsAndStability},
     };
 
     int ran = 0;

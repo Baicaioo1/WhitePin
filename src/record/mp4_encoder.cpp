@@ -113,7 +113,7 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
 
     m_impl->width = std::max(16, width & ~1);
     m_impl->height = std::max(16, height & ~1);
-    m_impl->fps = std::clamp(fps, 1, 60);
+    m_impl->fps = std::clamp(fps, 1, 120);
     m_impl->isMov = filePath.endsWith(QLatin1String(".mov"), Qt::CaseInsensitive);
     m_impl->usingTempMp4 = false;
     m_impl->finalPath = filePath;
@@ -157,7 +157,7 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
     const uint64_t calcBitrate =
         (static_cast<uint64_t>(m_impl->width) * static_cast<uint64_t>(m_impl->height) *
          static_cast<uint64_t>(m_impl->fps) * 14ULL) / 100ULL;
-    const UINT32 bitrate = static_cast<UINT32>(std::clamp<uint64_t>(calcBitrate, 2500000ULL, 28000000ULL));
+    const UINT32 bitrate = static_cast<UINT32>(std::clamp<uint64_t>(calcBitrate, 2500000ULL, 60000000ULL));
 
     ComPtr<IMFMediaType> outType;
     hr = ::MFCreateMediaType(&outType);
@@ -170,6 +170,12 @@ bool Mp4Encoder::open(const QString& filePath, int width, int height, int fps, Q
         ::MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, m_impl->fps, 1);
         ::MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         hr = m_impl->writer->AddStream(outType.Get(), &m_impl->streamIndex);
+        if (FAILED(hr) && m_impl->fps > 60) {
+            // Some legacy Windows GPU MFTs cap H.264 stream header rate at 60 FPS; fall back header rate
+            // while preserving exact per-frame timestamps so 120 FPS capture still opens cleanly.
+            ::MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, 60, 1);
+            hr = m_impl->writer->AddStream(outType.Get(), &m_impl->streamIndex);
+        }
     }
     if (FAILED(hr)) {
         if (errorOut) *errorOut = formatHr("配置 H.264 输出流失败", hr);

@@ -286,6 +286,7 @@ void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
     if (!w || !isWindowsQpa()) return;
     // Unified neutral smoked-graphite chrome matching macOS (#17171B canvas / neutral border)
     applyWin11DarkWindowChrome(w, QColor(23, 23, 27), QColor(56, 56, 62));
+    w->setWindowOpacity(0.92);
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
     const DWORD backdrop = acrylic ? kDwmSbtTransientWindow : kDwmSbtMainWindow;
@@ -359,6 +360,32 @@ bool setAutostartEnabled(bool enabled, bool elevated, QString* errorOut) {
 
 bool isAutostartEnabled() {
     return isRunRegistryAutostartEnabled() || isAutostartElevatedEnabled();
+}
+
+bool isAutostartPathCurrent() {
+    if (isAutostartElevatedEnabled()) {
+        return true;
+    }
+    HKEY hKey = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegPath, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    DWORD size = 0;
+    bool matches = false;
+    if (::RegQueryValueExW(hKey, kRunValueName, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+        type == REG_SZ && size > sizeof(wchar_t) && size <= 4096) {
+        std::wstring buf(size / sizeof(wchar_t), L'\0');
+        if (::RegQueryValueExW(
+                hKey, kRunValueName, nullptr, &type,
+                reinterpret_cast<LPBYTE>(buf.data()), &size) == ERROR_SUCCESS) {
+            const QString regVal = QString::fromWCharArray(buf.c_str());
+            const QString curExe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+            matches = regVal.contains(curExe, Qt::CaseInsensitive);
+        }
+    }
+    ::RegCloseKey(hKey);
+    return matches;
 }
 
 bool relaunchElevated() {

@@ -218,11 +218,11 @@ bool PlatformFrameCapturer::start(
             return false;
         }
 
-        const int clampedFps = std::clamp(fps, 1, 60);
+        const int clampedFps = std::clamp(fps, 1, 120);
         SCContentFilter* filter = nil;
         SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
         cfg.minimumFrameInterval = CMTimeMake(1, clampedFps);
-        cfg.queueDepth = 6;
+        cfg.queueDepth = (clampedFps > 60) ? 8 : 6;
         cfg.showsCursor = captureCursor ? YES : NO;
         cfg.capturesAudio = NO;
         cfg.pixelFormat = kCVPixelFormatType_32BGRA;

@@ -297,7 +297,8 @@ struct RecordSession::EncoderWorker {
     void enqueue(const QImage& img, qint64 tsMs) {
         std::lock_guard<std::mutex> lock(mutex);
         if (finishRequested || discardRequested) return;
-        if (queue.size() >= 12) {
+        const size_t maxQueued = (fps > 60) ? 24u : 12u;
+        if (queue.size() >= maxQueued) {
             return;  // drop frame gracefully when encoder falls behind at high FPS
         }
         queue.push_back({img, tsMs});
@@ -336,7 +337,8 @@ struct RecordSession::EncoderWorker {
             return;
         }
 
-        const qint64 defaultDurMs = std::max<qint64>(16, 1000 / std::max(1, fps));
+        const qint64 minFrameDurMs = (fps > 60) ? 8 : 16;
+        const qint64 defaultDurMs = std::max<qint64>(minFrameDurMs, 1000 / std::max(1, fps));
         bool havePrev = false;
         FrameJob prev;
 
@@ -375,7 +377,7 @@ struct RecordSession::EncoderWorker {
                     next.image = next.image.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
                 }
                 if (havePrev) {
-                    const qint64 durMs = std::max<qint64>(16, next.tsMs - prev.tsMs);
+                    const qint64 durMs = std::max<qint64>(minFrameDurMs, next.tsMs - prev.tsMs);
                     if (isGif) {
                         gif.writeFrame(prev.image, static_cast<int>(std::max<qint64>(2, (durMs + 5) / 10)));
                     } else {
@@ -432,7 +434,7 @@ RecordSession::RecordSession(
       m_target(target),
       m_saveDir(saveDir),
       m_format(normalizeRecFormat(defaultFormat)),
-      m_fps(std::clamp(defaultFps, 10, 60)),
+      m_fps(std::clamp(defaultFps, 10, 120)),
       m_recordCursor(defaultCursor) {
     auto* borderWidget = new RecordBorderWidget();
     m_frameWin = borderWidget;
@@ -482,11 +484,13 @@ RecordSession::RecordSession(
 
     m_fpsCombo = new QComboBox(m_barWin);
     m_fpsCombo->setStyleSheet(comboQss);
-    for (int f : {15, 24, 30, 60}) {
+    for (int f : {15, 24, 30, 60, 120}) {
         m_fpsCombo->addItem(QStringLiteral("%1 FPS").arg(f), f);
     }
     int fpsIdx = m_fpsCombo->findData(m_fps);
-    if (fpsIdx < 0) fpsIdx = (m_fps >= 45) ? 3 : ((m_fps >= 27) ? 2 : ((m_fps >= 20) ? 1 : 0));
+    if (fpsIdx < 0) {
+        fpsIdx = (m_fps >= 90) ? 4 : ((m_fps >= 45) ? 3 : ((m_fps >= 27) ? 2 : ((m_fps >= 20) ? 1 : 0)));
+    }
     m_fpsCombo->setCurrentIndex(fpsIdx);
     theme::polishDarkCombo(m_fpsCombo);
 
@@ -741,7 +745,7 @@ void RecordSession::beginStartFlow() {
     if (m_recording || m_stopping || m_countdownTimer.isActive()) return;
 
     m_format = normalizeRecFormat(m_fmtCombo->currentData().toString());
-    m_fps = std::clamp(m_fpsCombo->currentData().toInt(), 10, 60);
+    m_fps = std::clamp(m_fpsCombo->currentData().toInt(), 10, 120);
     m_scalePreset = m_scaleCombo->currentData().toInt();
     m_countdownSec = m_countdownCombo->currentData().toInt();
     m_recordCursor = m_cursorSwitch->isChecked();
