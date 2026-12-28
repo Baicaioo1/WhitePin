@@ -22,9 +22,33 @@ SCShareableContent* g_cachedContent = nil;
 QElapsedTimer g_cachedContentAge;
 std::atomic<bool> g_refreshInFlight{false};
 std::atomic<bool> g_shotWarmed{false};
+std::once_flag g_displayCallbackOnce;
+
+void refreshShareableContentAsync(bool warmTinyShot);
+
+void onDisplayReconfigured(CGDirectDisplayID, CGDisplayChangeSummaryFlags flags, void*) {
+    constexpr CGDisplayChangeSummaryFlags kRelevant =
+        kCGDisplayAddFlag | kCGDisplayRemoveFlag | kCGDisplayMovedFlag |
+        kCGDisplaySetModeFlag | kCGDisplayEnabledFlag | kCGDisplayDisabledFlag;
+    if ((flags & kRelevant) == 0) return;
+    {
+        std::lock_guard<std::mutex> lock(g_scContentMu);
+        g_cachedContent = nil;
+        g_cachedContentAge.invalidate();
+    }
+    refreshShareableContentAsync(false);
+}
+
+void ensureDisplayReconfigCallback() {
+    std::call_once(g_displayCallbackOnce, []() {
+        CGDisplayRegisterReconfigurationCallback(onDisplayReconfigured, nullptr);
+    });
+}
 
 void refreshShareableContentAsync(bool warmTinyShot) {
+    ensureDisplayReconfigCallback();
     if (g_refreshInFlight.exchange(true)) return;
+    const pid_t selfPid = static_cast<pid_t>(QCoreApplication::applicationPid());
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO
                                               onScreenWindowsOnly:YES
                                                 completionHandler:^(SCShareableContent* c, NSError* err) {
@@ -37,9 +61,16 @@ void refreshShareableContentAsync(bool warmTinyShot) {
                                                         if (warmTinyShot && !g_shotWarmed.exchange(true) &&
                                                             c.displays.count > 0) {
                                                             SCDisplay* d = c.displays.firstObject;
+                                                            NSMutableArray<SCRunningApplication*>* excluded = [NSMutableArray array];
+                                                            for (SCRunningApplication* app in c.applications) {
+                                                                if (app.processID == selfPid) {
+                                                                    [excluded addObject:app];
+                                                                }
+                                                            }
                                                             SCContentFilter* f = [[SCContentFilter alloc]
                                                                 initWithDisplay:d
-                                                                excludingWindows:@[]];
+                                                                excludingApplications:excluded
+                                                                exceptingWindows:@[]];
                                                             SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
                                                             cfg.sourceRect = CGRectMake(0, 0, 16, 16);
                                                             cfg.width = 16;
@@ -140,6 +171,7 @@ CGImageRef captureDisplayWithScreenCaptureKit(
 }  // namespace
 
 DesktopSnapshot captureAllMonitors() {
+    ensureDisplayReconfigCallback();
     DesktopSnapshot snap;
     @autoreleasepool {
         const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
@@ -152,7 +184,7 @@ DesktopSnapshot captureAllMonitors() {
         SCShareableContent* content = nil;
         {
             std::lock_guard<std::mutex> lock(g_scContentMu);
-            if (g_cachedContent && g_cachedContentAge.isValid() && g_cachedContentAge.elapsed() < 30000) {
+            if (g_cachedContent && g_cachedContentAge.isValid() && g_cachedContentAge.elapsed() < 600000) {
                 bool allFound = true;
                 for (const auto& d : topo.displays) {
                     bool found = false;
@@ -174,17 +206,38 @@ DesktopSnapshot captureAllMonitors() {
         }
 
         if (!content) {
-            __block SCShareableContent* fetched = nil;
-            __block NSError* scErr = nil;
+            struct ContentFetchState {
+                std::mutex mtx;
+                bool timedOut = false;
+                SCShareableContent* content = nil;
+                NSError* err = nil;
+            };
+            auto fetchState = std::make_shared<ContentFetchState>();
             dispatch_semaphore_t sema = dispatch_semaphore_create(0);
             [SCShareableContent getShareableContentExcludingDesktopWindows:NO
                                                       onScreenWindowsOnly:YES
                                                         completionHandler:^(SCShareableContent* c, NSError* err) {
-                                                            fetched = c;
-                                                            scErr = err;
+                                                            {
+                                                                std::lock_guard<std::mutex> lock(fetchState->mtx);
+                                                                if (!fetchState->timedOut) {
+                                                                    fetchState->content = c;
+                                                                    fetchState->err = err;
+                                                                }
+                                                            }
                                                             dispatch_semaphore_signal(sema);
                                                         }];
             const long waitRes = dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
+            SCShareableContent* fetched = nil;
+            NSError* scErr = nil;
+            {
+                std::lock_guard<std::mutex> lock(fetchState->mtx);
+                if (waitRes != 0) {
+                    fetchState->timedOut = true;
+                } else {
+                    fetched = fetchState->content;
+                    scErr = fetchState->err;
+                }
+            }
             if (waitRes != 0 || scErr || !fetched) {
                 snap.lastError = scErr ? static_cast<uint32_t>(scErr.code) : 2u;
                 return snap;
@@ -206,8 +259,16 @@ DesktopSnapshot captureAllMonitors() {
             }
         }
 
-        QRect vRect;
-        for (const auto& d : topo.displays) {
+        const size_t nDisplays = topo.displays.size();
+        struct ParallelResult {
+            std::mutex mtx;
+            bool timedOut = false;
+            std::vector<CGImageRef> images;
+            explicit ParallelResult(size_t n) : images(n, nullptr) {}
+        };
+        std::vector<CGImageRef> captured(nDisplays, nullptr);
+        if (nDisplays == 1) {
+            const auto& d = topo.displays[0];
             SCDisplay* matched = nil;
             for (SCDisplay* scDisp in content.displays) {
                 if (scDisp.displayID == d.displayId) {
@@ -215,11 +276,63 @@ DesktopSnapshot captureAllMonitors() {
                     break;
                 }
             }
-            if (!matched) continue;
+            if (matched) {
+                captured[0] = captureDisplayWithScreenCaptureKit(
+                    matched, excludedApps, d.cgBounds, d.physicalRect.width(), d.physicalRect.height());
+            }
+        } else {
+            auto par = std::make_shared<ParallelResult>(nDisplays);
+            dispatch_group_t grp = dispatch_group_create();
+            for (size_t i = 0; i < nDisplays; ++i) {
+                const auto& d = topo.displays[i];
+                SCDisplay* matched = nil;
+                for (SCDisplay* scDisp in content.displays) {
+                    if (scDisp.displayID == d.displayId) {
+                        matched = scDisp;
+                        break;
+                    }
+                }
+                if (!matched || d.physicalRect.width() <= 0 || d.physicalRect.height() <= 0) continue;
+                SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:matched
+                                                              excludingApplications:excludedApps ?: @[]
+                                                                   exceptingWindows:@[]];
+                SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
+                config.sourceRect = CGRectMake(0, 0, d.cgBounds.size.width, d.cgBounds.size.height);
+                config.width = static_cast<size_t>(d.physicalRect.width());
+                config.height = static_cast<size_t>(d.physicalRect.height());
+                config.scalesToFit = YES;
+                config.showsCursor = NO;
+                config.capturesAudio = NO;
+                config.pixelFormat = kCVPixelFormatType_32BGRA;
+                dispatch_group_enter(grp);
+                [SCScreenshotManager captureImageWithFilter:filter
+                                              configuration:config
+                                          completionHandler:^(CGImageRef sampleImage, NSError* error) {
+                                              if (!error && sampleImage) {
+                                                  std::lock_guard<std::mutex> lock(par->mtx);
+                                                  if (!par->timedOut) {
+                                                      par->images[i] = CGImageRetain(sampleImage);
+                                                  }
+                                              }
+                                              dispatch_group_leave(grp);
+                                          }];
+            }
+            const long grpRes = dispatch_group_wait(grp, dispatch_time(DISPATCH_TIME_NOW, 4LL * NSEC_PER_SEC));
+            std::lock_guard<std::mutex> lock(par->mtx);
+            if (grpRes != 0) {
+                par->timedOut = true;
+            }
+            for (size_t i = 0; i < nDisplays; ++i) {
+                captured[i] = par->images[i];
+                par->images[i] = nullptr;
+            }
+        }
 
-            CGImageRef cgImg = captureDisplayWithScreenCaptureKit(
-                matched, excludedApps, d.cgBounds, d.physicalRect.width(), d.physicalRect.height());
+        QRect vRect;
+        for (size_t i = 0; i < nDisplays; ++i) {
+            CGImageRef cgImg = captured[i];
             if (!cgImg) continue;
+            const auto& d = topo.displays[i];
 
             MonitorSnapshot ms;
             ms.image = cgImageToQImage(cgImg, d.dpr);

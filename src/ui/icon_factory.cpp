@@ -1,4 +1,5 @@
 #include "ui/icon_factory.h"
+#include "ui/theme.h"
 
 #include <QFont>
 #include <QGuiApplication>
@@ -114,7 +115,7 @@ void paintVectorIcon(QPainter& p, IconId id, const QColor& color, const QRectF& 
             p.setBrush(fill);
             p.drawEllipse(QRectF(4.2, 4.2, 15.6, 15.6));
             p.setBrush(Qt::NoBrush);
-            QFont f(QStringLiteral("Segoe UI"), 10, QFont::Bold);
+            QFont f(theme::uiFontFamily(), 10, QFont::Bold);
             p.setFont(f);
             p.drawText(QRectF(4.0, 3.8, 16.0, 16.0), Qt::AlignCenter, QStringLiteral("1"));
             break;

@@ -1,5 +1,13 @@
 # WhitePin 更新日志
 
+## v1.3.10 (2026-12-28)
+
+- **新增「对照翻译 (`compare`)」显示方式与三模式全工具栏切换**：保留原始截图选区完整可见，在选区正上方浮空渲染同尺寸、同排版的译文面板（空间不足自动依次回退下方 / 右侧 / 左侧 / 等比缩放，并避免与翻译工具条及尺寸胶囊重叠）；支持将 `overlay`（原位覆盖）/ `compare`（对照翻译）/ `popup`（独立对照弹窗）任一设为默认，截图主工具栏（下拉箭头与右键菜单）、选区翻译工具条、OCR 工具栏与翻译弹窗均可切换另外两种方式，且 `overlay` ↔ `compare` 瞬时切换零重复 OCR/网络请求；`compare` 模式下复制/贴图/保存输出译图。
+- **新增国内免费直连翻译接口（`youdao_free`）与双向自动降级**：接入有道移动翻译免密钥直连通道（实测国内无代理 ~160–200ms），支持多行换行保留、语种方向映射及防二次反转义的 HTML 实体解码；`google_free` 遇到 HTTP 429/403/5xx 或拦截页时优先降级至有道国内直连，再回退 MyMemory 分块通道；`youdao_free` 遇到不支持的语种对或临时异常时自动降级至 MyMemory，并在退出时立即中断等待。
+- **截图翻译排版与全应用稳定性加固**：清除源码及测试中全部硬编码的 `"Microsoft YaHei UI"` / `"Segoe UI"` / `"Consolas"` 缺失字体引用，统一使用 `theme::uiFontFamily()` / `theme::monoFontFamily()`（QSS 将 `Menlo` 置于 `Consolas` 之前）；升级 `renderTranslatedOverlayImage` 按阅读顺序渲染、记录 `placedBoxes` 防重叠、移除多行 `+8px` 裁切隐患并支持向下安全扩框与灰阶背景高对比度前景色；修复 `updater.cpp` 中取消下载文案使用 `QLatin1String` 比较中文的 bug。
+- **消除 macOS 首次截图加载卡顿**：将 `SCShareableContent` 缓存 TTL 由 30s 延长至 10min 并注册 `CGDisplayRegisterReconfigurationCallback` 在显示器拓扑变更时失效刷新，同步回退路径补齐 `shared_ptr` 超时守卫，预热排除自身进程且多屏截图并行化；`CaptureOverlay` 惰性创建 `CaptureToolbar` / `TextEditorOverlay` / `OcrActionBar` / `SelectionTranslateBar`，改用 `Qt::NoFormatConversion` 并把毛玻璃模糊移至后台线程；应用启动 120ms 后提前预热 ScreenCaptureKit、系统字体度量与常用图标。
+- **回归测试**：新增 `testDomesticFreeAndCompareTranslate`（共 **38** 组离线 CTest 套件全部通过，零字体别名扫描停顿）。
+
 ## v1.3.9 (2026-12-28)
 
 - **修复 Google 免费翻译 HTTP 429 HTML 报错并接入自动降级**：`google_free`（默认 `translate.googleapis.com`）在共享代理出口 IP 触发 `HTTP 429` / `403` / `5xx`、网络异常或非 JSON 网页时，自动按 `<= 420` UTF-8 字节分块降级到 MyMemory 公开 JSON 接口（严格拦截 `quotaFinished` 与 `MYMEMORY WARNING`，不影响自建镜像或私有/付费 API）；同时将非 JSON 原始 `<!DOCTYPE html>` 报错替换为清晰的中文限流与节点/API 切换提示。

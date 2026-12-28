@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.9");
+    return QStringLiteral("1.3.10");
 #endif
 }
 
@@ -179,10 +179,12 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.9 更新内容：\n\n"
-        "• 修复 Google 免费翻译在共享代理出口 IP 下返回 HTTP 429 HTML 拦截页的问题：自动按 UTF-8 分块降级至 MyMemory 公开 JSON 接口，并将原始 HTML 报错替换为清晰的中文限流与切换节点提示。\n"
-        "• 新增「翻译截图」独立截图翻译模式：支持单独全局快捷键（macOS 默认 Alt+2 / Windows 默认 Alt+F1），框选松手后立即按当前模式执行覆盖或弹窗翻译，同步接入托盘菜单与「设置 → 快捷键」。\n"
-        "• 补充 HTTP 429 降级、MyMemory 分块/配额拦截与翻译截图/快捷键回归测试（共 37 组离线 CTest 套件全部通过）。");
+        "WhitePin v1.3.10 更新内容：\n\n"
+        "• 新增「对照翻译」显示方式（选区上方同排版译文）：保留原始选区完整可见，在上方浮空渲染等尺寸同排版译文（空间不足自动回退下方/左右/等比缩放）；设置页支持原位覆盖 / 对照翻译 / 独立弹窗三选一默认显示，截图主工具栏（下拉箭头/右键）、选区翻译工具条、OCR 工具栏与翻译弹窗均支持一键切换另外两种显示方式，且覆盖 ↔ 对照间瞬时切换零重复请求。\n"
+        "• 新增「有道翻译（国内免费直连 · 免密钥）」引擎：无需代理与 API Key 即可高速直连（实测约 160–200ms），支持中与英/日/韩/法/俄/西/德互译及 HTML 实体安全解码；Google 免费翻译触发限流时优先自动降级至有道国内直连，再回退 MyMemory。\n"
+        "• 截图翻译排版与字体统一加固：全面消除硬编码缺失字体（统一使用 theme::uiFontFamily()/monoFontFamily()），译文渲染按阅读顺序排序并新增已放置框防重叠保护、自动向下扩框防裁切与灰阶背景对比度优化，修复取消下载文案比较 bug。\n"
+        "• 优化 macOS 首次截图卡顿：ScreenCaptureKit 内容缓存延长至 10 分钟并监听显示器拓扑变更失效、多屏并行截图、惰性创建隐藏工具栏/OCR/翻译条、将毛玻璃模糊移至后台线程并在启动后预热字体与常用图标（消除 162ms 字体别名扫描停顿）。\n"
+        "• 新增回归测试 testDomesticFreeAndCompareTranslate（共 38 组离线 CTest 套件全部通过）。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {
@@ -922,7 +924,7 @@ struct UpdateService::Impl {
                             &cancelDownload,
                             120000);
 
-                        if (cancelDownload.load() || QString::fromUtf8(dl.error.c_str()) == QLatin1String("已取消下载")) {
+                        if (cancelDownload.load() || QString::fromUtf8(dl.error.c_str()) == QStringLiteral("已取消下载")) {
                             dl.ok = false;
                             QFile::remove(writePath);
                             lastError = QStringLiteral("已取消下载");

@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <thread>
 
 namespace {
 
@@ -64,9 +65,7 @@ CaptureOverlay::CaptureOverlay(
       m_intent(intent),
       m_recordMode(initialRecordMode),
       m_cornerRadius(std::clamp(initialCornerRadius, 0, 48)),
-      m_translateDisplayMode(translateDisplayMode == QLatin1String("popup")
-                                 ? QStringLiteral("popup")
-                                 : QStringLiteral("overlay")) {
+      m_translateDisplayMode(overlay_translator::normalizeTranslateDisplayMode(translateDisplayMode)) {
 #ifdef Q_OS_MACOS
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
 #else
@@ -80,44 +79,40 @@ CaptureOverlay::CaptureOverlay(
     setGeometry(m_snap.logicalRect);
     syncOriginOffset();
 
+    // Match CaptureToolbar default style so lazy creation avoids first-frame widget overhead.
+    m_style.color = QColor(255, 59, 48);
+    m_style.strokeWidth = 3;
+    m_style.fontSize = 18;
+    m_style.mosaicBlockSize = 10;
+
     if (!m_snap.image.isNull()) {
-        m_snapPixmap = QPixmap::fromImage(m_snap.image);
+        m_snapPixmap = QPixmap::fromImage(m_snap.image, Qt::NoFormatConversion);
     }
-    const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
 
-    // Defer frosted-glass backdrop blur until after the overlay is shown on screen so
-    // capture launch never stalls on a full-resolution 4K/5K CPU blur pass.
-    QTimer::singleShot(16, this, [this]() {
-        if (m_blurredBackdrop.isNull() && !m_snap.image.isNull()) {
-            m_blurredBackdrop = blurBackdropImage(m_snap.image, 8, 3);
-            if (m_toolbar && m_toolbar->isVisible()) m_toolbar->update();
-            if (m_ocrBar && m_ocrBar->isVisible()) m_ocrBar->update();
-            if (m_transBar && m_transBar->isVisible()) m_transBar->update();
-            update();
-        }
-    });
-
-    m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
-    m_toolbar->setCornerRadius(m_cornerRadius);
-    m_toolbar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
-    m_toolbar->installEventFilter(this);
-    if (QWidget* mp = m_toolbar->mainPanel()) mp->installEventFilter(this);
-    if (QWidget* sp = m_toolbar->stylePanel()) sp->installEventFilter(this);
-    m_toolbar->hide();
-    m_style = m_toolbar->currentStyle();
-
-    m_textEditor = new TextEditorOverlay(this);
-
-    m_ocrBar = new OcrActionBar(this, false);
-    m_ocrBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
-    m_ocrBar->installEventFilter(this);
-    m_ocrBar->hide();
-
-    m_transBar = new SelectionTranslateBar(this);
-    m_transBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
-    m_transBar->setTargetLanguage(m_translateConfig.targetLang);
-    m_transBar->installEventFilter(this);
-    m_transBar->hide();
+    // Run frosted-glass backdrop blur off the main UI thread so first-frame capture never stutters.
+    if (!m_snap.image.isNull()) {
+        QPointer<CaptureOverlay> guard(this);
+        QImage snapCopy = m_snap.image;
+        QTimer::singleShot(0, this, [guard, snapCopy]() {
+            if (!guard) return;
+            std::thread([guard, snapCopy]() {
+                QImage blurred = blurBackdropImage(snapCopy, 8, 3);
+                if (auto* app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(
+                        app,
+                        [guard, blurred = std::move(blurred)]() mutable {
+                            if (!guard) return;
+                            guard->m_blurredBackdrop = std::move(blurred);
+                            if (guard->m_toolbar && guard->m_toolbar->isVisible()) guard->m_toolbar->update();
+                            if (guard->m_ocrBar && guard->m_ocrBar->isVisible()) guard->m_ocrBar->update();
+                            if (guard->m_transBar && guard->m_transBar->isVisible()) guard->m_transBar->update();
+                            guard->update();
+                        },
+                        Qt::QueuedConnection);
+                }
+            }).detach();
+        });
+    }
 
     if (m_intent == Intent::Record) {
         m_recordModeBar = new LiquidSegmentedBar(this);
@@ -140,8 +135,101 @@ CaptureOverlay::CaptureOverlay(
         m_recordModeBar->show();
     }
 
+    if (m_ocrService) {
+        connect(m_ocrService, &OcrService::ocrFinished, this, [this](quint64 reqId, const OcrQtResult& res) {
+            if (reqId == m_activeTransOcrReq && m_inSelectionTransMode) {
+                m_activeTransOcrReq = 0;
+                SelectionTranslateBar* bar = ensureTransBar();
+                if (!res.error.isEmpty()) {
+                    bar->setTranslating(false);
+                    bar->setStatusText(res.error);
+                    positionTransBar();
+                    return;
+                }
+                if (res.lines.isEmpty()) {
+                    bar->setTranslating(false);
+                    bar->setStatusText(QStringLiteral("选区内未识别到文字，可调整选区或点弹窗对照"));
+                    positionTransBar();
+                    return;
+                }
+                m_transOcrLines = res.lines;
+                m_transSourceText = res.fullText;
+                runSelectionTranslationForLines();
+                return;
+            }
+
+            if (reqId != m_activeOcrReq) return;
+            if (!m_ocrLayer.acceptResult(reqId, res)) return;
+
+            OcrActionBar* ocrBar = ensureOcrBar();
+            if (!res.error.isEmpty()) {
+                ocrBar->setStatusText(res.error);
+            } else if (res.lines.isEmpty()) {
+                ocrBar->setStatusText(QStringLiteral("未检测到可识别的文字"));
+            } else {
+                ocrBar->setStatusText(QStringLiteral("已识别 %1 行 · 点击或拖选复制").arg(res.lines.size()));
+            }
+            ocrBar->setHasSelection(false);
+            ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+            ocrBar->show();
+            update();
+        });
+    }
+
+    if (m_translateService) {
+        connect(m_translateService, &TranslateService::translateFinished, this,
+                [this](quint64 reqId, const TranslateResult& res) {
+                    if (reqId != m_activeTransReq || !m_inSelectionTransMode) return;
+                    m_activeTransReq = 0;
+                    SelectionTranslateBar* bar = ensureTransBar();
+                    bar->setTranslating(false);
+                    if (!res.error.isEmpty()) {
+                        bar->setStatusText(QStringLiteral("翻译失败：%1").arg(res.error));
+                        positionTransBar();
+                        return;
+                    }
+                    const QStringList transLines = overlay_translator::unpackTranslatedLines(
+                        res.translatedText, m_transFilteredLines.size());
+                    m_translatedOverlayImg = overlay_translator::renderTranslatedOverlayImage(
+                        m_transBaseNoCorners, m_transFilteredLines, transLines, m_transOcrLines);
+                    m_translatedText = res.translatedText;
+                    m_showingTranslation = !m_translatedOverlayImg.isNull();
+                    bar->setHasTranslation(m_showingTranslation, m_showingTranslation);
+                    bar->setStatusText(m_activeTransDisplayMode == QLatin1String("compare")
+                                           ? QStringLiteral("对照已译 %1 行 · Tab 切覆盖").arg(m_transFilteredLines.size())
+                                           : QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
+                    positionTransBar();
+                    update();
+                });
+    }
+
+    m_toastTimer.setSingleShot(true);
+    connect(&m_toastTimer, &QTimer::timeout, this, [this]() {
+        m_toastText.clear();
+        update();
+    });
+
+    m_cursorLogical = mapFromGlobal(QCursor::pos());
+    if (rect().contains(m_cursorLogical)) {
+        updateHoverHighlight(m_cursorLogical);
+    }
+}
+
+CaptureToolbar* CaptureOverlay::ensureToolbar() {
+    if (m_toolbar) return m_toolbar;
+    const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+    m_toolbar = new CaptureToolbar(CaptureToolbar::Mode::Capture, this, false);
+    m_toolbar->setCornerRadius(m_cornerRadius);
+    m_toolbar->setDefaultTranslateDisplayMode(m_translateDisplayMode);
+    m_toolbar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+    m_toolbar->installEventFilter(this);
+    if (QWidget* mp = m_toolbar->mainPanel()) mp->installEventFilter(this);
+    if (QWidget* sp = m_toolbar->stylePanel()) sp->installEventFilter(this);
+    m_toolbar->hide();
+    m_style = m_toolbar->currentStyle();
+
     connect(m_toolbar, &CaptureToolbar::toolChanged, this, [this](ToolType tool) {
-        if (m_textEditor->isVisible()) {
+        if (m_textEditor && m_textEditor->isVisible()) {
             m_textEditor->finishAndCommit();
         }
         m_activeTool = tool;
@@ -186,15 +274,19 @@ CaptureOverlay::CaptureOverlay(
         setFocus();
     });
     connect(m_toolbar, &CaptureToolbar::ocrClicked, this, &CaptureOverlay::triggerOcr);
-    connect(m_toolbar, &CaptureToolbar::translateClicked, this, [this]() { triggerTranslate(false); });
-    connect(m_toolbar, &CaptureToolbar::translateAlternateClicked, this, [this]() { triggerTranslate(true); });
+    connect(m_toolbar, &CaptureToolbar::translateModeRequested, this, &CaptureOverlay::triggerTranslateWithMode);
     connect(m_toolbar, &CaptureToolbar::scrollCaptureClicked, this, &CaptureOverlay::triggerScrollCapture);
     connect(m_toolbar, &CaptureToolbar::recordClicked, this, &CaptureOverlay::triggerRecord);
     connect(m_toolbar, &CaptureToolbar::pinClicked, this, &CaptureOverlay::triggerPin);
     connect(m_toolbar, &CaptureToolbar::saveClicked, this, &CaptureOverlay::triggerSave);
     connect(m_toolbar, &CaptureToolbar::copyClicked, this, &CaptureOverlay::triggerCopy);
     connect(m_toolbar, &CaptureToolbar::closeClicked, this, &CaptureOverlay::cancelRequested);
+    return m_toolbar;
+}
 
+TextEditorOverlay* CaptureOverlay::ensureTextEditor() {
+    if (m_textEditor) return m_textEditor;
+    m_textEditor = new TextEditorOverlay(this);
     connect(m_textEditor, &TextEditorOverlay::committed, this,
             [this](const QString& text, const QPointF& imgPos, const QRectF& hint) {
                 AnnotationItem item;
@@ -217,7 +309,16 @@ CaptureOverlay::CaptureOverlay(
         setFocus();
         update();
     });
+    return m_textEditor;
+}
 
+OcrActionBar* CaptureOverlay::ensureOcrBar() {
+    if (m_ocrBar) return m_ocrBar;
+    const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+    m_ocrBar = new OcrActionBar(this, false);
+    m_ocrBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+    m_ocrBar->installEventFilter(this);
+    m_ocrBar->hide();
     connect(m_ocrBar, &OcrActionBar::copySelectedClicked, this, [this]() {
         const QString sel = m_ocrLayer.selectedText();
         if (!sel.isEmpty()) {
@@ -238,7 +339,15 @@ CaptureOverlay::CaptureOverlay(
         m_activeOcrReq = 0;
         m_ocrLayer.clear();
         m_ocrBar->hide();
-        startInSelectionOverlayTranslate(hasLines ? &pre : nullptr);
+        startInSelectionOverlayTranslate(hasLines ? &pre : nullptr, QStringLiteral("overlay"));
+    });
+    connect(m_ocrBar, &OcrActionBar::translateCompareClicked, this, [this]() {
+        const OcrQtResult pre = m_ocrLayer.result();
+        const bool hasLines = !pre.lines.isEmpty();
+        m_activeOcrReq = 0;
+        m_ocrLayer.clear();
+        m_ocrBar->hide();
+        startInSelectionOverlayTranslate(hasLines ? &pre : nullptr, QStringLiteral("compare"));
     });
     connect(m_ocrBar, &OcrActionBar::translateClicked, this, [this]() {
         const QString txt = m_ocrLayer.selectedText().isEmpty() ? m_ocrLayer.fullText() : m_ocrLayer.selectedText();
@@ -248,7 +357,18 @@ CaptureOverlay::CaptureOverlay(
         }
     });
     connect(m_ocrBar, &OcrActionBar::closeClicked, this, &CaptureOverlay::exitOcrMode);
+    return m_ocrBar;
+}
 
+SelectionTranslateBar* CaptureOverlay::ensureTransBar() {
+    if (m_transBar) return m_transBar;
+    const QSize canvasSize = m_snap.logicalRect.size().isEmpty() ? m_snap.image.size() : m_snap.logicalRect.size();
+    m_transBar = new SelectionTranslateBar(this);
+    m_transBar->setBackdropSource(&m_blurredBackdrop, canvasSize, this);
+    m_transBar->setTargetLanguage(m_translateConfig.targetLang);
+    m_transBar->setActiveDisplayMode(m_activeTransDisplayMode);
+    m_transBar->installEventFilter(this);
+    m_transBar->hide();
     connect(m_transBar, &SelectionTranslateBar::targetLangChanged, this, [this](const QString& langCode) {
         m_translateConfig.targetLang = langCode;
         if (m_inSelectionTransMode && !m_transOcrLines.isEmpty()) {
@@ -256,6 +376,7 @@ CaptureOverlay::CaptureOverlay(
         }
     });
     connect(m_transBar, &SelectionTranslateBar::toggleOriginalClicked, this, &CaptureOverlay::toggleSelectionTranslationView);
+    connect(m_transBar, &SelectionTranslateBar::switchDisplayModeRequested, this, &CaptureOverlay::triggerTranslateWithMode);
     connect(m_transBar, &SelectionTranslateBar::copyTextClicked, this, [this]() {
         if (!m_translatedText.trimmed().isEmpty()) {
             QApplication::clipboard()->setText(m_translatedText);
@@ -264,92 +385,21 @@ CaptureOverlay::CaptureOverlay(
     });
     connect(m_transBar, &SelectionTranslateBar::copyImageClicked, this, &CaptureOverlay::triggerCopy);
     connect(m_transBar, &SelectionTranslateBar::pinImageClicked, this, &CaptureOverlay::triggerPin);
-    connect(m_transBar, &SelectionTranslateBar::openPopupClicked, this, [this]() {
-        const QPoint anchor = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topRight());
-        if (!m_transSourceText.trimmed().isEmpty()) {
-            emit translateTextRequested(m_transSourceText, anchor);
-            return;
-        }
-        const QImage base = m_transBaseNoCorners.isNull() ? bakeSelection(true) : m_transBaseNoCorners;
-        if (!base.isNull()) {
-            emit translateImageRequested(base, anchor);
-        }
-    });
     connect(m_transBar, &SelectionTranslateBar::closeClicked, this, &CaptureOverlay::exitSelectionTranslateMode);
+    return m_transBar;
+}
 
-    if (m_ocrService) {
-        connect(m_ocrService, &OcrService::ocrFinished, this, [this](quint64 reqId, const OcrQtResult& res) {
-            if (reqId == m_activeTransOcrReq && m_inSelectionTransMode) {
-                m_activeTransOcrReq = 0;
-                if (!res.error.isEmpty()) {
-                    m_transBar->setTranslating(false);
-                    m_transBar->setStatusText(res.error);
-                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-                    return;
-                }
-                if (res.lines.isEmpty()) {
-                    m_transBar->setTranslating(false);
-                    m_transBar->setStatusText(QStringLiteral("选区内未识别到文字，可调整选区或点弹窗对照"));
-                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-                    return;
-                }
-                m_transOcrLines = res.lines;
-                m_transSourceText = res.fullText;
-                runSelectionTranslationForLines();
-                return;
-            }
-
-            if (reqId != m_activeOcrReq) return;
-            if (!m_ocrLayer.acceptResult(reqId, res)) return;
-
-            if (!res.error.isEmpty()) {
-                m_ocrBar->setStatusText(res.error);
-            } else if (res.lines.isEmpty()) {
-                m_ocrBar->setStatusText(QStringLiteral("未检测到可识别的文字"));
-            } else {
-                m_ocrBar->setStatusText(QStringLiteral("已识别 %1 行 · 点击或拖选复制").arg(res.lines.size()));
-            }
-            m_ocrBar->setHasSelection(false);
-            m_ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-            m_ocrBar->show();
-            update();
-        });
+void CaptureOverlay::positionTransBar() {
+    if (!m_transBar) return;
+    const QRect selLog = toLocalLogicalInt(m_selectionPhys);
+    QRect avoidRect;
+    if (m_activeTransDisplayMode == QLatin1String("compare") && !selLog.isEmpty()) {
+        m_comparePanelLog = overlay_translator::computeComparePanelRect(QRectF(selLog), rect(), 12.0, 8.0);
+        avoidRect = m_comparePanelLog.toAlignedRect();
+    } else {
+        m_comparePanelLog = {};
     }
-
-    if (m_translateService) {
-        connect(m_translateService, &TranslateService::translateFinished, this,
-                [this](quint64 reqId, const TranslateResult& res) {
-                    if (reqId != m_activeTransReq || !m_inSelectionTransMode) return;
-                    m_activeTransReq = 0;
-                    m_transBar->setTranslating(false);
-                    if (!res.error.isEmpty()) {
-                        m_transBar->setStatusText(QStringLiteral("翻译失败：%1").arg(res.error));
-                        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-                        return;
-                    }
-                    const QStringList transLines = overlay_translator::unpackTranslatedLines(
-                        res.translatedText, m_transFilteredLines.size());
-                    m_translatedOverlayImg = overlay_translator::renderTranslatedOverlayImage(
-                        m_transBaseNoCorners, m_transFilteredLines, transLines, m_transOcrLines);
-                    m_translatedText = res.translatedText;
-                    m_showingTranslation = !m_translatedOverlayImg.isNull();
-                    m_transBar->setHasTranslation(m_showingTranslation, m_showingTranslation);
-                    m_transBar->setStatusText(QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
-                    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-                    update();
-                });
-    }
-
-    m_toastTimer.setSingleShot(true);
-    connect(&m_toastTimer, &QTimer::timeout, this, [this]() {
-        m_toastText.clear();
-        update();
-    });
-
-    m_cursorLogical = mapFromGlobal(QCursor::pos());
-    if (rect().contains(m_cursorLogical)) {
-        updateHoverHighlight(m_cursorLogical);
-    }
+    m_transBar->positionNear(selLog, rect(), avoidRect);
 }
 
 void CaptureOverlay::syncOriginOffset() {
@@ -700,16 +750,17 @@ Qt::CursorShape CaptureOverlay::cursorForHandle(Handle h) const {
 }
 
 void CaptureOverlay::syncToolbar() {
-    m_toolbar->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
     if (m_state == State::Selected || m_state == State::DrawingAnnotation || m_state == State::MovingAnnotation) {
         if (!m_ocrLayer.isActive() && !m_inSelectionTransMode) {
-            m_toolbar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-            m_toolbar->show();
-            m_toolbar->raise();
-        } else {
+            CaptureToolbar* tb = ensureToolbar();
+            tb->setUndoRedoEnabled(m_annotations.canUndo(), m_annotations.canRedo());
+            tb->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+            tb->show();
+            tb->raise();
+        } else if (m_toolbar) {
             m_toolbar->hide();
         }
-    } else {
+    } else if (m_toolbar) {
         m_toolbar->hide();
     }
 }
@@ -720,7 +771,9 @@ QImage CaptureOverlay::bakeSelection(bool applyCorners) const {
     if (clamped.isEmpty()) return {};
 
     QImage cropped;
-    if (m_inSelectionTransMode && m_showingTranslation && !m_translatedOverlayImg.isNull() &&
+    if (m_inSelectionTransMode &&
+        (m_showingTranslation || m_activeTransDisplayMode == QLatin1String("compare")) &&
+        !m_translatedOverlayImg.isNull() &&
         m_translatedOverlayImg.size() == clamped.size()) {
         cropped = m_translatedOverlayImg.copy().convertToFormat(QImage::Format_ARGB32_Premultiplied);
     } else {
@@ -749,7 +802,7 @@ QImage CaptureOverlay::bakeSelection(bool applyCorners) const {
 }
 
 void CaptureOverlay::triggerCopy() {
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
     const QImage baked = bakeSelection();
@@ -763,7 +816,7 @@ void CaptureOverlay::pinCurrentSelection() {
 }
 
 void CaptureOverlay::triggerPin() {
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
     const QImage baked = bakeSelection();
@@ -776,7 +829,7 @@ void CaptureOverlay::triggerPin() {
 }
 
 void CaptureOverlay::triggerSave() {
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
     const QImage baked = bakeSelection();
@@ -787,51 +840,100 @@ void CaptureOverlay::triggerSave() {
 
 void CaptureOverlay::triggerOcr() {
     if (!m_ocrService || m_selectionPhys.isEmpty()) return;
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
     const QImage baked = bakeSelection(false);
     if (baked.isNull()) return;
 
-    m_toolbar->hide();
+    if (m_toolbar) m_toolbar->hide();
+    OcrActionBar* ocrBar = ensureOcrBar();
     m_activeOcrReq = m_ocrService->recognizeAsync(baked, m_ocrLang);
     m_ocrLayer.beginLoading(m_activeOcrReq, baked.size());
-    m_ocrBar->setStatusText(QStringLiteral("正在离线识别文字..."));
-    m_ocrBar->setHasSelection(false);
-    m_ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-    m_ocrBar->show();
+    ocrBar->setStatusText(QStringLiteral("正在离线识别文字..."));
+    ocrBar->setHasSelection(false);
+    ocrBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    ocrBar->show();
     update();
 }
 
 void CaptureOverlay::triggerTranslate(bool alternateMode) {
-    if (m_selectionPhys.isEmpty()) return;
-    if (m_textEditor->isVisible()) {
-        m_textEditor->finishAndCommit();
-    }
-    const bool useOverlay = (m_translateDisplayMode == QLatin1String("overlay")) != alternateMode;
-    if (useOverlay) {
-        startInSelectionOverlayTranslate(nullptr);
+    if (!alternateMode) {
+        triggerTranslateWithMode(m_translateDisplayMode);
         return;
     }
-    const QImage baked = bakeSelection(true);
-    if (baked.isNull()) return;
-    const QRect localLog = toLocalLogicalInt(m_selectionPhys);
-    emit translateImageRequested(baked, mapToGlobal(localLog.topRight()));
+    const QString cur = m_inSelectionTransMode ? m_activeTransDisplayMode : m_translateDisplayMode;
+    QString next = QStringLiteral("compare");
+    if (cur == QLatin1String("compare")) {
+        next = QStringLiteral("popup");
+    } else if (cur == QLatin1String("popup")) {
+        next = QStringLiteral("overlay");
+    }
+    triggerTranslateWithMode(next);
 }
 
-void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr) {
+void CaptureOverlay::triggerTranslateWithMode(const QString& mode) {
     if (m_selectionPhys.isEmpty()) return;
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
+        m_textEditor->finishAndCommit();
+    }
+    const QString norm = overlay_translator::normalizeTranslateDisplayMode(mode);
+    if (norm == QLatin1String("popup")) {
+        const QPoint anchor = mapToGlobal(toLocalLogicalInt(m_selectionPhys).topRight());
+        if (m_inSelectionTransMode && !m_transSourceText.trimmed().isEmpty()) {
+            emit translateTextRequested(m_transSourceText, anchor);
+            return;
+        }
+        const QImage baked = m_transBaseNoCorners.isNull() ? bakeSelection(true) : m_transBaseNoCorners;
+        if (!baked.isNull()) {
+            emit translateImageRequested(baked, anchor);
+        }
+        return;
+    }
+
+    // Instant zero-request switch between overlay <-> compare when already in translation mode.
+    if (m_inSelectionTransMode) {
+        if (m_activeTransDisplayMode == norm) return;
+        m_activeTransDisplayMode = norm;
+        if (norm == QLatin1String("overlay") && !m_translatedOverlayImg.isNull()) {
+            m_showingTranslation = true;
+        }
+        SelectionTranslateBar* bar = ensureTransBar();
+        bar->setActiveDisplayMode(m_activeTransDisplayMode);
+        const bool ready = !m_translatedOverlayImg.isNull();
+        bar->setHasTranslation(ready, m_showingTranslation);
+        if (ready) {
+            bar->setStatusText(norm == QLatin1String("compare")
+                                   ? QStringLiteral("对照已译 %1 行 · Tab 切覆盖").arg(m_transFilteredLines.size())
+                                   : QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
+        }
+        positionTransBar();
+        bar->show();
+        bar->raise();
+        update();
+        return;
+    }
+
+    startInSelectionOverlayTranslate(nullptr, norm);
+}
+
+void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr, const QString& mode) {
+    if (m_selectionPhys.isEmpty()) return;
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
     }
     if (m_ocrLayer.isActive()) {
         m_activeOcrReq = 0;
         m_ocrLayer.clear();
-        m_ocrBar->hide();
+        if (m_ocrBar) m_ocrBar->hide();
     }
 
     m_inSelectionTransMode = false;
     m_showingTranslation = false;
+    m_activeTransDisplayMode = (mode == QLatin1String("compare"))
+        ? QStringLiteral("compare")
+        : QStringLiteral("overlay");
+    m_comparePanelLog = {};
     m_translatedOverlayImg = {};
     m_transOcrLines.clear();
     m_transFilteredLines.clear();
@@ -844,16 +946,18 @@ void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomp
     if (m_transBaseNoCorners.isNull()) return;
 
     m_inSelectionTransMode = true;
-    m_toolbar->hide();
-    m_transBar->setTargetLanguage(m_translateConfig.targetLang);
-    m_transBar->setHasTranslation(false, false);
+    if (m_toolbar) m_toolbar->hide();
+    SelectionTranslateBar* bar = ensureTransBar();
+    bar->setTargetLanguage(m_translateConfig.targetLang);
+    bar->setActiveDisplayMode(m_activeTransDisplayMode);
+    bar->setHasTranslation(false, false);
 
     if (!m_ocrService || !m_translateService) {
-        m_transBar->setTranslating(false);
-        m_transBar->setStatusText(QStringLiteral("OCR 或翻译服务未就绪"));
-        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-        m_transBar->show();
-        m_transBar->raise();
+        bar->setTranslating(false);
+        bar->setStatusText(QStringLiteral("OCR 或翻译服务未就绪"));
+        positionTransBar();
+        bar->show();
+        bar->raise();
         update();
         return;
     }
@@ -861,25 +965,28 @@ void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomp
     if (precomputedOcr && !precomputedOcr->lines.isEmpty()) {
         m_transOcrLines = precomputedOcr->lines;
         m_transSourceText = precomputedOcr->fullText;
-        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-        m_transBar->show();
-        m_transBar->raise();
+        positionTransBar();
+        bar->show();
+        bar->raise();
         runSelectionTranslationForLines();
         update();
         return;
     }
 
-    m_transBar->setTranslating(true);
-    m_transBar->setStatusText(QStringLiteral("正在识别选区文字..."));
-    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
-    m_transBar->show();
-    m_transBar->raise();
+    bar->setTranslating(true);
+    bar->setStatusText(m_activeTransDisplayMode == QLatin1String("compare")
+                           ? QStringLiteral("正在识别文字并生成对照...")
+                           : QStringLiteral("正在识别选区文字..."));
+    positionTransBar();
+    bar->show();
+    bar->raise();
     m_activeTransOcrReq = m_ocrService->recognizeAsync(m_transBaseNoCorners, m_ocrLang);
     update();
 }
 
 void CaptureOverlay::runSelectionTranslationForLines() {
     if (!m_translateService || m_transOcrLines.isEmpty()) return;
+    SelectionTranslateBar* bar = ensureTransBar();
     bool autoFlipped = false;
     m_transFilteredLines = overlay_translator::filterTranslatableLines(
         m_transOcrLines, m_translateConfig.targetLang);
@@ -888,43 +995,48 @@ void CaptureOverlay::runSelectionTranslationForLines() {
             m_transOcrLines, m_translateConfig.targetLang);
         if (!altLang.isEmpty()) {
             m_translateConfig.targetLang = altLang;
-            m_transBar->setTargetLanguage(altLang);
+            bar->setTargetLanguage(altLang);
             m_transFilteredLines = overlay_translator::filterTranslatableLines(m_transOcrLines, altLang);
             autoFlipped = !m_transFilteredLines.isEmpty();
         }
     }
     if (m_transFilteredLines.isEmpty()) {
-        m_transBar->setTranslating(false);
-        m_transBar->setHasTranslation(false, false);
+        bar->setTranslating(false);
+        bar->setHasTranslation(false, false);
         m_showingTranslation = false;
         m_translatedOverlayImg = {};
-        m_transBar->setStatusText(QStringLiteral("选区内仅含数字或无需翻译的内容"));
-        m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+        bar->setStatusText(QStringLiteral("选区内仅含数字或无需翻译的内容"));
+        positionTransBar();
         update();
         return;
     }
     const bool useMarkers = translator_util::isLlmProvider(m_translateConfig.provider);
     const QString packed = overlay_translator::packOcrLinesForTranslation(m_transFilteredLines, useMarkers);
-    m_transBar->setTranslating(true);
+    bar->setTranslating(true);
     if (autoFlipped) {
         const QString langName = m_translateConfig.targetLang.startsWith(QStringLiteral("en"))
             ? QStringLiteral("英文") : QStringLiteral("中文");
-        m_transBar->setStatusText(QStringLiteral("已自动切换译为%1 (%2 行)...").arg(langName).arg(m_transFilteredLines.size()));
+        bar->setStatusText(QStringLiteral("已自动切换译为%1 (%2 行)...").arg(langName).arg(m_transFilteredLines.size()));
     } else {
-        m_transBar->setStatusText(QStringLiteral("正在翻译 (%1 行)...").arg(m_transFilteredLines.size()));
+        bar->setStatusText(QStringLiteral("正在翻译 (%1 行)...").arg(m_transFilteredLines.size()));
     }
-    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    positionTransBar();
     m_activeTransReq = m_translateService->translateAsync(m_translateConfig, packed);
 }
 
 void CaptureOverlay::toggleSelectionTranslationView() {
     if (!m_inSelectionTransMode || m_translatedOverlayImg.isNull()) return;
+    if (m_activeTransDisplayMode == QLatin1String("compare")) {
+        triggerTranslateWithMode(QStringLiteral("overlay"));
+        return;
+    }
     m_showingTranslation = !m_showingTranslation;
-    m_transBar->setHasTranslation(true, m_showingTranslation);
-    m_transBar->setStatusText(m_showingTranslation
-                                  ? QStringLiteral("显示选区译文 · Tab 切换")
-                                  : QStringLiteral("显示原始选区 · Tab 切换"));
-    m_transBar->positionNear(toLocalLogicalInt(m_selectionPhys), rect());
+    SelectionTranslateBar* bar = ensureTransBar();
+    bar->setHasTranslation(true, m_showingTranslation);
+    bar->setStatusText(m_showingTranslation
+                           ? QStringLiteral("显示选区译文 · Tab 切换")
+                           : QStringLiteral("显示原始选区 · Tab 切换"));
+    positionTransBar();
     update();
 }
 
@@ -933,6 +1045,8 @@ void CaptureOverlay::exitSelectionTranslateMode() {
     m_activeTransReq = 0;
     m_inSelectionTransMode = false;
     m_showingTranslation = false;
+    m_activeTransDisplayMode = QStringLiteral("overlay");
+    m_comparePanelLog = {};
     m_transBaseNoCorners = {};
     m_translatedOverlayImg = {};
     m_transOcrLines.clear();
@@ -984,7 +1098,7 @@ void CaptureOverlay::triggerRecord() {
 void CaptureOverlay::exitOcrMode() {
     m_activeOcrReq = 0;
     m_ocrLayer.clear();
-    m_ocrBar->hide();
+    if (m_ocrBar) m_ocrBar->hide();
     syncToolbar();
     setFocus();
     update();
@@ -1115,7 +1229,11 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     }
 
     if (!highlightLog.isEmpty()) {
-        if (m_state != State::Hovering && m_inSelectionTransMode && m_showingTranslation && !m_translatedOverlayImg.isNull()) {
+        const bool isCompareTrans =
+            (m_state != State::Hovering && m_inSelectionTransMode &&
+             m_activeTransDisplayMode == QLatin1String("compare"));
+        if (!isCompareTrans && m_state != State::Hovering && m_inSelectionTransMode &&
+            m_showingTranslation && !m_translatedOverlayImg.isNull()) {
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             if (rLog > 0.0) {
@@ -1185,7 +1303,77 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
             }
         }
 
-        // Dimension pill above selection
+        // Compare translation floating panel (same layout & aspect ratio, placed above selection by default)
+        const bool isComparePanelShown =
+            (m_state != State::Hovering && m_inSelectionTransMode &&
+             m_activeTransDisplayMode == QLatin1String("compare"));
+        if (isComparePanelShown) {
+            m_comparePanelLog = overlay_translator::computeComparePanelRect(highlightLog, rect(), 12.0, 8.0);
+            if (!m_comparePanelLog.isEmpty()) {
+                const qreal cRad = (m_cornerRadius > 0)
+                    ? std::min<qreal>(m_cornerRadius, std::min(m_comparePanelLog.width(), m_comparePanelLog.height()) * 0.5)
+                    : 6.0;
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing, true);
+                p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                // Soft layered drop shadow for clear visual separation from dimmed backdrop
+                for (int si = 3; si >= 1; --si) {
+                    const qreal spread = si * 2.5;
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(QColor(0, 0, 0, 32 + (4 - si) * 18));
+                    p.drawRoundedRect(
+                        m_comparePanelLog.adjusted(-spread, -spread + 2.0, spread, spread + 2.0),
+                        cRad + spread * 0.5, cRad + spread * 0.5);
+                }
+
+                QPainterPath cmpClip;
+                cmpClip.addRoundedRect(m_comparePanelLog, cRad, cRad);
+                p.save();
+                p.setClipPath(cmpClip);
+                if (!m_translatedOverlayImg.isNull()) {
+                    p.drawImage(m_comparePanelLog, m_translatedOverlayImg);
+                } else {
+                    const QRect cmpInt = m_comparePanelLog.toAlignedRect();
+                    theme::paintMacGlassPanel(
+                        p, m_comparePanelLog, cRad, &m_blurredBackdrop,
+                        mapBackdropSourceRect(cmpInt, &m_blurredBackdrop, imgTargetRect.size()));
+                    QFont cf(theme::uiFontFamily());
+                    cf.setPixelSize(13);
+                    p.setFont(cf);
+                    p.setPen(theme::kTextPrimary);
+                    p.drawText(m_comparePanelLog, Qt::AlignCenter, QStringLiteral("正在生成对照译文..."));
+                }
+                p.restore();
+
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QColor(76, 194, 255, 228), 1.6));
+                p.drawRoundedRect(m_comparePanelLog.adjusted(0.5, 0.5, -0.5, -0.5), cRad, cRad);
+
+                // Compact "对照译文" tag pill on top edge of compare panel
+                const QString tag = QStringLiteral("对照译文");
+                QFont tagFont(theme::uiFontFamily());
+                tagFont.setPixelSize(11);
+                tagFont.setWeight(QFont::DemiBold);
+                p.setFont(tagFont);
+                const QFontMetrics tfm(tagFont);
+                const int tw = tfm.horizontalAdvance(tag) + 14;
+                const int th = 20;
+                const int tx = std::clamp(qRound(m_comparePanelLog.left()) + 6, 4, std::max(4, width() - tw - 4));
+                int ty = qRound(m_comparePanelLog.top()) - th - 5;
+                if (ty < 4) ty = qRound(m_comparePanelLog.top()) + 6;
+                const QRect tagRect(tx, ty, tw, th);
+                theme::paintMacGlassPanel(
+                    p, tagRect, 5.0, &m_blurredBackdrop,
+                    mapBackdropSourceRect(tagRect, &m_blurredBackdrop, imgTargetRect.size()));
+                p.setPen(QColor(220, 240, 255));
+                p.drawText(tagRect, Qt::AlignCenter, tag);
+                p.restore();
+            }
+        } else if (m_inSelectionTransMode) {
+            m_comparePanelLog = {};
+        }
+
+        // Dimension pill above selection (relocate inside bottom-right when compare panel sits right above)
         const QString dimBadge = QStringLiteral("%1 × %2")
             .arg(highlightPhys.width())
             .arg(highlightPhys.height());
@@ -1197,7 +1385,12 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
         const int bh = 24;
         int bx = qRound(highlightLog.left());
         int by = qRound(highlightLog.top()) - bh - 7;
-        if (by < 4) by = qRound(highlightLog.top()) + 7;
+        if (isComparePanelShown && !m_comparePanelLog.isEmpty() && m_comparePanelLog.bottom() <= highlightLog.top() + 2.0) {
+            bx = qRound(highlightLog.right()) - bw - 6;
+            by = qRound(highlightLog.bottom()) - bh - 6;
+        } else if (by < 4) {
+            by = qRound(highlightLog.top()) + 7;
+        }
         bx = std::clamp(bx, 4, std::max(4, width() - bw - 4));
         const QRect badgeRect(bx, by, bw, bh);
         theme::paintMacGlassPanel(
@@ -1328,7 +1521,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     }
 
     if (event->button() == Qt::RightButton) {
-        if (m_textEditor->isVisible()) {
+        if (m_textEditor && m_textEditor->isVisible()) {
             m_textEditor->finishAndCommit();
             return;
         }
@@ -1343,7 +1536,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
         if (m_state != State::Hovering) {
             if (m_activeTool != ToolType::Select) {
                 m_activeTool = ToolType::Select;
-                m_toolbar->setActiveTool(ToolType::Select);
+                if (m_toolbar) m_toolbar->setActiveTool(ToolType::Select);
                 update();
             } else {
                 m_state = State::Hovering;
@@ -1370,13 +1563,16 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
         return;
     }
 
-    if (m_textEditor->isVisible()) {
+    if (m_textEditor && m_textEditor->isVisible()) {
         m_textEditor->finishAndCommit();
         return;
     }
 
     if (m_inSelectionTransMode) {
-        if (!toLocalLogicalInt(m_selectionPhys).contains(event->pos())) {
+        const bool inCompare = (m_activeTransDisplayMode == QLatin1String("compare") &&
+                                !m_comparePanelLog.isEmpty() &&
+                                m_comparePanelLog.contains(event->position()));
+        if (!toLocalLogicalInt(m_selectionPhys).contains(event->pos()) && !inCompare) {
             exitSelectionTranslateMode();
         } else {
             return;
@@ -1413,7 +1609,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
             effStyle.mosaicBlockSize = std::max(4, qRound(m_style.mosaicBlockSize * m_snap.dpr));
 
             if (m_activeTool == ToolType::Text) {
-                m_textEditor->startAt(
+                ensureTextEditor()->startAt(
                     event->pos(),
                     pPhys,
                     m_style.color,
@@ -1445,7 +1641,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
                 ((m_activeTool == ToolType::Mosaic || m_activeTool == ToolType::Blur) && m_strokeMosaic)) {
                 m_draftItem.points.push_back(pPhys);
             }
-            m_toolbar->hide();
+            if (m_toolbar) m_toolbar->hide();
             update();
             return;
         }
@@ -1700,7 +1896,7 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
                 QApplication::clipboard()->setText(copied);
                 showToast(QStringLiteral("已复制识别文字"));
             }
-            m_ocrBar->setHasSelection(!m_ocrLayer.selectedText().isEmpty());
+            if (m_ocrBar) m_ocrBar->setHasSelection(!m_ocrLayer.selectedText().isEmpty());
             update();
         }
         return;
@@ -1819,7 +2015,7 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
     }
 
     if (event->key() == Qt::Key_Escape) {
-        if (m_textEditor->isVisible()) {
+        if (m_textEditor && m_textEditor->isVisible()) {
             m_textEditor->finishAndCommit();
             return;
         }
@@ -1833,7 +2029,7 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
         }
         if (m_activeTool != ToolType::Select) {
             m_activeTool = ToolType::Select;
-            m_toolbar->setActiveTool(ToolType::Select);
+            if (m_toolbar) m_toolbar->setActiveTool(ToolType::Select);
             update();
             return;
         }

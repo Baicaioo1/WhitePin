@@ -2,6 +2,7 @@
 
 #include "translate/translator.h"
 
+#include <QImage>
 #include <QPoint>
 #include <QRect>
 #include <QWidget>
@@ -18,12 +19,15 @@ public:
     TranslatePopup(TranslateService* service, QWidget* parent = nullptr);
 
     void updateConfig(const TranslateConfig& cfg);
+    void setSwitchableSourceImage(const QImage& image, double dpr = 1.0);
     void showPendingOcr(const QPoint& anchorGlobal);
     void showAndTranslate(const QString& sourceText, const TranslateConfig& cfg, const QPoint& anchorGlobal);
     void setOcrError(const QString& errorText);
 
 signals:
     void pinTextRequested(const QString& text);
+    void switchToOverlayRequested(const QImage& sourceImage, double dpr);
+    void switchToCompareRequested(const QImage& sourceImage, double dpr);
     void openSettingsRequested();
 
 protected:
@@ -58,6 +62,10 @@ private:
     QPlainTextEdit* m_sourceEdit = nullptr;
     QPlainTextEdit* m_resultEdit = nullptr;
     QLabel* m_statusLabel = nullptr;
+    QPushButton* m_overlayBtn = nullptr;
+    QPushButton* m_compareBtn = nullptr;
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_pinBtn = nullptr;
+    QImage m_switchSourceImage;
+    double m_switchSourceDpr = 1.0;
 };

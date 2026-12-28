@@ -659,7 +659,7 @@ void PinWindow::paintEvent(QPaintEvent* event) {
         ? m_toastText
         : (m_overlayTranslating ? QStringLiteral("正在覆盖翻译...") : QString());
     if (!bottomBadge.isEmpty() && width() >= 72) {
-        QFont tf(QStringLiteral("Microsoft YaHei UI"));
+        QFont tf(theme::uiFontFamily());
         tf.setPixelSize(11);
         p.setFont(tf);
         const QFontMetrics fm(tf);

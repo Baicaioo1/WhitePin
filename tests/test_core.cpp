@@ -282,7 +282,7 @@ void testWinOcrSmoke() {
     {
         QPainter p(&img);
         p.setPen(Qt::black);
-        QFont f(QStringLiteral("Segoe UI"), 28, QFont::Bold);
+        QFont f(theme::uiFontFamily(), 28, QFont::Bold);
         p.setFont(f);
         p.drawText(img.rect(), Qt::AlignCenter, QStringLiteral("WhitePin OCR 2026"));
     }
@@ -326,7 +326,7 @@ void testScrollStitcher() {
     fullBody.fill(QColor(246, 248, 252));
     {
         QPainter p(&fullBody);
-        QFont f(QStringLiteral("Consolas"), 14, QFont::Bold);
+        QFont f(theme::monoFontFamily(), 14, QFont::Bold);
         p.setFont(f);
         for (int idx = 0; idx * 34 < kBodyH; ++idx) {
             const int y = idx * 34;
@@ -974,7 +974,7 @@ void testRoundedCornersAndUiSmoke() {
 
 void testTranslatorPresetsAndPrompts() {
     const auto presets = translator_util::providerPresets();
-    CHECK(presets.size() == 16);
+    CHECK(presets.size() == 17);
 
     const TranslateProviderPreset* azure = translator_util::findProviderPreset(QStringLiteral("azure_translator"));
     CHECK(azure != nullptr);
@@ -1167,7 +1167,7 @@ void testOverlayTranslator() {
     {
         QPainter p(&base);
         p.setPen(QColor(20, 20, 24));
-        QFont f(QStringLiteral("Microsoft YaHei UI"));
+        QFont f(theme::uiFontFamily());
         f.setPixelSize(30);
         p.setFont(f);
         for (const OcrQtLine& ln : allLines) {
@@ -1776,7 +1776,7 @@ void testOcrSmallDarkAndMultilingual() {
         {
             QPainter p(&smallLight);
             p.setPen(QColor(24, 26, 32));
-            QFont f(QStringLiteral("Segoe UI"));
+            QFont f(theme::uiFontFamily());
             f.setPixelSize(14);
             f.setWeight(QFont::DemiBold);
             p.setFont(f);
@@ -1793,7 +1793,7 @@ void testOcrSmallDarkAndMultilingual() {
         {
             QPainter p(&darkImg);
             p.setPen(QColor(235, 240, 248));
-            QFont f(QStringLiteral("Microsoft YaHei UI"));
+            QFont f(theme::uiFontFamily());
             f.setPixelSize(16);
             p.setFont(f);
             p.drawText(darkImg.rect(), Qt::AlignCenter, QStringLiteral("Capture Tool"));
@@ -2917,6 +2917,185 @@ void testMacCoordsMixedDpi() {
     std::printf("[PASS] testMacCoordsMixedDpi\n");
 }
 
+void testDomesticFreeAndCompareTranslate() {
+    // 1. youdao_free preset, language mapping, HTML entity decoding (no double unescape), and error handling
+    const TranslateProviderPreset* ydPreset = translator_util::findProviderPreset(QStringLiteral("youdao_free"));
+    CHECK(ydPreset != nullptr);
+    CHECK(!ydPreset->needsKey && !ydPreset->needsUrl);
+    CHECK(translator_util::mapYoudaoMobileType(QStringLiteral("Hello"), QStringLiteral("zh-CN")) == QLatin1String("AUTO"));
+    CHECK(translator_util::mapYoudaoMobileType(QStringLiteral("你好"), QStringLiteral("en")) == QLatin1String("ZH_CN2EN"));
+    CHECK(translator_util::mapYoudaoMobileType(QStringLiteral("你好"), QStringLiteral("ja")) == QLatin1String("ZH_CN2JA"));
+    CHECK(translator_util::mapYoudaoMobileType(QStringLiteral("Hello"), QStringLiteral("ja")).isEmpty());
+
+    TranslateConfig ydCfg;
+    ydCfg.provider = QStringLiteral("youdao_free");
+    ydCfg.targetLang = QStringLiteral("zh-CN");
+    const BuiltHttpRequest ydReq = translator_util::buildTranslateRequest(ydCfg, QStringLiteral("A < B & C\nLine 2"));
+    CHECK(ydReq.error.isEmpty());
+    CHECK(ydReq.method == QLatin1String("POST"));
+    CHECK(ydReq.url == QStringLiteral("https://m.youdao.com/translate"));
+    CHECK(ydReq.contentType.contains(QStringLiteral("application/x-www-form-urlencoded")));
+    const QString ydBodyStr = QString::fromUtf8(ydReq.body);
+    CHECK(ydBodyStr.startsWith(QStringLiteral("inputtext=")) && ydBodyStr.contains(QStringLiteral("&type=AUTO")));
+
+    const QByteArray ydHtmlOk =
+        R"(<html><body><ul id="translateResult"><li>A &lt; B &amp; C &gt; &quot;D&quot; &#39;E&#39; &amp;lt;literal&amp;gt;<br/>第二行</li></ul></body></html>)";
+    const TranslateResult ydResOk = translator_util::parseTranslateResponse(ydCfg, 200, ydHtmlOk);
+    CHECK(ydResOk.error.isEmpty());
+    CHECK(ydResOk.translatedText == QStringLiteral("A < B & C > \"D\" 'E' &lt;literal&gt;\n第二行"));
+
+    const TranslateResult ydResEmpty = translator_util::parseTranslateResponse(ydCfg, 200, "<html><body>empty</body></html>");
+    CHECK(!ydResEmpty.error.isEmpty());
+    const TranslateResult ydRes500 = translator_util::parseTranslateResponse(ydCfg, 502, "bad gateway");
+    CHECK(!ydRes500.error.isEmpty() && ydRes500.error.contains(QStringLiteral("502")));
+
+    // 2. Three display modes persistence + invalid fallback + SettingsDialog combo
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString iniPath = QDir(tmp.path()).filePath(QStringLiteral("whitepin.ini"));
+    for (const QString& mode : {QStringLiteral("overlay"), QStringLiteral("compare"), QStringLiteral("popup")}) {
+        AppSettings s = defaultAppSettings();
+        s.translateDisplayMode = mode;
+        saveAppSettings(s, iniPath);
+        CHECK(loadAppSettings(iniPath).translateDisplayMode == mode);
+    }
+    {
+        QSettings raw(iniPath, QSettings::IniFormat);
+        raw.setValue(QStringLiteral("translate/displayMode"), QStringLiteral("invalid_mode"));
+        raw.sync();
+    }
+    CHECK(loadAppSettings(iniPath).translateDisplayMode == QLatin1String("overlay"));
+
+    SettingsDialog dlg(loadAppSettings(iniPath));
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    int displayComboCount = 0;
+    bool hasCompareItem = false;
+    for (QComboBox* cb : dlg.findChildren<QComboBox*>()) {
+        if (cb->findData(QStringLiteral("compare")) >= 0 &&
+            cb->findData(QStringLiteral("overlay")) >= 0 &&
+            cb->findData(QStringLiteral("popup")) >= 0) {
+            displayComboCount = cb->count();
+            hasCompareItem = true;
+            break;
+        }
+    }
+    CHECK(hasCompareItem && displayComboCount == 3);
+
+    // 3. computeComparePanelRect placement rules
+    const QRectF canvas(0, 0, 1200, 800);
+    const QRectF centerSel(300, 350, 260, 140);
+    const QRectF abovePanel = overlay_translator::computeComparePanelRect(centerSel, canvas, 12.0, 8.0);
+    CHECK(std::abs(abovePanel.width() - centerSel.width()) < 0.5);
+    CHECK(std::abs(abovePanel.height() - centerSel.height()) < 0.5);
+    CHECK(abovePanel.bottom() <= centerSel.top() - 11.0);
+    CHECK(canvas.contains(abovePanel));
+
+    const QRectF topSel(300, 10, 260, 140);
+    const QRectF belowPanel = overlay_translator::computeComparePanelRect(topSel, canvas, 12.0, 8.0);
+    CHECK(belowPanel.top() >= topSel.bottom() + 11.0);
+    CHECK(std::abs(belowPanel.height() - topSel.height()) < 0.5);
+
+    const QRectF tallTopSel(100, 10, 260, 760);
+    const QRectF sidePanel = overlay_translator::computeComparePanelRect(tallTopSel, canvas, 12.0, 8.0);
+    CHECK(sidePanel.left() >= tallTopSel.right() + 11.0);
+    CHECK(canvas.contains(sidePanel));
+
+    const QRectF hugeSel(10, 10, 1180, 780);
+    const QRectF scaledPanel = overlay_translator::computeComparePanelRect(hugeSel, canvas, 12.0, 8.0);
+    CHECK(!scaledPanel.isEmpty() && canvas.adjusted(4, 4, -4, -4).contains(scaledPanel));
+
+    // 4. CaptureOverlay lazy creation + compare mode rendering bounds + instant overlay <-> compare toggle
+    CaptureToolbar tb(CaptureToolbar::Mode::Capture);
+    tb.setDefaultTranslateDisplayMode(QStringLiteral("compare"));
+    const QStringList alts = tb.alternateTranslateDisplayModes();
+    CHECK(alts.size() == 2 && alts.contains(QStringLiteral("overlay")) && alts.contains(QStringLiteral("popup")));
+
+    MonitorSnapshot snap;
+    snap.image = QImage(900, 700, QImage::Format_ARGB32_Premultiplied);
+    snap.image.fill(QColor(245, 246, 250));
+    snap.physicalRect = QRect(0, 0, 900, 700);
+    snap.logicalRect = QRect(0, 0, 900, 700);
+    snap.dpr = 1.0;
+    std::vector<DetectedRect> wins;
+    UiaElementCache uiaCache;
+    CaptureOverlay ov(
+        snap, &wins, &uiaCache, nullptr, QStringLiteral("auto"),
+        CaptureOverlay::Intent::Translate, 0, QStringLiteral("compare"), nullptr, ydCfg);
+    CHECK(ov.toolbar() == nullptr && ov.translateBar() == nullptr);
+    ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+    ov.show();
+    QCoreApplication::processEvents();
+
+    const QPointF p1(180.0, 320.0);
+    const QPointF p2(480.0, 480.0);
+    QMouseEvent mPress(QEvent::MouseButtonPress, p1, ov.mapToGlobal(p1.toPoint()),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mMove(QEvent::MouseMove, p2, ov.mapToGlobal(p2.toPoint()),
+                      Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mRel(QEvent::MouseButtonRelease, p2, ov.mapToGlobal(p2.toPoint()),
+                     Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &mPress);
+    QCoreApplication::sendEvent(&ov, &mMove);
+    QCoreApplication::sendEvent(&ov, &mRel);
+    QCoreApplication::processEvents();
+
+    CHECK(ov.hasSelection() && ov.isSelectionTranslateActive());
+    CHECK(ov.activeTranslateDisplayMode() == QLatin1String("compare"));
+    const QRect selRect = QRect(180, 320, 300, 160);
+    const QRectF cmpRect = ov.comparePanelLogicalRect();
+    CHECK(!cmpRect.isEmpty());
+    CHECK(cmpRect.bottom() <= selRect.top() - 10.0);
+    CHECK(std::abs(cmpRect.width() - selRect.width()) < 1.5);
+    CHECK(std::abs(cmpRect.height() - selRect.height()) < 1.5);
+    CHECK(ov.translateBar() != nullptr && ov.translateBar()->isVisible());
+    CHECK(!ov.translateBar()->geometry().intersects(selRect));
+    CHECK(!ov.translateBar()->geometry().intersects(cmpRect.toAlignedRect()));
+
+    // Clicking mode switch button flips compare -> overlay instantaneously without exiting translation mode
+    QPushButton* switchBtn = nullptr;
+    for (QPushButton* b : ov.translateBar()->findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("覆盖翻译")) {
+            switchBtn = b;
+            break;
+        }
+    }
+    CHECK(switchBtn != nullptr);
+    switchBtn->click();
+    QCoreApplication::processEvents();
+    CHECK(ov.isSelectionTranslateActive());
+    CHECK(ov.activeTranslateDisplayMode() == QLatin1String("overlay"));
+
+    // Exiting translation mode instantiates toolbar lazily on return to Selected state
+    QKeyEvent pressEsc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &pressEsc);
+    QCoreApplication::processEvents();
+    CHECK(ov.toolbar() != nullptr && ov.toolbar()->isVisible());
+    ov.close();
+
+    // 5. Render typography collision-safety: adjacent left box expanding rightward must not be overwritten by right box
+    QImage typoBase(520, 140, QImage::Format_ARGB32_Premultiplied);
+    typoBase.fill(QColor(246, 247, 250));
+    QVector<OcrQtLine> adjLines(2);
+    adjLines[0].text = QStringLiteral("Open");
+    adjLines[0].rect = QRectF(20, 30, 80, 32);
+    adjLines[1].text = QStringLiteral("Settings");
+    adjLines[1].rect = QRectF(150, 30, 140, 32);
+    const QStringList adjTrans = {
+        QStringLiteral("打开当前项目首选项面板"),
+        QStringLiteral("系统设置"),
+    };
+    const QImage typoOut = overlay_translator::renderTranslatedOverlayImage(typoBase, adjLines, adjTrans, adjLines);
+    CHECK(typoOut.size() == typoBase.size());
+    CHECK(typoOut.pixelColor(2, 2) == QColor(246, 247, 250));
+
+    // Stacked compare card preserves DPR and stacks translated + divider + original
+    QImage stacked = overlay_translator::renderCompareStackedImage(typoBase, typoOut);
+    CHECK(stacked.width() == typoBase.width());
+    CHECK(stacked.height() == typoBase.height() * 2 + 4);
+
+    std::printf("[PASS] testDomesticFreeAndCompareTranslate\n");
+}
+
 void testEncoderAndUpdaterEdgeCases() {
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
@@ -3004,6 +3183,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("testTranslateFallbackAndTranslateCapture"), testTranslateFallbackAndTranslateCapture},
         {QStringLiteral("testSettingsCorruptedIni"), testSettingsCorruptedIni},
         {QStringLiteral("testMacCoordsMixedDpi"), testMacCoordsMixedDpi},
+        {QStringLiteral("testDomesticFreeAndCompareTranslate"), testDomesticFreeAndCompareTranslate},
         {QStringLiteral("testEncoderAndUpdaterEdgeCases"), testEncoderAndUpdaterEdgeCases},
     };
 

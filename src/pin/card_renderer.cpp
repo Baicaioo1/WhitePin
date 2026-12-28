@@ -26,7 +26,7 @@ QImage renderTextCard(const QString& text) {
     constexpr int kMaxW = 620;
     constexpr int kMaxH = 740;
 
-    QFont font(QStringLiteral("Microsoft YaHei UI"));
+    QFont font(theme::uiFontFamily());
     font.setPixelSize(14);
     const QFontMetrics fm(font);
 
@@ -78,7 +78,7 @@ QImage renderColorCard(const QColor& color, const QString& originalText) {
     p.fillRect(QRect(0, 68, logW, 1), QColor(255, 255, 255, 45));
 
     const int lum = qRound(0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue());
-    QFont badgeFont(QStringLiteral("Consolas"));
+    QFont badgeFont(theme::monoFontFamily());
     badgeFont.setPixelSize(11);
     badgeFont.setBold(true);
     p.setFont(badgeFont);
@@ -86,7 +86,7 @@ QImage renderColorCard(const QColor& color, const QString& originalText) {
     p.drawText(QRect(12, 8, logW - 24, 20), Qt::AlignLeft | Qt::AlignVCenter,
                QStringLiteral("COLOR SWATCH"));
 
-    QFont codeFont(QStringLiteral("Consolas"));
+    QFont codeFont(theme::monoFontFamily());
     codeFont.setPixelSize(13);
     codeFont.setBold(true);
     p.setFont(codeFont);

@@ -71,6 +71,7 @@ signals:
     void copyAllClicked();
     void translateClicked();
     void translateOverlayClicked();
+    void translateCompareClicked();
     void closeClicked();
 
 protected:

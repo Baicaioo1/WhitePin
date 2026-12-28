@@ -439,8 +439,9 @@ SettingsDialog::SettingsDialog(
 
         m_transDisplayCombo = new QComboBox(apiCard);
         configureCombo(m_transDisplayCombo);
-        m_transDisplayCombo->addItem(QStringLiteral("选区直接覆盖翻译（欧陆词典风格 · 原位覆盖）"), QStringLiteral("overlay"));
-        m_transDisplayCombo->addItem(QStringLiteral("独立对照弹窗"), QStringLiteral("popup"));
+        m_transDisplayCombo->addItem(QStringLiteral("原位覆盖翻译（选区直接覆盖译文）"), QStringLiteral("overlay"));
+        m_transDisplayCombo->addItem(QStringLiteral("对照翻译（选区上方同排版译文）"), QStringLiteral("compare"));
+        m_transDisplayCombo->addItem(QStringLiteral("独立对照弹窗（可编辑原文与译文）"), QStringLiteral("popup"));
 
         m_transProviderCombo = new QComboBox(apiCard);
         m_transProviderCombo->setObjectName(QStringLiteral("TransProviderCombo"));
@@ -651,7 +652,7 @@ SettingsDialog::SettingsDialog(
         ebTop->addWidget(ebClearBtn);
         m_transExtraBodyEdit = new QPlainTextEdit(extraBodyWrap);
         m_transExtraBodyEdit->setFixedHeight(92);
-        m_transExtraBodyEdit->setStyleSheet(QStringLiteral("font-family: Consolas, Menlo, \"Courier New\", monospace; font-size: 13px;"));
+        m_transExtraBodyEdit->setStyleSheet(QStringLiteral("font-family: Menlo, Consolas, \"Courier New\", monospace; font-size: 13px;"));
         extraBodyLay->addLayout(ebTop);
         extraBodyLay->addWidget(m_transExtraBodyEdit);
 
@@ -698,7 +699,7 @@ SettingsDialog::SettingsDialog(
 
         m_transExtraHeadersEdit = new QPlainTextEdit(aiCard);
         m_transExtraHeadersEdit->setFixedHeight(60);
-        m_transExtraHeadersEdit->setStyleSheet(QStringLiteral("font-family: Consolas, Menlo, \"Courier New\", monospace; font-size: 13px;"));
+        m_transExtraHeadersEdit->setStyleSheet(QStringLiteral("font-family: Menlo, Consolas, \"Courier New\", monospace; font-size: 13px;"));
 
         aiLay->addWidget(makeSettingRow(QStringLiteral("AI 专家角色"), m_transPromptCombo, aiCard));
         aiLay->addWidget(makeHairline(aiCard));
@@ -1268,7 +1269,7 @@ void SettingsDialog::onProviderChanged(int) {
 void SettingsDialog::updateProviderFieldVisibility() {
     const QString p = m_transProviderCombo->currentData().toString();
     const TranslateProviderPreset* preset = translator_util::findProviderPreset(p);
-    const bool isFreeNoKey = (p == QLatin1String("google_free"));
+    const bool isFreeNoKey = (p == QLatin1String("google_free") || p == QLatin1String("youdao_free"));
     const bool showUrl = preset ? preset->needsUrl : true;
     const bool showModel = preset ? preset->supportsModel : false;
     const bool showAppId = preset ? preset->needsAppId : false;

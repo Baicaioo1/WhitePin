@@ -115,33 +115,161 @@ int fitOverlayFont(
     int availH,
     int maxPx,
     int minPx,
-    bool* needWrapOut) {
-    QFont f(QStringLiteral("Microsoft YaHei UI"));
+    bool* needWrapOut,
+    int* requiredHeightOut = nullptr) {
+    QFont f(theme::uiFontFamily());
+    const int safeW = std::max(12, availW);
     for (int px = maxPx; px >= minPx; --px) {
         f.setPixelSize(px);
         const QFontMetrics fm(f);
-        if (fm.horizontalAdvance(text) <= availW && fm.height() <= availH + 6) {
+        if (fm.horizontalAdvance(text) <= safeW && fm.height() <= availH + 2) {
             if (needWrapOut) *needWrapOut = false;
+            if (requiredHeightOut) *requiredHeightOut = fm.height();
             return px;
         }
     }
+    int minWrappedH = availH;
     for (int px = maxPx; px >= minPx; --px) {
         f.setPixelSize(px);
         const QFontMetrics fm(f);
         const QRect br = fm.boundingRect(
-            QRect(0, 0, std::max(12, availW), 2000),
-            Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+            QRect(0, 0, safeW, 4000),
+            Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere,
             text);
-        if (br.height() <= availH + 8) {
+        if (px == minPx) minWrappedH = br.height();
+        if (br.height() <= availH) {
             if (needWrapOut) *needWrapOut = true;
+            if (requiredHeightOut) *requiredHeightOut = br.height();
             return px;
         }
     }
     if (needWrapOut) *needWrapOut = true;
+    if (requiredHeightOut) *requiredHeightOut = minWrappedH;
     return minPx;
 }
 
 }  // namespace
+
+QString normalizeTranslateDisplayMode(const QString& mode) {
+    const QString m = mode.trimmed().toLower();
+    if (m == QLatin1String("compare")) return QStringLiteral("compare");
+    if (m == QLatin1String("popup")) return QStringLiteral("popup");
+    return QStringLiteral("overlay");
+}
+
+QRectF computeComparePanelRect(
+    const QRectF& selectionRect,
+    const QRectF& canvasBounds,
+    qreal gap,
+    qreal margin) {
+    if (selectionRect.isEmpty() || canvasBounds.isEmpty()) {
+        return {};
+    }
+    const QRectF safe = canvasBounds.adjusted(margin, margin, -margin, -margin);
+    if (safe.isEmpty()) {
+        return selectionRect;
+    }
+
+    const qreal w = selectionRect.width();
+    const qreal h = selectionRect.height();
+    const qreal clampedX = std::clamp(selectionRect.left(), safe.left(), std::max(safe.left(), safe.right() - w));
+    const qreal clampedY = std::clamp(selectionRect.top(), safe.top(), std::max(safe.top(), safe.bottom() - h));
+
+    // 1. Preferred: directly above selection with identical dimensions & layout
+    const qreal aboveY = selectionRect.top() - gap - h;
+    if (aboveY >= safe.top()) {
+        return QRectF(clampedX, aboveY, w, h);
+    }
+    // 2. Fallback: directly below selection
+    const qreal belowY = selectionRect.bottom() + gap;
+    if (belowY + h <= safe.bottom()) {
+        return QRectF(clampedX, belowY, w, h);
+    }
+    // 3. Fallback: right side
+    const qreal rightX = selectionRect.right() + gap;
+    if (rightX + w <= safe.right()) {
+        return QRectF(rightX, clampedY, w, h);
+    }
+    // 4. Fallback: left side
+    const qreal leftX = selectionRect.left() - gap - w;
+    if (leftX >= safe.left()) {
+        return QRectF(leftX, clampedY, w, h);
+    }
+
+    // 5. Scaled fallback preserving exact aspect ratio in the best available region around selection
+    auto fitInSlot = [&](const QRectF& slot, bool anchorBottom, bool anchorRight) -> QRectF {
+        if (slot.width() < 40.0 || slot.height() < 32.0) return {};
+        const qreal scale = std::min({1.0, slot.width() / w, slot.height() / h});
+        const qreal fw = std::max<qreal>(1.0, w * scale);
+        const qreal fh = std::max<qreal>(1.0, h * scale);
+        const qreal fx = anchorRight
+            ? (slot.right() - fw)
+            : std::clamp(selectionRect.left(), slot.left(), std::max(slot.left(), slot.right() - fw));
+        const qreal fy = anchorBottom
+            ? (slot.bottom() - fh)
+            : std::clamp(selectionRect.top(), slot.top(), std::max(slot.top(), slot.bottom() - fh));
+        return QRectF(fx, fy, fw, fh);
+    };
+
+    const QRectF topSlot(safe.left(), safe.top(), safe.width(), std::max<qreal>(0.0, selectionRect.top() - gap - safe.top()));
+    const QRectF botSlot(safe.left(), std::min(safe.bottom(), selectionRect.bottom() + gap), safe.width(), std::max<qreal>(0.0, safe.bottom() - (selectionRect.bottom() + gap)));
+    const QRectF rSlot(std::min(safe.right(), selectionRect.right() + gap), safe.top(), std::max<qreal>(0.0, safe.right() - (selectionRect.right() + gap)), safe.height());
+    const QRectF lSlot(safe.left(), safe.top(), std::max<qreal>(0.0, selectionRect.left() - gap - safe.left()), safe.height());
+
+    const QRectF topFit = fitInSlot(topSlot, true, false);
+    const QRectF botFit = fitInSlot(botSlot, false, false);
+    const QRectF rFit = fitInSlot(rSlot, false, false);
+    const QRectF lFit = fitInSlot(lSlot, false, true);
+
+    auto area = [](const QRectF& r) { return r.isEmpty() ? 0.0 : r.width() * r.height(); };
+    if (!topFit.isEmpty() && topSlot.height() >= 90.0 && topSlot.height() >= botSlot.height() &&
+        area(topFit) >= area(rFit) * 0.85 && area(topFit) >= area(lFit) * 0.85) {
+        return topFit;
+    }
+
+    QRectF best = topFit;
+    qreal bestArea = area(topFit);
+    for (const QRectF& cand : {botFit, rFit, lFit}) {
+        const qreal a = area(cand);
+        if (a > bestArea) {
+            best = cand;
+            bestArea = a;
+        }
+    }
+    if (!best.isEmpty()) {
+        return best;
+    }
+
+    // 6. Full-screen selection fallback: floating card anchored near top safe area
+    const qreal scale = std::min({1.0, (safe.width() - 16.0) / w, (safe.height() * 0.45) / h});
+    const qreal fw = std::max<qreal>(1.0, w * scale);
+    const qreal fh = std::max<qreal>(1.0, h * scale);
+    return QRectF(safe.left() + (safe.width() - fw) * 0.5, safe.top() + 8.0, fw, fh);
+}
+
+QImage renderCompareStackedImage(const QImage& originalImg, const QImage& translatedImg) {
+    if (translatedImg.isNull()) return originalImg;
+    if (originalImg.isNull()) return translatedImg;
+    const qreal dpr = (translatedImg.devicePixelRatio() > 0.0) ? translatedImg.devicePixelRatio() : 1.0;
+    QImage top = translatedImg.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage bottom = originalImg.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    top.setDevicePixelRatio(1.0);
+    bottom.setDevicePixelRatio(1.0);
+    if (bottom.size() != top.size()) {
+        bottom = bottom.scaled(top.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    constexpr int kDividerPx = 4;
+    QImage out(top.width(), top.height() + kDividerPx + bottom.height(), QImage::Format_ARGB32_Premultiplied);
+    out.fill(QColor(22, 24, 30));
+    out.setDevicePixelRatio(1.0);
+    QPainter p(&out);
+    p.drawImage(0, 0, top);
+    p.fillRect(0, top.height(), out.width(), kDividerPx, QColor(76, 194, 255, 220));
+    p.drawImage(0, top.height() + kDividerPx, bottom);
+    p.end();
+    out.setDevicePixelRatio(dpr);
+    return out;
+}
 
 bool shouldTranslateLine(const QString& text, const QString& targetLang) {
     const QString t = text.trimmed();
@@ -343,15 +471,33 @@ QImage renderTranslatedOverlayImage(
     const QVector<OcrQtLine>& context = allContextLines.isEmpty() ? lines : allContextLines;
     const int n = std::min(lines.size(), translatedLines.size());
 
-    for (int i = 0; i < n; ++i) {
-        const QString txt = translatedLines[i].trimmed();
-        const QRectF rawR = lines[i].rect;
+    // Sort in reading order (same horizontal band sorted left-to-right, bands top-to-bottom)
+    QVector<int> order;
+    order.reserve(n);
+    for (int i = 0; i < n; ++i) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        const QRectF& ra = lines[a].rect;
+        const QRectF& rb = lines[b].rect;
+        const qreal minH = std::max<qreal>(1.0, std::min(ra.height(), rb.height()));
+        if (std::abs(ra.center().y() - rb.center().y()) <= minH * 0.45) {
+            return ra.left() < rb.left();
+        }
+        return ra.top() < rb.top();
+    });
+
+    QVector<QRectF> placedBoxes;
+    placedBoxes.reserve(n);
+
+    for (int idx : order) {
+        const QString txt = translatedLines[idx].trimmed();
+        const QRectF rawR = lines[idx].rect;
         if (rawR.width() < 6.0 || rawR.height() < 6.0 ||
-            !isMeaningfullyTranslated(lines[i].text, txt)) {
+            !isMeaningfullyTranslated(lines[idx].text, txt)) {
             continue;
         }
 
-        // Compute collision-safe bounds against neighboring OCR lines
+        // Compute collision-safe bounds against neighboring OCR lines and previously placed boxes
+        qreal minAllowedLeft = 1.0;
         qreal maxAllowedRight = imgRect.right() - 2.0;
         qreal minAllowedTop = 1.0;
         qreal maxAllowedBottom = imgRect.bottom() - 1.0;
@@ -376,6 +522,21 @@ QImage renderTranslatedOverlayImage(
                 }
             }
         }
+        for (const QRectF& placed : placedBoxes) {
+            const qreal vOverlap = std::min(rawR.bottom(), placed.bottom()) - std::max(rawR.top(), placed.top());
+            if (vOverlap > std::min(rawR.height(), placed.height()) * 0.20) {
+                if (placed.center().x() < rawR.center().x() && placed.right() + 3.0 > minAllowedLeft) {
+                    minAllowedLeft = std::min(rawR.left(), placed.right() + 3.0);
+                } else if (placed.left() > rawR.left() + 4.0) {
+                    maxAllowedRight = std::min(maxAllowedRight, placed.left() - 3.0);
+                }
+            }
+            const qreal hOverlap = std::min(rawR.right(), placed.right()) - std::max(rawR.left(), placed.left());
+            if (hOverlap > std::min(rawR.width(), placed.width()) * 0.20 &&
+                placed.bottom() <= rawR.top() + 6.0) {
+                minAllowedTop = std::max(minAllowedTop, placed.bottom() + 2.0);
+            }
+        }
 
         const QColor bgRgb = samplePerimeterBackground(rawBase, rawR.toAlignedRect());
         const int inkH = measureForegroundInkHeight(rawBase, rawR.toAlignedRect(), bgRgb);
@@ -391,10 +552,11 @@ QImage renderTranslatedOverlayImage(
 
         const qreal padX = std::clamp(std::ceil(rawR.height() * 0.14), 3.0, 8.0);
         const qreal padY = std::clamp(std::ceil(rawR.height() * 0.08), 2.0, 5.0);
+        const qreal leftX = std::max(minAllowedLeft, rawR.left() - padX);
         QRectF box(
-            std::max(1.0, rawR.left() - padX),
+            leftX,
             std::max(minAllowedTop, rawR.top() - padY),
-            rawR.width() + padX * 2.0,
+            std::max<qreal>(0.0, (rawR.right() + padX) - leftX),
             rawR.height() + padY * 2.0);
         if (box.bottom() > maxAllowedBottom) {
             box.setBottom(maxAllowedBottom);
@@ -403,7 +565,7 @@ QImage renderTranslatedOverlayImage(
             box.setRight(maxAllowedRight);
         }
 
-        QFont probeFont(QStringLiteral("Microsoft YaHei UI"));
+        QFont probeFont(theme::uiFontFamily());
         probeFont.setPixelSize(targetPx);
         const int textAdv = QFontMetrics(probeFont).horizontalAdvance(txt);
         const qreal softMaxRight = std::min(
@@ -419,28 +581,40 @@ QImage renderTranslatedOverlayImage(
         QColor fillCol = bgRgb;
         fillCol.setAlpha(255);
         const QColor borderCol = (lum > 142) ? QColor(0, 0, 0, 18) : QColor(255, 255, 255, 24);
-        const QColor fgCol = (lum > 142) ? QColor(20, 22, 29) : QColor(246, 248, 252);
+        const QColor fgCol = (lum >= 122 && lum <= 148)
+            ? ((lum > 134) ? QColor(16, 18, 24) : QColor(248, 250, 255))
+            : ((lum > 142) ? QColor(20, 22, 29) : QColor(246, 248, 252));
 
-        const QRect textBox = box.adjusted(padX, 1.0, -padX, -1.0).toAlignedRect();
+        QRect textBox = box.adjusted(padX, 1.0, -padX, -1.0).toAlignedRect();
         if (textBox.width() < 4 || textBox.height() < 4) continue;
 
         bool needWrap = false;
-        const int px = fitOverlayFont(txt, textBox.width(), textBox.height(), targetPx, minPx, &needWrap);
+        int reqH = 0;
+        int px = fitOverlayFont(txt, textBox.width(), textBox.height(), targetPx, minPx, &needWrap, &reqH);
+        if (needWrap && reqH > textBox.height() && maxAllowedBottom > box.bottom() + 2.0) {
+            box.setBottom(std::min(maxAllowedBottom, box.top() + reqH + padY * 2.0));
+            box = box.intersected(imgRect);
+            textBox = box.adjusted(padX, 1.0, -padX, -1.0).toAlignedRect();
+            px = fitOverlayFont(txt, textBox.width(), textBox.height(), targetPx, minPx, &needWrap, &reqH);
+        }
 
         const qreal rad = std::clamp(box.height() * 0.16, 2.0, 5.0);
         p.setPen(QPen(borderCol, 1.0));
         p.setBrush(fillCol);
         p.drawRoundedRect(box, rad, rad);
 
-        QFont f(QStringLiteral("Microsoft YaHei UI"));
+        QFont f(theme::uiFontFamily());
         f.setPixelSize(px);
         p.setFont(f);
         p.setPen(fgCol);
-        int flags = Qt::AlignLeft | Qt::AlignVCenter;
         if (needWrap) {
-            flags |= Qt::TextWordWrap;
+            const int flags = Qt::AlignLeft | Qt::TextWordWrap | Qt::TextWrapAnywhere |
+                              ((reqH <= textBox.height()) ? Qt::AlignVCenter : Qt::AlignTop);
+            p.drawText(textBox, flags, txt);
+        } else {
+            p.drawText(textBox, Qt::AlignLeft | Qt::AlignVCenter, txt);
         }
-        p.drawText(textBox, flags, txt);
+        placedBoxes.push_back(box);
     }
 
     p.end();
@@ -513,8 +687,20 @@ SelectionTranslateBar::SelectionTranslateBar(QWidget* parent) : QWidget(parent) 
     connect(m_pinBtn, &QPushButton::clicked, this, &SelectionTranslateBar::pinImageClicked);
     lay->addWidget(m_pinBtn);
 
+    m_switchVisualModeBtn = makeBtn(QStringLiteral("对照翻译"), false);
+    connect(m_switchVisualModeBtn, &QPushButton::clicked, this, [this]() {
+        const QString next = (m_activeDisplayMode == QLatin1String("compare"))
+            ? QStringLiteral("overlay")
+            : QStringLiteral("compare");
+        emit switchDisplayModeRequested(next);
+    });
+    lay->addWidget(m_switchVisualModeBtn);
+
     m_popupBtn = makeBtn(QStringLiteral("弹窗对照"), false);
-    connect(m_popupBtn, &QPushButton::clicked, this, &SelectionTranslateBar::openPopupClicked);
+    connect(m_popupBtn, &QPushButton::clicked, this, [this]() {
+        emit switchDisplayModeRequested(QStringLiteral("popup"));
+        emit openPopupClicked();
+    });
     lay->addWidget(m_popupBtn);
 
     auto* closeBtn = makeBtn(QStringLiteral("退出"), false);
@@ -534,6 +720,26 @@ void SelectionTranslateBar::setTargetLanguage(const QString& langCode) {
 
 QString SelectionTranslateBar::targetLanguage() const {
     return m_langCombo->currentData().toString();
+}
+
+void SelectionTranslateBar::setActiveDisplayMode(const QString& mode) {
+    m_activeDisplayMode = (mode == QLatin1String("compare"))
+        ? QStringLiteral("compare")
+        : QStringLiteral("overlay");
+    const bool isCompare = (m_activeDisplayMode == QLatin1String("compare"));
+    if (m_toggleBtn) {
+        m_toggleBtn->setVisible(!isCompare);
+    }
+    if (m_switchVisualModeBtn) {
+        m_switchVisualModeBtn->setText(isCompare ? QStringLiteral("覆盖翻译") : QStringLiteral("对照翻译"));
+        m_switchVisualModeBtn->setToolTip(isCompare
+                                              ? QStringLiteral("切换为原位覆盖翻译")
+                                              : QStringLiteral("切换为上方同排版对照翻译"));
+    }
+    if (m_copyImgBtn) {
+        m_copyImgBtn->setText(QStringLiteral("复制译图"));
+    }
+    adjustSize();
 }
 
 void SelectionTranslateBar::setStatusText(const QString& text) {
@@ -567,20 +773,49 @@ void SelectionTranslateBar::moveEvent(QMoveEvent* event) {
     update();
 }
 
-void SelectionTranslateBar::positionNear(const QRect& targetRect, const QRect& boundsRect) {
+void SelectionTranslateBar::positionNear(const QRect& targetRect, const QRect& boundsRect, const QRect& avoidRect) {
     adjustSize();
     const QSize sz = sizeHint();
+    const QRect combined = (!avoidRect.isEmpty()) ? targetRect.united(avoidRect) : targetRect;
     int x = targetRect.center().x() - sz.width() / 2;
     x = std::clamp(x, boundsRect.left() + 8, std::max(boundsRect.left() + 8, boundsRect.right() - sz.width() - 8));
 
-    // Strictly outside the selection rect: prefer directly below, then above; only anchor bottom margin if fullscreen.
+    auto fitsClear = [&](int cx, int cy) {
+        const QRect cand(cx, cy, sz.width(), sz.height());
+        if (cand.left() < boundsRect.left() + 4 || cand.right() > boundsRect.right() - 4 ||
+            cand.top() < boundsRect.top() + 4 || cand.bottom() > boundsRect.bottom() - 4) {
+            return false;
+        }
+        return !cand.intersects(targetRect) && (avoidRect.isEmpty() || !cand.intersects(avoidRect));
+    };
+
     int y = targetRect.bottom() + 10;
-    if (y + sz.height() > boundsRect.bottom() - 8) {
-        const int aboveY = targetRect.top() - sz.height() - 10;
-        if (aboveY >= boundsRect.top() + 8) {
-            y = aboveY;
+    if (!fitsClear(x, y)) {
+        const int belowCombined = combined.bottom() + 10;
+        const int aboveCombined = combined.top() - sz.height() - 10;
+        const int aboveTarget = targetRect.top() - sz.height() - 10;
+        if (fitsClear(x, belowCombined)) {
+            y = belowCombined;
+        } else if (fitsClear(x, aboveCombined)) {
+            y = aboveCombined;
+        } else if (fitsClear(x, aboveTarget)) {
+            y = aboveTarget;
         } else {
-            y = std::max(boundsRect.top() + 8, boundsRect.bottom() - sz.height() - 10);
+            const int rightX = combined.right() + 10;
+            const int leftX = combined.left() - sz.width() - 10;
+            const int midY = std::clamp(
+                targetRect.center().y() - sz.height() / 2,
+                boundsRect.top() + 8,
+                std::max(boundsRect.top() + 8, boundsRect.bottom() - sz.height() - 8));
+            if (fitsClear(rightX, midY)) {
+                x = rightX;
+                y = midY;
+            } else if (fitsClear(leftX, midY)) {
+                x = leftX;
+                y = midY;
+            } else {
+                y = std::max(boundsRect.top() + 8, boundsRect.bottom() - sz.height() - 10);
+            }
         }
     }
     setGeometry(x, y, sz.width(), sz.height());

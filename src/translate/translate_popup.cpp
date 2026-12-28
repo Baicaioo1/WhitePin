@@ -137,10 +137,30 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
     };
 
     auto* reBtn = makeBtn(QStringLiteral("翻译"), false);
+    m_overlayBtn = makeBtn(QStringLiteral("覆盖译图"), false);
+    m_compareBtn = makeBtn(QStringLiteral("对照译图"), false);
+    m_overlayBtn->setVisible(false);
+    m_compareBtn->setVisible(false);
     m_copyBtn = makeBtn(QStringLiteral("复制译文"), true);
     m_pinBtn = makeBtn(QStringLiteral("贴图译文"), false);
 
     connect(reBtn, &QPushButton::clicked, this, &TranslatePopup::triggerTranslate);
+    connect(m_overlayBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_switchSourceImage.isNull()) {
+            const QImage img = m_switchSourceImage;
+            const double dpr = m_switchSourceDpr;
+            hide();
+            emit switchToOverlayRequested(img, dpr);
+        }
+    });
+    connect(m_compareBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_switchSourceImage.isNull()) {
+            const QImage img = m_switchSourceImage;
+            const double dpr = m_switchSourceDpr;
+            hide();
+            emit switchToCompareRequested(img, dpr);
+        }
+    });
     connect(m_copyBtn, &QPushButton::clicked, this, [this]() {
         const QString out = m_resultEdit->toPlainText().trimmed();
         if (!out.isEmpty()) {
@@ -157,6 +177,8 @@ TranslatePopup::TranslatePopup(TranslateService* service, QWidget* parent)
     });
 
     footer->addWidget(reBtn);
+    footer->addWidget(m_overlayBtn);
+    footer->addWidget(m_compareBtn);
     footer->addStretch(1);
     footer->addWidget(m_pinBtn);
     footer->addWidget(m_copyBtn);
@@ -333,6 +355,14 @@ void TranslatePopup::updateConfig(const TranslateConfig& cfg) {
         QSignalBlocker blocker(m_langCombo);
         m_langCombo->setCurrentIndex(idx);
     }
+}
+
+void TranslatePopup::setSwitchableSourceImage(const QImage& image, double dpr) {
+    m_switchSourceImage = image;
+    m_switchSourceDpr = (dpr > 0.0) ? dpr : 1.0;
+    const bool hasImg = !m_switchSourceImage.isNull();
+    if (m_overlayBtn) m_overlayBtn->setVisible(hasImg);
+    if (m_compareBtn) m_compareBtn->setVisible(hasImg);
 }
 
 void TranslatePopup::positionNear(const QPoint& anchorGlobal) {

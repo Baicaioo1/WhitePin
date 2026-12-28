@@ -110,6 +110,18 @@ QString mapMyMemoryTarget(const QString& code) {
     return code;
 }
 
+bool containsCjkCharacters(const QString& text) {
+    for (const QChar ch : text) {
+        const ushort u = ch.unicode();
+        if ((u >= 0x4E00 && u <= 0x9FFF) ||
+            (u >= 0x3400 && u <= 0x4DBF) ||
+            (u >= 0xF900 && u <= 0xFAFF)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void appendSplitLongLine(QStringList& out, const QString& line, int maxUtf8Bytes) {
     QString current;
     int currentBytes = 0;
@@ -275,7 +287,13 @@ QVector<TranslateProviderPreset> providerPresets() {
          QStringLiteral("https://translate.googleapis.com/translate_a/single"),
          {},
          false, false, false, false, false, false,
-         QStringLiteral("免密钥直接调用 Google GTX 翻译；自动继承系统代理，遇到共享代理 IP 触发 HTTP 429 限流时自动降级到 MyMemory 公开 JSON 接口。")},
+         QStringLiteral("免密钥直接调用 Google GTX 翻译；自动继承系统代理，遇到共享代理 IP 触发 HTTP 429 限流时自动降级到有道国内直连或 MyMemory 公开 JSON 接口。")},
+        {QStringLiteral("youdao_free"),
+         QStringLiteral("有道翻译（国内免费直连 · 免密钥）"),
+         QStringLiteral("https://m.youdao.com/translate"),
+         {},
+         false, false, false, false, false, false,
+         QStringLiteral("国内免代理直连有道移动翻译（无需 API Key，响应快）；支持英/日/韩/法/俄/西/德与中文互译，非中文语种间互译或临时异常时自动降级至 MyMemory 公开 JSON 接口。")},
         {QStringLiteral("azure_translator"),
          QStringLiteral("微软 Azure 翻译（官方 API · 含免费额度）"),
          QStringLiteral("https://api.cognitive.microsofttranslator.com/translate"),
@@ -538,6 +556,65 @@ QString extractJsonPath(const QJsonValue& root, const QString& dotPath) {
     return valueToString(cur);
 }
 
+QString mapYoudaoMobileType(const QString& text, const QString& targetLang) {
+    const QString tgt = targetLang.trimmed().toLower();
+    if (tgt.startsWith(QLatin1String("zh"))) {
+        return QStringLiteral("AUTO");
+    }
+    const bool hasCjk = containsCjkCharacters(text);
+    if (tgt == QLatin1String("en")) {
+        return hasCjk ? QStringLiteral("ZH_CN2EN") : QStringLiteral("AUTO");
+    }
+    if (!hasCjk) {
+        return {};
+    }
+    if (tgt == QLatin1String("ja")) return QStringLiteral("ZH_CN2JA");
+    if (tgt == QLatin1String("ko")) return QStringLiteral("ZH_CN2KR");
+    if (tgt == QLatin1String("fr")) return QStringLiteral("ZH_CN2FR");
+    if (tgt == QLatin1String("ru")) return QStringLiteral("ZH_CN2RU");
+    if (tgt == QLatin1String("es")) return QStringLiteral("ZH_CN2SP");
+    return {};
+}
+
+QString decodeHtmlEntities(const QString& htmlText) {
+    QString s = htmlText;
+    static const QRegularExpression kBrRe(QStringLiteral(R"(<br\s*/?>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kTagRe(QStringLiteral(R"(<[^>]+>)"));
+    s.replace(kBrRe, QStringLiteral("\n"));
+    s.remove(kTagRe);
+    s.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    s.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    s.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    s.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
+    s.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+    s.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    static const QRegularExpression kDecRe(QStringLiteral(R"(&#(\d+);)"));
+    QRegularExpressionMatchIterator decIt = kDecRe.globalMatch(s);
+    QVector<QRegularExpressionMatch> decMatches;
+    while (decIt.hasNext()) decMatches.push_back(decIt.next());
+    for (int i = decMatches.size() - 1; i >= 0; --i) {
+        bool ok = false;
+        const char32_t cp = static_cast<char32_t>(decMatches[i].captured(1).toUInt(&ok, 10));
+        if (ok && cp > 0 && cp <= 0x10FFFF) {
+            s.replace(decMatches[i].capturedStart(), decMatches[i].capturedLength(), QString::fromUcs4(&cp, 1));
+        }
+    }
+    static const QRegularExpression kHexRe(QStringLiteral(R"(&#x([0-9a-fA-F]+);)"), QRegularExpression::CaseInsensitiveOption);
+    QRegularExpressionMatchIterator hexIt = kHexRe.globalMatch(s);
+    QVector<QRegularExpressionMatch> hexMatches;
+    while (hexIt.hasNext()) hexMatches.push_back(hexIt.next());
+    for (int i = hexMatches.size() - 1; i >= 0; --i) {
+        bool ok = false;
+        const char32_t cp = static_cast<char32_t>(hexMatches[i].captured(1).toUInt(&ok, 16));
+        if (ok && cp > 0 && cp <= 0x10FFFF) {
+            s.replace(hexMatches[i].capturedStart(), hexMatches[i].capturedLength(), QString::fromUcs4(&cp, 1));
+        }
+    }
+    // Decode &amp; last so sequences like &amp;lt; never double-unescape.
+    s.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    return s;
+}
+
 BuiltHttpRequest buildTranslateRequest(
     const TranslateConfig& cfg,
     const QString& text,
@@ -584,6 +661,23 @@ BuiltHttpRequest buildTranslateRequest(
             req.contentType = QStringLiteral("application/x-www-form-urlencoded; charset=utf-8");
             req.body = (QStringLiteral("q=") + encoded).toUtf8();
         }
+        return req;
+    }
+
+    if (cfg.provider == QLatin1String("youdao_free")) {
+        if (!url.startsWith(QStringLiteral("http"), Qt::CaseInsensitive)) {
+            url = QStringLiteral("https://m.youdao.com/translate");
+        }
+        const QString ydType = mapYoudaoMobileType(text, target);
+        const QString effType = ydType.isEmpty() ? QStringLiteral("AUTO") : ydType;
+        req.method = QStringLiteral("POST");
+        req.url = url;
+        req.contentType = QStringLiteral("application/x-www-form-urlencoded; charset=utf-8");
+        req.headers.push_back({QStringLiteral("User-Agent"), QStringLiteral("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")});
+        req.headers.push_back({QStringLiteral("Referer"), QStringLiteral("https://m.youdao.com/translate")});
+        req.body = (QStringLiteral("inputtext=") +
+                    QString::fromLatin1(QUrl::toPercentEncoding(text)) +
+                    QStringLiteral("&type=") + effType).toUtf8();
         return req;
     }
 
@@ -1032,6 +1126,38 @@ TranslateResult parseTranslateResponse(
     TranslateResult res;
     res.httpStatus = httpStatus;
 
+    if (cfg.provider == QLatin1String("youdao_free")) {
+        if (httpStatus < 200 || httpStatus >= 300) {
+            res.error = QStringLiteral("HTTP %1 · 有道翻译请求失败").arg(httpStatus);
+            return res;
+        }
+        const QString html = QString::fromUtf8(rawBody);
+        static const QRegularExpression kUlRe(
+            QStringLiteral(R"(<ul[^>]*id\s*=\s*["']translateResult["'][^>]*>(.*?)</ul>)"),
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+        const QRegularExpressionMatch ulMatch = kUlRe.match(html);
+        if (ulMatch.hasMatch()) {
+            static const QRegularExpression kLiRe(
+                QStringLiteral(R"(<li[^>]*>(.*?)</li>)"),
+                QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+            QRegularExpressionMatchIterator it = kLiRe.globalMatch(ulMatch.captured(1));
+            QStringList items;
+            while (it.hasNext()) {
+                const QString decoded = decodeHtmlEntities(it.next().captured(1)).trimmed();
+                if (!decoded.isEmpty()) {
+                    items.push_back(decoded);
+                }
+            }
+            const QString combined = items.join(QLatin1Char('\n')).trimmed();
+            if (!combined.isEmpty()) {
+                res.translatedText = combined;
+                return res;
+            }
+        }
+        res.error = QStringLiteral("有道免费翻译未返回有效译文（HTTP %1）").arg(httpStatus);
+        return res;
+    }
+
     QJsonParseError jerr{};
     const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &jerr);
     if (jerr.error != QJsonParseError::NoError || doc.isNull()) {
@@ -1291,52 +1417,92 @@ struct TranslateService::Impl {
             lastReqTime = std::chrono::steady_clock::now();
 
             TranslateResult out;
-            BuiltHttpRequest built = translator_util::buildTranslateRequest(
-                job.cfg, job.text, job.targetOverride);
-            if (!built.error.isEmpty()) {
-                out.error = built.error;
-            } else {
-                const win_http::HttpResponse http = dispatchHttp(built, job.cfg.timeoutSec);
-                const QString transportErr = QString::fromUtf8(http.error.c_str());
-                if (!http.error.empty()) {
-                    out.error = transportErr;
-                } else {
-                    out = translator_util::parseTranslateResponse(
-                        job.cfg,
-                        http.statusCode,
-                        QByteArray(http.body.data(), static_cast<int>(http.body.size())));
+            const QString target = job.targetOverride.isEmpty() ? job.cfg.targetLang : job.targetOverride;
+            auto tryMyMemoryFallback = [&]() -> bool {
+                const QVector<BuiltHttpRequest> chunks =
+                    translator_util::buildMyMemoryFallbackRequests(job.text, target);
+                if (chunks.isEmpty() || chunks.size() > 8) {
+                    return false;
                 }
+                QStringList translatedParts;
+                translatedParts.reserve(chunks.size());
+                for (const BuiltHttpRequest& chunkReq : chunks) {
+                    if (stop.load()) return false;
+                    const win_http::HttpResponse fbHttp = dispatchHttp(chunkReq, job.cfg.timeoutSec);
+                    if (!fbHttp.error.empty()) {
+                        return false;
+                    }
+                    const TranslateResult fbRes = translator_util::parseMyMemoryResponse(
+                        fbHttp.statusCode,
+                        QByteArray(fbHttp.body.data(), static_cast<int>(fbHttp.body.size())));
+                    if (!fbRes.error.isEmpty()) {
+                        return false;
+                    }
+                    translatedParts.push_back(fbRes.translatedText);
+                }
+                if (!translatedParts.isEmpty()) {
+                    out.translatedText = translatedParts.join(QLatin1Char('\n'));
+                    out.error.clear();
+                    out.httpStatus = 200;
+                    return true;
+                }
+                return false;
+            };
+            auto tryYoudaoFallback = [&]() -> bool {
+                if (stop.load() || translator_util::mapYoudaoMobileType(job.text, target).isEmpty()) {
+                    return false;
+                }
+                TranslateConfig ydCfg = job.cfg;
+                ydCfg.provider = QStringLiteral("youdao_free");
+                ydCfg.apiUrl = QStringLiteral("https://m.youdao.com/translate");
+                const BuiltHttpRequest ydBuilt = translator_util::buildTranslateRequest(ydCfg, job.text, target);
+                if (!ydBuilt.error.isEmpty()) return false;
+                const win_http::HttpResponse ydHttp = dispatchHttp(ydBuilt, job.cfg.timeoutSec);
+                if (!ydHttp.error.empty()) return false;
+                const TranslateResult ydRes = translator_util::parseTranslateResponse(
+                    ydCfg,
+                    ydHttp.statusCode,
+                    QByteArray(ydHttp.body.data(), static_cast<int>(ydHttp.body.size())));
+                if (ydRes.error.isEmpty() && !ydRes.translatedText.trimmed().isEmpty()) {
+                    out = ydRes;
+                    return true;
+                }
+                return false;
+            };
 
-                if (translator_util::shouldFallbackGoogleFreeToMyMemory(
-                        job.cfg, built, http.statusCode, transportErr, out)) {
-                    const QString target = job.targetOverride.isEmpty() ? job.cfg.targetLang : job.targetOverride;
-                    const QVector<BuiltHttpRequest> chunks =
-                        translator_util::buildMyMemoryFallbackRequests(job.text, target);
-                    if (!chunks.isEmpty() && chunks.size() <= 8) {
-                        QStringList translatedParts;
-                        translatedParts.reserve(chunks.size());
-                        bool allOk = true;
-                        for (const BuiltHttpRequest& chunkReq : chunks) {
-                            const win_http::HttpResponse fbHttp = dispatchHttp(chunkReq, job.cfg.timeoutSec);
-                            if (!fbHttp.error.empty()) {
-                                allOk = false;
-                                break;
-                            }
-                            const TranslateResult fbRes = translator_util::parseMyMemoryResponse(
-                                fbHttp.statusCode,
-                                QByteArray(fbHttp.body.data(), static_cast<int>(fbHttp.body.size())));
-                            if (!fbRes.error.isEmpty()) {
-                                allOk = false;
-                                break;
-                            }
-                            translatedParts.push_back(fbRes.translatedText);
-                        }
-                        if (allOk && !translatedParts.isEmpty()) {
-                            out.translatedText = translatedParts.join(QLatin1Char('\n'));
-                            out.error.clear();
-                            out.httpStatus = 200;
-                        } else if (!out.error.isEmpty()) {
+            const bool youdaoUnsupportedPair =
+                (job.cfg.provider == QLatin1String("youdao_free")) &&
+                translator_util::mapYoudaoMobileType(job.text, target).isEmpty();
+            if (youdaoUnsupportedPair) {
+                if (!tryMyMemoryFallback()) {
+                    out.error = QStringLiteral("有道免费翻译暂不支持当前语种方向，且备用免密钥接口暂不可用");
+                }
+            } else {
+                BuiltHttpRequest built = translator_util::buildTranslateRequest(
+                    job.cfg, job.text, job.targetOverride);
+                if (!built.error.isEmpty()) {
+                    out.error = built.error;
+                } else {
+                    const win_http::HttpResponse http = dispatchHttp(built, job.cfg.timeoutSec);
+                    const QString transportErr = QString::fromUtf8(http.error.c_str());
+                    if (!http.error.empty()) {
+                        out.error = transportErr;
+                    } else {
+                        out = translator_util::parseTranslateResponse(
+                            job.cfg,
+                            http.statusCode,
+                            QByteArray(http.body.data(), static_cast<int>(http.body.size())));
+                    }
+
+                    if (!stop.load() && job.cfg.provider == QLatin1String("youdao_free") && !out.error.isEmpty()) {
+                        if (!tryMyMemoryFallback()) {
                             out.error += QStringLiteral("（已尝试自动切换备用免密钥通道，同样暂不可用）");
+                        }
+                    } else if (!stop.load() &&
+                               translator_util::shouldFallbackGoogleFreeToMyMemory(
+                                   job.cfg, built, http.statusCode, transportErr, out)) {
+                        if (!tryYoudaoFallback() && !tryMyMemoryFallback() && !out.error.isEmpty()) {
+                            out.error += QStringLiteral("（已尝试自动切换有道与 MyMemory 备用通道，同样暂不可用）");
                         }
                     }
                 }

@@ -28,10 +28,14 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
+#include <QFontMetrics>
 #include <QMimeData>
 #include <QSet>
 #include <QTimer>
 #include <algorithm>
+#include "ui/icon_factory.h"
+#include "ui/theme.h"
 
 AppController::AppController(QObject* parent) : QObject(parent) {
     m_ocrService = new OcrService(this);
@@ -138,7 +142,12 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                 const QStringList transLines = overlay_translator::unpackTranslatedLines(res.translatedText, job.lines.size());
                 const QImage rendered = overlay_translator::renderTranslatedOverlayImage(
                     job.baseImage, job.lines, transLines, job.allLines);
-                job.pin->setOverlayTranslationResult(rendered, res.translatedText);
+                if (job.compareStacked) {
+                    const QImage stacked = overlay_translator::renderCompareStackedImage(job.baseImage, rendered);
+                    job.pin->setOverlayTranslationResult(stacked, res.translatedText);
+                } else {
+                    job.pin->setOverlayTranslationResult(rendered, res.translatedText);
+                }
             });
 
     connect(m_hotkeyMgr, &WinHotkeyManager::hotkeyTriggered, this, [this](const QString& actionId) {
@@ -303,7 +312,17 @@ void AppController::start(bool launchedFromAutostart, bool launchedPostUpdate) {
     if (isMacPermissionFlowSupported()) {
         const PlatformPermissionStatus st = queryPlatformPermissions();
         if (st.screenRecording) {
-            QTimer::singleShot(350, this, []() { prewarmScreenCapture(); });
+            QTimer::singleShot(120, this, []() {
+                prewarmScreenCapture();
+                const QFont uiFont(theme::uiFontFamily());
+                QFontMetrics uiFm(uiFont);
+                (void)uiFm.height();
+                const QFont monoFont(theme::monoFontFamily());
+                QFontMetrics monoFm(monoFont);
+                (void)monoFm.height();
+                (void)makeIconPixmap(IconId::Rect, Qt::white, 19);
+                (void)makeIconPixmap(IconId::Translate, theme::kAccent, 19);
+            });
         }
         if (!st.screenRecording || !st.accessibility) {
             QTimer::singleShot(450, this, &AppController::showMacPermissionsDialog);
@@ -430,13 +449,23 @@ TranslatePopup* AppController::ensureTranslatePopup() {
             const QImage card = card_renderer::renderTextCard(txt);
             m_pinMgr->pinImage(card, QPoint(), card.devicePixelRatio(), txt);
         });
+        connect(m_translatePopup, &TranslatePopup::switchToOverlayRequested, this,
+                [this](const QImage& img, double dpr) {
+                    handleTranslateOverlay(img, QPoint(), dpr, nullptr, false);
+                });
+        connect(m_translatePopup, &TranslatePopup::switchToCompareRequested, this,
+                [this](const QImage& img, double dpr) {
+                    handleTranslateOverlay(img, QPoint(), dpr, nullptr, true);
+                });
         connect(m_translatePopup, &TranslatePopup::openSettingsRequested, this, &AppController::openSettings);
     }
     return m_translatePopup;
 }
 
 void AppController::handleTranslateText(const QString& text, const QPoint& anchorGlobal) {
-    ensureTranslatePopup()->showAndTranslate(text, TranslateConfig::fromSettings(m_settings), anchorGlobal);
+    TranslatePopup* popup = ensureTranslatePopup();
+    popup->setSwitchableSourceImage(QImage(), 1.0);
+    popup->showAndTranslate(text, TranslateConfig::fromSettings(m_settings), anchorGlobal);
 }
 
 void AppController::handleTranslateImage(const QImage& image, const QPoint& anchorGlobal) {
@@ -444,6 +473,7 @@ void AppController::handleTranslateImage(const QImage& image, const QPoint& anch
     m_pendingTransAnchor = anchorGlobal;
     TranslatePopup* popup = ensureTranslatePopup();
     popup->updateConfig(TranslateConfig::fromSettings(m_settings));
+    popup->setSwitchableSourceImage(image, image.devicePixelRatio());
     popup->showPendingOcr(anchorGlobal);
     m_pendingTransOcrReq = m_ocrService->recognizeAsync(image, m_settings.ocrLanguage);
 }
@@ -452,15 +482,19 @@ void AppController::handleTranslateOverlay(
     const QImage& image,
     const QPoint& globalLogicalPos,
     double dpr,
-    PinWindow* existingPin) {
+    PinWindow* existingPin,
+    bool compareStacked) {
     if (image.isNull()) return;
     PinWindow* pin = existingPin ? existingPin : m_pinMgr->pinImage(image, globalLogicalPos, dpr);
     if (!pin) return;
-    pin->setOverlayTranslating(true, QStringLiteral("正在识别图中文字..."));
+    pin->setOverlayTranslating(true, compareStacked
+                                         ? QStringLiteral("正在生成对照译文...")
+                                         : QStringLiteral("正在识别图中文字..."));
     const quint64 ocrId = m_ocrService->recognizeAsync(image, m_settings.ocrLanguage);
     PendingOverlayTransJob job;
     job.pin = pin;
     job.baseImage = image;
+    job.compareStacked = compareStacked;
     m_pendingOverlayOcr.insert(ocrId, std::move(job));
 }
 

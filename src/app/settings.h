@@ -36,7 +36,7 @@ struct AppSettings {
     // API Translation config
     QString translateProvider = QStringLiteral("google_free");
     QString translateServiceName;
-    QString translateDisplayMode = QStringLiteral("overlay");  // "overlay" | "popup"
+    QString translateDisplayMode = QStringLiteral("overlay");  // "overlay" | "compare" | "popup"
     QString translateApiUrl = QStringLiteral("https://translate.googleapis.com/translate_a/single");
     QString translateApiKey;
     QString translateModel = QStringLiteral("gemini-3.8-flash");

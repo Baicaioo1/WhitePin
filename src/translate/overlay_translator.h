@@ -14,6 +14,14 @@ class QPushButton;
 
 namespace overlay_translator {
 
+QString normalizeTranslateDisplayMode(const QString& mode);
+QRectF computeComparePanelRect(
+    const QRectF& selectionRect,
+    const QRectF& canvasBounds,
+    qreal gap = 12.0,
+    qreal margin = 8.0);
+QImage renderCompareStackedImage(const QImage& originalImg, const QImage& translatedImg);
+
 bool shouldTranslateLine(const QString& text, const QString& targetLang);
 bool isMeaningfullyTranslated(const QString& source, const QString& translated);
 QVector<OcrQtLine> filterTranslatableLines(const QVector<OcrQtLine>& lines, const QString& targetLang);
@@ -37,6 +45,8 @@ public:
 
     void setTargetLanguage(const QString& langCode);
     QString targetLanguage() const;
+    void setActiveDisplayMode(const QString& mode);
+    QString activeDisplayMode() const { return m_activeDisplayMode; }
     void setStatusText(const QString& text);
     void setTranslating(bool busy);
     void setHasTranslation(bool ready, bool showingTranslated = true);
@@ -44,11 +54,12 @@ public:
         const QImage* blurredBackdrop,
         const QSize& logicalCanvasSize,
         const QWidget* owner);
-    void positionNear(const QRect& targetRect, const QRect& boundsRect);
+    void positionNear(const QRect& targetRect, const QRect& boundsRect, const QRect& avoidRect = QRect());
 
 signals:
     void targetLangChanged(const QString& langCode);
     void toggleOriginalClicked();
+    void switchDisplayModeRequested(const QString& mode);
     void copyTextClicked();
     void copyImageClicked();
     void pinImageClicked();
@@ -60,9 +71,11 @@ protected:
     void moveEvent(QMoveEvent* event) override;
 
 private:
+    QString m_activeDisplayMode = QStringLiteral("overlay");
     QLabel* m_statusLabel = nullptr;
     QComboBox* m_langCombo = nullptr;
     QPushButton* m_toggleBtn = nullptr;
+    QPushButton* m_switchVisualModeBtn = nullptr;
     QPushButton* m_copyTextBtn = nullptr;
     QPushButton* m_copyImgBtn = nullptr;
     QPushButton* m_pinBtn = nullptr;

@@ -83,6 +83,8 @@ public:
     void setRecordMode(RecordMode mode);
     bool isSelectionTranslateActive() const { return m_inSelectionTransMode; }
     bool isShowingTranslatedOverlay() const { return m_inSelectionTransMode && m_showingTranslation; }
+    QString activeTranslateDisplayMode() const { return m_activeTransDisplayMode; }
+    QRectF comparePanelLogicalRect() const { return m_comparePanelLog; }
     SelectionTranslateBar* translateBar() const { return m_transBar; }
     CaptureToolbar* toolbar() const { return m_toolbar; }
     void pinCurrentSelection();
@@ -138,13 +140,19 @@ private:
     Handle hitTestHandle(const QPoint& logicalPos) const;
     Qt::CursorShape cursorForHandle(Handle h) const;
 
+    CaptureToolbar* ensureToolbar();
+    TextEditorOverlay* ensureTextEditor();
+    OcrActionBar* ensureOcrBar();
+    SelectionTranslateBar* ensureTransBar();
+    void positionTransBar();
     void syncToolbar();
     void triggerCopy();
     void triggerPin();
     void triggerSave();
     void triggerOcr();
     void triggerTranslate(bool alternateMode = false);
-    void startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr = nullptr);
+    void triggerTranslateWithMode(const QString& mode);
+    void startInSelectionOverlayTranslate(const OcrQtResult* precomputedOcr = nullptr, const QString& mode = QString());
     void runSelectionTranslationForLines();
     void toggleSelectionTranslationView();
     void exitSelectionTranslateMode();
@@ -210,10 +218,12 @@ private:
     OcrActionBar* m_ocrBar = nullptr;
     quint64 m_activeOcrReq = 0;
 
-    // In-selection direct overlay translation state
+    // In-selection direct overlay / compare translation state
     SelectionTranslateBar* m_transBar = nullptr;
     bool m_inSelectionTransMode = false;
     bool m_showingTranslation = false;
+    QString m_activeTransDisplayMode = QStringLiteral("overlay");
+    QRectF m_comparePanelLog;
     quint64 m_activeTransOcrReq = 0;
     quint64 m_activeTransReq = 0;
     QImage m_transBaseNoCorners;

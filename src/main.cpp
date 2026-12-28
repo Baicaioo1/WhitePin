@@ -93,7 +93,7 @@ int runSelfCheck() {
         testImg.fill(Qt::white);
         QPainter p(&testImg);
         p.setPen(Qt::black);
-        p.setFont(QFont(QStringLiteral("Segoe UI"), 24, QFont::Bold));
+        p.setFont(QFont(theme::uiFontFamily(), 24, QFont::Bold));
         p.drawText(testImg.rect(), Qt::AlignCenter, QStringLiteral("WhitePin 2026"));
         p.end();
 

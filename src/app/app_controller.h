@@ -43,6 +43,7 @@ private:
         QImage baseImage;
         QVector<OcrQtLine> allLines;
         QVector<OcrQtLine> lines;
+        bool compareStacked = false;
     };
 
     void applySettings(const AppSettings& s, bool showConflicts, bool persist = true);
@@ -59,7 +60,8 @@ private:
         const QImage& image,
         const QPoint& globalLogicalPos,
         double dpr,
-        PinWindow* existingPin = nullptr);
+        PinWindow* existingPin = nullptr,
+        bool compareStacked = false);
     void startScrollSession(const QRect& physRect, const QRect& logRect, double dpr);
     void startRecordTarget(const RecordTarget& target);
     void saveImageWithDialog(const QImage& img, const QString& prefix);

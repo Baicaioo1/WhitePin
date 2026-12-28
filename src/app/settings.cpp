@@ -110,7 +110,9 @@ AppSettings loadAppSettings(const QString& filePath) {
     }
     d.translateServiceName = ini.value(QStringLiteral("translate/serviceName"), d.translateServiceName).toString().trimmed();
     d.translateDisplayMode = ini.value(QStringLiteral("translate/displayMode"), d.translateDisplayMode).toString().trimmed().toLower();
-    if (d.translateDisplayMode != QLatin1String("overlay") && d.translateDisplayMode != QLatin1String("popup")) {
+    if (d.translateDisplayMode != QLatin1String("overlay") &&
+        d.translateDisplayMode != QLatin1String("compare") &&
+        d.translateDisplayMode != QLatin1String("popup")) {
         d.translateDisplayMode = QStringLiteral("overlay");
     }
     d.translateApiUrl = ini.value(QStringLiteral("translate/apiUrl"), d.translateApiUrl).toString().trimmed();

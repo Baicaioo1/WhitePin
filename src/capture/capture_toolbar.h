@@ -35,6 +35,9 @@ public:
     void setUndoRedoEnabled(bool canUndo, bool canRedo);
     void setCornerRadius(int radiusPx);
     int cornerRadius() const { return m_cornerRadius; }
+    void setDefaultTranslateDisplayMode(const QString& mode);
+    QString defaultTranslateDisplayMode() const { return m_defaultTranslateMode; }
+    QStringList alternateTranslateDisplayModes() const;
     void setBackdropSource(
         const QImage* blurredBackdrop,
         const QSize& logicalCanvasSize,
@@ -55,6 +58,7 @@ signals:
     void ocrClicked();
     void translateClicked();
     void translateAlternateClicked();
+    void translateModeRequested(const QString& mode);
     void scrollCaptureClicked();
     void recordClicked();
     void pinClicked();
@@ -74,6 +78,8 @@ private:
     void updateStyleBarVisibility();
     void updateStyleButtonHighlights();
     void updateCornerButton();
+    void updateTranslateButtonTooltip();
+    void showTranslateModeMenu();
     void alignSubPanel();
 
     Mode m_mode;
@@ -82,6 +88,7 @@ private:
     AnnotationStyle m_style;
     bool m_strokeMosaic = false;
     int m_cornerRadius = 0;
+    QString m_defaultTranslateMode = QStringLiteral("overlay");
 
     GlassPanelWidget* m_mainPanel = nullptr;
     GlassPanelWidget* m_stylePanel = nullptr;
@@ -93,6 +100,7 @@ private:
     GlassToolButton* m_undoBtn = nullptr;
     GlassToolButton* m_redoBtn = nullptr;
     GlassToolButton* m_transBtn = nullptr;
+    GlassToolButton* m_transMenuBtn = nullptr;
     GlassToolButton* m_cornerBtn = nullptr;
     GlassToolButton* m_fillToggleBtn = nullptr;
     GlassToolButton* m_mosaicModeBtn = nullptr;

@@ -89,6 +89,9 @@ QString targetLanguageName(const QString& code);
 QVector<QPair<QString, QString>> supportedTargetLanguages();
 QString extractJsonPath(const QJsonValue& root, const QString& dotPath);
 
+QString mapYoudaoMobileType(const QString& text, const QString& targetLang);
+QString decodeHtmlEntities(const QString& htmlText);
+
 BuiltHttpRequest buildTranslateRequest(
     const TranslateConfig& cfg,
     const QString& text,

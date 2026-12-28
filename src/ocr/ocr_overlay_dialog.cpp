@@ -99,7 +99,7 @@ void OcrSelectionLayer::paint(QPainter& p, const QRectF& displayRect) const {
         p.setPen(QPen(theme::kBorderSubtle, 1.0));
         p.setBrush(theme::kBgPanel);
         p.drawRoundedRect(badge, 8, 8);
-        QFont f(QStringLiteral("Microsoft YaHei UI"));
+        QFont f(theme::uiFontFamily());
         f.setPixelSize(bh < 32.0 ? 11 : 13);
         p.setFont(f);
         p.setPen(theme::kTextPrimary);
@@ -280,7 +280,11 @@ OcrActionBar::OcrActionBar(QWidget* parent, bool floatingWindow) : QWidget(paren
     connect(transOverlayBtn, &QPushButton::clicked, this, &OcrActionBar::translateOverlayClicked);
     lay->addWidget(transOverlayBtn);
 
-    auto* transBtn = makeBtn(QStringLiteral("翻译"), false);
+    auto* transCompareBtn = makeBtn(QStringLiteral("对照翻译"), false);
+    connect(transCompareBtn, &QPushButton::clicked, this, &OcrActionBar::translateCompareClicked);
+    lay->addWidget(transCompareBtn);
+
+    auto* transBtn = makeBtn(QStringLiteral("弹窗对照"), false);
     connect(transBtn, &QPushButton::clicked, this, &OcrActionBar::translateClicked);
     lay->addWidget(transBtn);
 

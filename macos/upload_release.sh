@@ -89,6 +89,17 @@ if ! gh auth status >/dev/null 2>&1; then
     gh auth login --web -p https
 fi
 
+if [[ -z "${HTTPS_PROXY:-}" && -z "${https_proxy:-}" ]] && command -v scutil >/dev/null 2>&1; then
+    _proxy_info="$(scutil --proxy 2>/dev/null || true)"
+    _https_enable="$(printf '%s\n' "$_proxy_info" | awk '/HTTPSEnable/ {print $3; exit}')"
+    _https_host="$(printf '%s\n' "$_proxy_info" | awk '/HTTPSProxy/ {print $3; exit}')"
+    _https_port="$(printf '%s\n' "$_proxy_info" | awk '/HTTPSPort/ {print $3; exit}')"
+    if [[ "$_https_enable" == "1" && -n "$_https_host" && -n "$_https_port" ]]; then
+        export HTTPS_PROXY="http://${_https_host}:${_https_port}"
+        export HTTP_PROXY="${HTTP_PROXY:-http://${_https_host}:${_https_port}}"
+    fi
+fi
+
 echo "==> Uploading macOS artifacts to ${REPO} Release ${TAG}..."
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" "$DMG_FILE" "$PKG_FILE" "$SUM_FILE" --repo "$REPO" --clobber

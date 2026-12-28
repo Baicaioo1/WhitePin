@@ -1,4 +1,5 @@
 #include "annotation/annotation_model.h"
+#include "ui/theme.h"
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -354,7 +355,7 @@ void drawSingleItem(QPainter& p, const QImage& baseImage, const AnnotationItem& 
             // Optically centered auto-contrast number
             const QString numStr = QString::number(item.badgeNumber);
             const qreal scaleK = (numStr.size() >= 3) ? 0.88 : ((numStr.size() == 2) ? 1.02 : 1.16);
-            QFont f(QStringLiteral("Segoe UI"));
+            QFont f(theme::uiFontFamily());
             f.setPixelSize(std::max(11, qRound(r * scaleK)));
             f.setWeight(QFont::Bold);
             p.setFont(f);
@@ -378,7 +379,7 @@ void drawSingleItem(QPainter& p, const QImage& baseImage, const AnnotationItem& 
         }
         case ToolType::Text: {
             if (item.text.isEmpty()) break;
-            QFont f(QStringLiteral("Microsoft YaHei UI"));
+            QFont f(theme::uiFontFamily());
             f.setPixelSize(std::max(12, item.style.fontSize));
             f.setWeight(QFont::DemiBold);
             p.setFont(f);

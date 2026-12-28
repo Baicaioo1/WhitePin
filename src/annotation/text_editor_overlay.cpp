@@ -1,4 +1,5 @@
 #include "annotation/text_editor_overlay.h"
+#include "ui/theme.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFont>
@@ -28,7 +29,7 @@ void TextEditorOverlay::startAt(
     m_active = true;
 
     clear();
-    QFont f(QStringLiteral("Microsoft YaHei UI"));
+    QFont f(theme::uiFontFamily());
     f.setPixelSize(std::max(12, fontPixelSize));
     f.setWeight(QFont::DemiBold);
     setFont(f);

@@ -86,7 +86,7 @@
 
       <!-- Auto-synced version pill -->
       <rect x="220" y="1" width="72" height="25" rx="12.5" fill="#0A84FF" fill-opacity="0.22" stroke="#42B4FF" stroke-opacity="0.58" stroke-width="1"/>
-      <text id="auto-hero-version" x="256" y="18.5" text-anchor="middle" fill="#7DD3FC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">v1.3.9</text>
+      <text id="auto-hero-version" x="256" y="18.5" text-anchor="middle" fill="#7DD3FC" font-size="13.5" font-weight="700" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">v1.3.10</text>
 
       <!-- Right live metric pills -->
       <g transform="translate(462,7)">
@@ -100,7 +100,7 @@
 
         <rect x="298" y="0" width="140" height="30" rx="15" fill="#1E293B" fill-opacity="0.88" stroke="#FFFFFF" stroke-opacity="0.16"/>
         <circle cx="313" cy="15" r="4.5" fill="#A78BFA"/>
-        <text id="auto-hero-providers" x="325" y="19.5" fill="#F1F5F9" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">16 翻译引擎</text>
+        <text id="auto-hero-providers" x="325" y="19.5" fill="#F1F5F9" font-size="13" font-weight="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">17 翻译引擎</text>
       </g>
     </g>
 

@@ -7,15 +7,37 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLayout>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QMoveEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QSizePolicy>
 #include <QSpacerItem>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+
+QString translateModeShortLabel(const QString& mode) {
+    if (mode == QLatin1String("compare")) return QStringLiteral("对照翻译（选区上方）");
+    if (mode == QLatin1String("popup")) return QStringLiteral("独立对照弹窗");
+    return QStringLiteral("原位覆盖翻译");
+}
+
+QIcon makeTinyChevronIcon() {
+    QPixmap pm(24, 24);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(2.0);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(QColor(214, 224, 242), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.drawLine(QPointF(3.0, 4.8), QPointF(6.0, 7.8));
+    p.drawLine(QPointF(6.0, 7.8), QPointF(9.0, 4.8));
+    return QIcon(pm);
+}
 
 constexpr int kButtonSize = 31;
 constexpr int kIconSize = 19;
@@ -106,11 +128,16 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
 
     if (m_mode == Mode::Capture) {
         auto* ocrBtn = addActionButton(IconId::Ocr, QStringLiteral("识别文字 OCR (O)"), theme::kAccent);
-        m_transBtn = addActionButton(
-            IconId::Translate,
-            QStringLiteral("智能翻译 (左键/T 默认 · 右键/Shift+T 切换覆盖/弹窗)"),
-            theme::kAccent);
+        m_transBtn = addActionButton(IconId::Translate, QString(), theme::kAccent);
         m_transBtn->installEventFilter(this);
+        m_transMenuBtn = new GlassToolButton(m_mainPanel);
+        m_transMenuBtn->setFixedSize(16, kButtonSize);
+        m_transMenuBtn->setCornerRadius(5.0);
+        m_transMenuBtn->setIconSize(QSize(11, 11));
+        m_transMenuBtn->setIcon(makeTinyChevronIcon());
+        m_transMenuBtn->setToolTip(QStringLiteral("切换另外两种翻译显示方式"));
+        connect(m_transMenuBtn, &QToolButton::clicked, this, &CaptureToolbar::showTranslateModeMenu);
+        updateTranslateButtonTooltip();
         auto* scrollBtn = addActionButton(IconId::ScrollCapture, QStringLiteral("滚动长截图"));
         auto* recBtn = addActionButton(IconId::Record, QStringLiteral("录制选区视频/GIF"), theme::kDanger);
         auto* pinBtn = addActionButton(IconId::Pin, QStringLiteral("贴图到桌面 (Ctrl+T / F3)"));
@@ -120,7 +147,10 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
         closeBtn->setDangerHover(true);
 
         connect(ocrBtn, &QToolButton::clicked, this, &CaptureToolbar::ocrClicked);
-        connect(m_transBtn, &QToolButton::clicked, this, &CaptureToolbar::translateClicked);
+        connect(m_transBtn, &QToolButton::clicked, this, [this]() {
+            emit translateModeRequested(m_defaultTranslateMode);
+            emit translateClicked();
+        });
         connect(scrollBtn, &QToolButton::clicked, this, &CaptureToolbar::scrollCaptureClicked);
         connect(recBtn, &QToolButton::clicked, this, &CaptureToolbar::recordClicked);
         connect(pinBtn, &QToolButton::clicked, this, &CaptureToolbar::pinClicked);
@@ -150,6 +180,7 @@ CaptureToolbar::CaptureToolbar(Mode mode, QWidget* parent, bool floatingWindow)
 
         mainLay->addWidget(ocrBtn);
         mainLay->addWidget(m_transBtn);
+        mainLay->addWidget(m_transMenuBtn);
         mainLay->addWidget(scrollBtn);
         mainLay->addWidget(recBtn);
         mainLay->addWidget(m_cornerBtn);
@@ -264,7 +295,7 @@ bool CaptureToolbar::eventFilter(QObject* watched, QEvent* event) {
         auto* me = static_cast<QMouseEvent*>(event);
         if (me->button() == Qt::RightButton) {
             if (event->type() == QEvent::MouseButtonRelease && m_transBtn->rect().contains(me->pos())) {
-                emit translateAlternateClicked();
+                showTranslateModeMenu();
             }
             return true;
         }
@@ -346,6 +377,59 @@ void CaptureToolbar::setCornerRadius(int radiusPx) {
     if (m_mainPanel) m_mainPanel->adjustSize();
     alignSubPanel();
     adjustSize();
+}
+
+void CaptureToolbar::setDefaultTranslateDisplayMode(const QString& mode) {
+    const QString norm = mode.trimmed().toLower();
+    if (norm == QLatin1String("compare") || norm == QLatin1String("popup")) {
+        m_defaultTranslateMode = norm;
+    } else {
+        m_defaultTranslateMode = QStringLiteral("overlay");
+    }
+    updateTranslateButtonTooltip();
+}
+
+QStringList CaptureToolbar::alternateTranslateDisplayModes() const {
+    const QStringList all = {
+        QStringLiteral("overlay"),
+        QStringLiteral("compare"),
+        QStringLiteral("popup"),
+    };
+    QStringList out;
+    for (const QString& m : all) {
+        if (m != m_defaultTranslateMode) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+void CaptureToolbar::updateTranslateButtonTooltip() {
+    if (!m_transBtn) return;
+    m_transBtn->setToolTip(
+        QStringLiteral("智能翻译（左键/T：%1 · 右键/箭头切换另外两种显示方式）")
+            .arg(translateModeShortLabel(m_defaultTranslateMode)));
+}
+
+void CaptureToolbar::showTranslateModeMenu() {
+    QMenu menu(this);
+    theme::polishDarkMenu(&menu);
+    for (const QString& alt : alternateTranslateDisplayModes()) {
+        QAction* act = menu.addAction(translateModeShortLabel(alt));
+        connect(act, &QAction::triggered, this, [this, alt]() {
+            emit translateModeRequested(alt);
+        });
+    }
+    menu.addSeparator();
+    QAction* defAct = menu.addAction(QStringLiteral("%1（当前默认）").arg(translateModeShortLabel(m_defaultTranslateMode)));
+    defAct->setCheckable(true);
+    defAct->setChecked(true);
+    connect(defAct, &QAction::triggered, this, [this]() {
+        emit translateModeRequested(m_defaultTranslateMode);
+    });
+    QWidget* anchor = m_transMenuBtn ? m_transMenuBtn : m_transBtn;
+    const QPoint pos = anchor ? anchor->mapToGlobal(QPoint(0, anchor->height() + 4)) : QCursor::pos();
+    menu.exec(pos);
 }
 
 void CaptureToolbar::updateCornerButton() {

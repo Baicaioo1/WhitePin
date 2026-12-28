@@ -1014,7 +1014,7 @@ void RecordSession::updateStatusLabel() {
                                .arg(sec % 60, 2, 10, QLatin1Char('0'))
                                .arg(m_capturedFrames)
                                .arg(m_format.toUpper()));
-    m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-family: Consolas; font-size: 12px;")
+    m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-family: Menlo, Consolas, monospace; font-size: 12px;")
                                      .arg(m_paused ? QStringLiteral("#FACC15") : QStringLiteral("#FF6961")));
 }
 
