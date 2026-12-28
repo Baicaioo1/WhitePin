@@ -212,17 +212,41 @@ if [[ -z "$SIGN_IDENTITY" ]]; then
     ensure_local_signing_identity || true
 fi
 
+sign_bundle_inside_out() {
+    local identity="$1"
+    local outer_req="${2:-}"
+    local target
+
+    for sub in "$OUT_APP/Contents/PlugIns" "$OUT_APP/Contents/Frameworks"; do
+        if [[ -d "$sub" ]]; then
+            while IFS= read -r -d '' target; do
+                codesign --force --timestamp=none --sign "$identity" "$target" || return 1
+            done < <(find "$sub" -type f -name '*.dylib' -print0)
+        fi
+    done
+
+    if [[ -d "$OUT_APP/Contents/Frameworks" ]]; then
+        while IFS= read -r -d '' target; do
+            codesign --force --timestamp=none --sign "$identity" "$target" || return 1
+        done < <(find "$OUT_APP/Contents/Frameworks" -maxdepth 1 -type d -name '*.framework' -print0)
+    fi
+
+    if [[ -n "$outer_req" ]]; then
+        codesign --force --timestamp=none --sign "$identity" --requirements "$outer_req" "$OUT_APP" || return 1
+    else
+        codesign --force --timestamp=none --sign "$identity" "$OUT_APP" || return 1
+    fi
+}
+
 SIGNED_OK=0
 if [[ -n "$SIGN_IDENTITY" ]]; then
-    echo "==> Signing WhitePin.app with persistent identity '${SIGN_IDENTITY}'..."
+    echo "==> Signing WhitePin.app inside-out with persistent identity '${SIGN_IDENTITY}'..."
     if [[ "$SIGN_IDENTITY" == "$LOCAL_SIGN_CN" ]]; then
-        if codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" \
-            --requirements "=designated => identifier \"local.baicai.whitepin\" and certificate leaf[subject.CN] = \"${LOCAL_SIGN_CN}\"" \
-            "$OUT_APP"; then
+        if sign_bundle_inside_out "$SIGN_IDENTITY" "=designated => identifier \"local.baicai.whitepin\" and certificate leaf[subject.CN] = \"${LOCAL_SIGN_CN}\""; then
             SIGNED_OK=1
         fi
     else
-        if codesign --force --deep --timestamp=none --sign "$SIGN_IDENTITY" "$OUT_APP"; then
+        if sign_bundle_inside_out "$SIGN_IDENTITY" ""; then
             SIGNED_OK=1
         fi
     fi
@@ -231,10 +255,10 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
     fi
 fi
 if [[ "$SIGNED_OK" == "0" ]]; then
-    echo "==> Ad-hoc code signing WhitePin.app..."
-    codesign --force --deep --timestamp=none --sign - "$OUT_APP"
+    echo "==> Ad-hoc code signing WhitePin.app inside-out..."
+    sign_bundle_inside_out "-" ""
 fi
-codesign --verify --strict "$OUT_APP"
+codesign --verify --deep --strict "$OUT_APP"
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
     PKG_WORK="$BUILD_DIR/pkg_work"
