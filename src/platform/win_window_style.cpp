@@ -282,11 +282,13 @@ void applyWin11DarkWindowChrome(QWidget* w, const QColor& captionColor, const QC
     }
 }
 
+void prepareLiquidGlassDialog(QWidget*) {}
+
 void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
     if (!w || !isWindowsQpa()) return;
     // Unified neutral smoked-graphite chrome matching macOS (#17171B canvas / neutral border)
     applyWin11DarkWindowChrome(w, QColor(23, 23, 27), QColor(56, 56, 62));
-    w->setWindowOpacity(0.92);
+    w->setWindowOpacity(0.84);
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
     const DWORD backdrop = acrylic ? kDwmSbtTransientWindow : kDwmSbtMainWindow;

@@ -222,10 +222,47 @@ void activateAppForDialog(QWidget* w) {
     }
 }
 
+void prepareLiquidGlassDialog(QWidget* w) {
+    if (!w || QGuiApplication::platformName() != QLatin1String("cocoa")) {
+        return;
+    }
+    w->setAttribute(Qt::WA_TranslucentBackground, true);
+    w->setProperty("liquidGlass", true);
+}
+
 void applyLiquidGlassBackdrop(QWidget* w, bool) {
     applyWin11DarkWindowChrome(w);
-    if (w) {
-        w->setWindowOpacity(0.92);
+    if (!w || QGuiApplication::platformName() != QLatin1String("cocoa")) {
+        return;
+    }
+    @autoreleasepool {
+        NSWindow* nsWin = cocoaWindowFromWidget(w);
+        if (!nsWin) return;
+        [nsWin setOpaque:NO];
+        [nsWin setBackgroundColor:[NSColor clearColor]];
+
+        NSView* contentView = [nsWin contentView];
+        NSView* hostView = contentView ? [contentView superview] : nil;
+        if (hostView) {
+            NSVisualEffectView* vev = nil;
+            for (NSView* sub in [hostView subviews]) {
+                if ([sub isKindOfClass:[NSVisualEffectView class]] &&
+                    [sub.identifier isEqualToString:@"WhitePinGlassBackdrop"]) {
+                    vev = static_cast<NSVisualEffectView*>(sub);
+                    break;
+                }
+            }
+            if (!vev) {
+                vev = [[NSVisualEffectView alloc] initWithFrame:[hostView bounds]];
+                vev.identifier = @"WhitePinGlassBackdrop";
+                vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                [hostView addSubview:vev positioned:NSWindowBelow relativeTo:contentView];
+            }
+            vev.material = NSVisualEffectMaterialHUDWindow;
+            vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            vev.state = NSVisualEffectStateActive;
+            vev.frame = [hostView bounds];
+        }
     }
 }
 

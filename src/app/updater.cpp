@@ -179,12 +179,9 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.12 更新内容：\n\n"
-        "• 大截图对照溢出智能提醒：当选区过大无法 1:1 摆放对照译图时，弹出毛玻璃浮窗提供「仍要对照」与「切换覆盖翻译」。\n"
-        "• 全局 UI 更通透：拉低工具栏、浮窗、菜单、卡片及对话框整体透明值，保留清晰玻璃高光边。\n"
-        "• 开机自启等设置跨更新记忆与自动重同步：持久化保存开机自启偏好，更新重启或路径变更后自动刷新 macOS LaunchAgent / Windows 自启项。\n"
-        "• 录屏全链路支持 120 帧：设置页与录屏控制条新增 120 FPS 档位，双端采集与 H.264 硬件编码全链路升级支持高刷录屏。\n"
-        "• 稳定性验证：41 组离线测试套件连续多轮全量通过。");
+        "WhitePin v1.3.13 更新内容：\n\n"
+        "• 修复设置页与主弹窗透明度偏低问题：macOS 挂载原生 NSVisualEffectView 窗后毛玻璃配合低不透明度玻璃底色，文字与图标保持 100% 清晰锐利；Windows 端同步调低窗体透明值并优化顶栏、侧栏及输入框通透感。\n"
+        "• 包含 v1.3.12 全部改进：大截图对照溢出弹窗（「仍要对照 / 切换覆盖翻译」）、开机自启等设置跨更新持久化与自动重同步，以及全链路 120 FPS 录屏支持。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {

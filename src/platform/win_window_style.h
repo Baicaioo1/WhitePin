@@ -12,6 +12,7 @@ void applyWin11DarkWindowChrome(
     QWidget* w,
     const QColor& captionColor = QColor(22, 24, 31),
     const QColor& borderColor = QColor(56, 62, 78));
+void prepareLiquidGlassDialog(QWidget* w);
 void applyLiquidGlassBackdrop(QWidget* w, bool acrylic = true);
 bool setAutostartEnabled(bool enabled, bool elevated = false, QString* errorOut = nullptr);
 bool isAutostartEnabled();

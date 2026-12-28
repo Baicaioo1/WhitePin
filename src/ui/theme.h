@@ -257,17 +257,21 @@ inline QString darkDialogQss() {
             font-family: "-apple-system", "PingFang SC", "Helvetica Neue", "Microsoft YaHei UI", "Segoe UI", sans-serif;
             font-size: 14px;
         }
+        QDialog[liquidGlass="true"] {
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 rgba(20, 20, 26, 86), stop:1 rgba(14, 14, 20, 108));
+        }
         QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QSlider, QAbstractButton,
         QKeySequenceEdit, QLineEdit, QPlainTextEdit, QListWidget, QTreeView, QListView {
             outline: none;
         }
         QFrame#SettingsTopBar {
-            background: rgba(255, 255, 255, 10);
-            border-bottom: 1px solid rgba(255, 255, 255, 18);
+            background: rgba(255, 255, 255, 8);
+            border-bottom: 1px solid rgba(255, 255, 255, 22);
         }
         QWidget#SidebarHost {
-            background: rgba(255, 255, 255, 4);
-            border-right: 1px solid rgba(255, 255, 255, 16);
+            background: rgba(255, 255, 255, 5);
+            border-right: 1px solid rgba(255, 255, 255, 18);
         }
         QScrollArea {
             background: transparent;
@@ -329,7 +333,7 @@ inline QString darkDialogQss() {
             padding: 0px;
         }
         QLineEdit, QPlainTextEdit {
-            background-color: rgba(18, 18, 24, 126);
+            background-color: rgba(18, 18, 24, 96);
             color: #F4F4F8;
             border: 1px solid rgba(255, 255, 255, 28);
             border-radius: 7px;
@@ -339,7 +343,7 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox {
-            background-color: rgba(24, 24, 30, 136);
+            background-color: rgba(24, 24, 30, 106);
             color: #F4F4F8;
             border: 1px solid rgba(255, 255, 255, 30);
             border-radius: 7px;
@@ -349,11 +353,11 @@ inline QString darkDialogQss() {
             selection-background-color: #0A84FF;
         }
         QComboBox:hover {
-            background-color: rgba(34, 34, 40, 168);
-            border-color: rgba(255, 255, 255, 44);
+            background-color: rgba(34, 34, 40, 144);
+            border-color: rgba(255, 255, 255, 46);
         }
         QSpinBox, QDoubleSpinBox {
-            background-color: rgba(24, 24, 30, 136);
+            background-color: rgba(24, 24, 30, 106);
             color: #F4F4F8;
             border: 1px solid rgba(255, 255, 255, 30);
             border-radius: 7px;
@@ -364,7 +368,7 @@ inline QString darkDialogQss() {
         }
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
             border-color: #38A3FF;
-            background-color: rgba(22, 22, 27, 172);
+            background-color: rgba(22, 22, 27, 152);
         }
         QComboBox::drop-down {
             subcontrol-origin: padding;

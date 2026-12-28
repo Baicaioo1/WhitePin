@@ -153,6 +153,7 @@ SettingsDialog::SettingsDialog(
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
     resize(800, 480);
     setMinimumSize(740, 360);
+    prepareLiquidGlassDialog(this);
     setStyleSheet(theme::darkDialogQss());
 
     auto* outer = new QVBoxLayout(this);

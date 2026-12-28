@@ -43,6 +43,7 @@ MacPermissionDialog::MacPermissionDialog(QWidget* parent) : QDialog(parent) {
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
     resize(590, 476);
     setMinimumSize(550, 452);
+    prepareLiquidGlassDialog(this);
     setStyleSheet(theme::darkDialogQss());
 
     auto* root = new QVBoxLayout(this);

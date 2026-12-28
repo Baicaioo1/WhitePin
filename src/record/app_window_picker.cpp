@@ -77,8 +77,9 @@ AppWindowPickerDialog::AppWindowPickerDialog(QWidget* parent) : QDialog(parent) 
     setWindowFlags(Qt::Dialog | Qt::WindowStaysOnTopHint | Qt::WindowCloseButtonHint);
     resize(560, 460);
     setMinimumSize(460, 360);
+    prepareLiquidGlassDialog(this);
     setStyleSheet(theme::darkDialogQss() + QStringLiteral(
-        "QListWidget { background: rgba(18, 18, 22, 190); border: 1px solid rgba(255, 255, 255, 24); border-radius: 8px; outline: none; }"
+        "QListWidget { background: rgba(18, 18, 22, 118); border: 1px solid rgba(255, 255, 255, 24); border-radius: 8px; outline: none; }"
         "QListWidget::item { border-radius: 6px; margin: 2px 4px; padding: 0px; }"
         "QListWidget::item:hover { background: rgba(255, 255, 255, 18); }"
         "QListWidget::item:selected { background: rgba(10, 132, 255, 88); border: 1px solid rgba(100, 180, 255, 120); }"));

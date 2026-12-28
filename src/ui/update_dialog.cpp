@@ -82,6 +82,7 @@ UpdateDialog::UpdateDialog(
     setWindowIcon(QIcon(QStringLiteral(":/app_icon.png")));
     resize(560, 590);
     setMinimumSize(520, 530);
+    prepareLiquidGlassDialog(this);
     setStyleSheet(theme::darkDialogQss() + QStringLiteral(
         "QProgressBar { background-color: rgba(10,13,22,180); border: 1px solid rgba(255,255,255,28); "
         "border-radius: 5px; height: 9px; text-align: center; }"
