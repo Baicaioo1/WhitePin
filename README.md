@@ -8,7 +8,7 @@
 
 <!-- AUTO:BADGES:START -->
 <p>
-  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.13"><img src="https://img.shields.io/badge/release-v1.3.13-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.13" /></a>
+  <a href="https://github.com/Baicaioo1/WhitePin/releases/tag/v1.3.14"><img src="https://img.shields.io/badge/release-v1.3.14-0A84FF?style=flat-square&labelColor=18181B" alt="Release v1.3.14" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%2F11-27272A?style=flat-square&labelColor=18181B" alt="Platform" />
   <a href="https://github.com/Baicaioo1/WhitePin/actions"><img src="https://img.shields.io/github/actions/workflow/status/Baicaioo1/WhitePin/release.yml?branch=main&style=flat-square&label=CI&labelColor=18181B" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272A?style=flat-square&labelColor=18181B" alt="MIT License" /></a>
@@ -30,10 +30,10 @@
 <!-- AUTO:DOWNLOADS:START -->
 | 平台 | 安装包 | 版本与要求 |
 | :--- | :--- | :--- |
-| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.13/WhitePin-v1.3.13-macos.pkg) (`26.8 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.13/WhitePin-v1.3.13-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
-| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.13/WhitePin-v1.3.13-win64-Setup.exe) (`9.69 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.13/WhitePin-v1.3.13-win64-portable.zip) (`11.4 MB`) | Windows 10/11 (x64) |
+| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.14/WhitePin-v1.3.14-macos.pkg) (`26.8 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.14/WhitePin-v1.3.14-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
+| **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.14/WhitePin-v1.3.14-win64-Setup.exe) (`9.69 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.14/WhitePin-v1.3.14-win64-portable.zip) (`11.4 MB`) | Windows 10/11 (x64) |
 
-<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.13/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
+<sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.14/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
 <!-- AUTO:DOWNLOADS:END -->
 
 <a id="features"></a>
@@ -49,11 +49,11 @@
 
 <!-- AUTO:WHATS_NEW:START -->
 <details>
-<summary><strong>最新更新 · v1.3.13（2026-12-29）</strong></summary>
+<summary><strong>最新更新 · v1.3.14（2026-12-29）</strong></summary>
 
-- **设置页与主弹窗升级真正的实时窗后毛玻璃模糊**：
-  - **macOS**：将原生 `NSVisualEffectView`（`Popover` 强毛玻璃材质 + `BehindWindow` 实时模糊）设为 `NSWindow` 根视图包裹 Qt 渲染层，叠加极轻通透暗膜（`rgba(18,18,24,28)`）与原生深色毛玻璃标题栏，窗后内容呈现明显柔和毛玻璃模糊，同时文字、开关与图标保持 100% 锐利不发虚。
-  - **Windows**：移除纯降透明度方案，改为真正的系统级 GPU Acrylic 亚克力毛玻璃（Win11 `DwmExtendFrameIntoClientArea(-1)` + `DWMSBT_TRANSIENTWINDOW`；Win10 自动回退 `SetWindowCompositionAttribute` `ACCENT_ENABLE_ACRYLICBLURBEHIND`）。
+- **macOS 升级原生 `SMAppService` 登录项与开机自启实时生效**：正式链接 `ServiceManagement.framework`，在 `.app` 包内优先调用 Apple 原生 `SMAppService` 注册/注销系统「登录项 → 登录时打开」（自动清理旧 LaunchAgent plist 防止重复拉起，更新重装后自动记忆并同步）；设置页拨动「开机自动启动」开关立即落盘生效，不再因直接关闭窗口丢失改动。
+- **毛玻璃底色全面压深至近纯黑墨色**：macOS 改用 `NSVisualEffectMaterialUnderWindowBackground` 搭配近纯黑通透暗膜（`rgba(6,6,9,164) -> rgba(4,4,7,182)`），顶栏/侧栏/卡片/工具条同步去除发灰白雾；Windows 放通 DWM 标题栏亚克力并用 `CompositionMode_Clear` 消费顶层 QDialog 填充防止覆盖透明 Alpha，Win10 Acrylic 回退色同步压深为近黑 `0xCC090707`。
+- **Windows 高权限自启路径精确校验**：`isAutostartPathCurrent()` 通过隐藏管道读取计划任务 XML 校验 `.exe` 路径，移动目录或重装自动更新路径，原地升级不再反复弹 UAC。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 </details>
@@ -104,22 +104,22 @@
 <!-- AUTO:BUILD_CMD:START -->
 #### macOS（Mac mini 一键编译、测试、安装并上传）
 ```bash
-./macos/upload_release.sh v1.3.13
+./macos/upload_release.sh v1.3.14
 # 仅本地编译打包（不上传）：
 ./macos/build_macos.sh --install-deps --install
 ```
-产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.13-macos.dmg`、`dist/WhitePin-v1.3.13-macos.pkg` 与 `dist/SHA256SUMS.txt`。
+产物：`dist/WhitePin.app`、`dist/WhitePin-v1.3.14-macos.dmg`、`dist/WhitePin-v1.3.14-macos.pkg` 与 `dist/SHA256SUMS.txt`。
 
 #### Windows（VS 2022 + Qt 6.8 + Ninja + 可选 Inno Setup 6）
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Package
 ```
-产物：`dist/WhitePin`、`dist/WhitePin-v1.3.13-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.13-win64-Setup.exe`）。
+产物：`dist/WhitePin`、`dist/WhitePin-v1.3.14-win64-portable.zip`（本机有 Inno Setup 6 时同步产出 `WhitePin-v1.3.14-win64-Setup.exe`）。
 
 #### 发版与 README 自动同步
 ```bash
-git tag -a v1.3.13 -m "WhitePin v1.3.13"
-git push origin v1.3.13
+git tag -a v1.3.14 -m "WhitePin v1.3.14"
+git push origin v1.3.14
 # 本地预览/校验同步结果：
 python3 scripts/sync_readme.py --fetch-release
 python3 scripts/sync_readme.py --check

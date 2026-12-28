@@ -1,5 +1,11 @@
 # WhitePin 更新日志
 
+## v1.3.14 (2026-12-29)
+
+- **macOS 升级原生 `SMAppService` 登录项与开机自启实时生效**：正式链接 `ServiceManagement.framework`，在 `.app` 包内优先调用 Apple 原生 `SMAppService` 注册/注销系统「登录项 → 登录时打开」（自动清理旧 LaunchAgent plist 防止重复拉起，更新重装后自动记忆并同步）；设置页拨动「开机自动启动」开关立即落盘生效，不再因直接关闭窗口丢失改动。
+- **毛玻璃底色全面压深至近纯黑墨色**：macOS 改用 `NSVisualEffectMaterialUnderWindowBackground` 搭配近纯黑通透暗膜（`rgba(6,6,9,164) -> rgba(4,4,7,182)`），顶栏/侧栏/卡片/工具条同步去除发灰白雾；Windows 放通 DWM 标题栏亚克力并用 `CompositionMode_Clear` 消费顶层 QDialog 填充防止覆盖透明 Alpha，Win10 Acrylic 回退色同步压深为近黑 `0xCC090707`。
+- **Windows 高权限自启路径精确校验**：`isAutostartPathCurrent()` 通过隐藏管道读取计划任务 XML 校验 `.exe` 路径，移动目录或重装自动更新路径，原地升级不再反复弹 UAC。
+
 ## v1.3.13 (2026-12-29)
 
 - **设置页与主弹窗升级真正的实时窗后毛玻璃模糊**：

@@ -179,9 +179,10 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.13 更新内容：\n\n"
-        "• 设置页与主弹窗升级真正实时窗后毛玻璃模糊：macOS 采用原生 NSVisualEffectView（Popover 强毛玻璃）包裹渲染层并叠加极轻暗膜，文字与图标保持 100% 锐利；Windows 启用系统级 Win11/Win10 Acrylic 亚克力实时模糊。\n"
-        "• 包含 v1.3.12 全部改进：大截图对照溢出弹窗（「仍要对照 / 切换覆盖翻译」）、开机自启等设置跨更新持久化与自动重同步，以及全链路 120 FPS 录屏支持。");
+        "WhitePin v1.3.14 更新内容：\n\n"
+        "• 修复开机自启不生效与跨更新同步：macOS 接入系统原生 SMAppService 登录项，拨动开关立即生效且更新后自动迁移记忆；Windows 补齐高权限计划任务路径校验并避免原地升级反复弹 UAC。\n"
+        "• 毛玻璃底色调深至近纯黑墨色：去除发灰观感，macOS 改用深邃窗后模糊叠近黑通透暗膜，Windows 放通标题栏与客户端 DWM Acrylic 通道，文字与图标保持 100% 锐利。\n"
+        "• 包含近期全部升级：大截图对照溢出弹窗（「仍要对照 / 切换覆盖翻译」）与全链路 120 FPS 录屏支持。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {
