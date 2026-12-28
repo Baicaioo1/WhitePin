@@ -258,8 +258,7 @@ inline QString darkDialogQss() {
             font-size: 14px;
         }
         QDialog[liquidGlass="true"] {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 rgba(20, 20, 26, 86), stop:1 rgba(14, 14, 20, 108));
+            background: rgba(18, 18, 24, 28);
         }
         QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QSlider, QAbstractButton,
         QKeySequenceEdit, QLineEdit, QPlainTextEdit, QListWidget, QTreeView, QListView {

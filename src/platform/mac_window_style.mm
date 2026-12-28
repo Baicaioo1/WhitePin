@@ -240,29 +240,39 @@ void applyLiquidGlassBackdrop(QWidget* w, bool) {
         if (!nsWin) return;
         [nsWin setOpaque:NO];
         [nsWin setBackgroundColor:[NSColor clearColor]];
-
-        NSView* contentView = [nsWin contentView];
-        NSView* hostView = contentView ? [contentView superview] : nil;
-        if (hostView) {
-            NSVisualEffectView* vev = nil;
-            for (NSView* sub in [hostView subviews]) {
-                if ([sub isKindOfClass:[NSVisualEffectView class]] &&
-                    [sub.identifier isEqualToString:@"WhitePinGlassBackdrop"]) {
-                    vev = static_cast<NSVisualEffectView*>(sub);
-                    break;
-                }
-            }
-            if (!vev) {
-                vev = [[NSVisualEffectView alloc] initWithFrame:[hostView bounds]];
-                vev.identifier = @"WhitePinGlassBackdrop";
-                vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-                [hostView addSubview:vev positioned:NSWindowBelow relativeTo:contentView];
-            }
-            vev.material = NSVisualEffectMaterialHUDWindow;
-            vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-            vev.state = NSVisualEffectStateActive;
-            vev.frame = [hostView bounds];
+        if ([nsWin respondsToSelector:@selector(setTitlebarAppearsTransparent:)]) {
+            [nsWin setTitlebarAppearsTransparent:NO];
         }
+
+        NSView* curContent = [nsWin contentView];
+        if (!curContent) return;
+
+        NSVisualEffectView* vev = nil;
+        if ([curContent isKindOfClass:[NSVisualEffectView class]] &&
+            [curContent.identifier isEqualToString:@"WhitePinGlassBackdrop"]) {
+            vev = static_cast<NSVisualEffectView*>(curContent);
+        } else {
+            // Wrap Qt's QNSView inside a real NSVisualEffectView root so AppKit composites
+            // genuine behind-window frosted glass blur underneath Qt's transparent backing store.
+            vev = [[NSVisualEffectView alloc] initWithFrame:curContent.frame];
+            vev.identifier = @"WhitePinGlassBackdrop";
+            vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            [nsWin setContentView:vev];
+
+            curContent.frame = vev.bounds;
+            curContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            curContent.wantsLayer = YES;
+            if (curContent.layer) {
+                curContent.layer.opaque = NO;
+                curContent.layer.backgroundColor = CGColorGetConstantColor(kCGColorClear);
+            }
+            [vev addSubview:curContent];
+        }
+
+        vev.material = NSVisualEffectMaterialPopover;
+        vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        vev.state = NSVisualEffectStateActive;
+        vev.emphasized = NO;
     }
 }
 

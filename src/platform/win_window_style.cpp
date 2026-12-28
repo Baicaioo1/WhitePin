@@ -13,8 +13,10 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QRect>
 #include <QWidget>
 
@@ -211,6 +213,55 @@ bool writeAutostartTaskXml(const QString& xmlPath, const QString& exePath) {
     return true;
 }
 
+struct WinAccentPolicy {
+    int accentState;
+    int accentFlags;
+    DWORD gradientColor;  // AABBGGRR
+    int animationId;
+};
+
+struct WinWindowCompAttrData {
+    int attribute;
+    PVOID data;
+    SIZE_T sizeOfData;
+};
+
+bool enableWin10AcrylicBlur(HWND hwnd, DWORD abgrColor) {
+    HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+    if (!user32) return false;
+    using SetWcaFn = BOOL(WINAPI*)(HWND, WinWindowCompAttrData*);
+    auto fn = reinterpret_cast<SetWcaFn>(::GetProcAddress(user32, "SetWindowCompositionAttribute"));
+    if (!fn) return false;
+    WinAccentPolicy policy{};
+    policy.accentState = 4;  // ACCENT_ENABLE_ACRYLICBLURBEHIND
+    policy.accentFlags = 2;  // ACCENT_ENABLE_GRADIENT_COLOR
+    policy.gradientColor = abgrColor;
+    WinWindowCompAttrData data{};
+    data.attribute = 19;  // WCA_ACCENT_POLICY
+    data.data = &policy;
+    data.sizeOfData = sizeof(policy);
+    return fn(hwnd, &data) == TRUE;
+}
+
+class WinAcrylicClearFilter final : public QObject {
+public:
+    explicit WinAcrylicClearFilter(QWidget* target) : QObject(target), m_target(target) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == m_target && event->type() == QEvent::Paint) {
+            // Clear backing store alpha to 0 so DWM Acrylic frosted glass shines through cleanly.
+            QPainter p(m_target);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(m_target->rect(), QColor(0, 0, 0, 0));
+        }
+        return false;
+    }
+
+private:
+    QWidget* m_target = nullptr;
+};
+
 }  // namespace
 
 void setClickThrough(QWidget* w, bool enabled) {
@@ -282,17 +333,39 @@ void applyWin11DarkWindowChrome(QWidget* w, const QColor& captionColor, const QC
     }
 }
 
-void prepareLiquidGlassDialog(QWidget*) {}
+void prepareLiquidGlassDialog(QWidget* w) {
+    if (!w || !isWindowsQpa()) return;
+    w->setProperty("liquidGlass", true);
+}
 
 void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
     if (!w || !isWindowsQpa()) return;
     // Unified neutral smoked-graphite chrome matching macOS (#17171B canvas / neutral border)
     applyWin11DarkWindowChrome(w, QColor(23, 23, 27), QColor(56, 56, 62));
-    w->setWindowOpacity(0.84);
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
+
+    // Extend DWM glass frame across the entire client area for true GPU frosted glass blur
+    const MARGINS margins = {-1, -1, -1, -1};
+    ::DwmExtendFrameIntoClientArea(hwnd, &margins);
+
     const DWORD backdrop = acrylic ? kDwmSbtTransientWindow : kDwmSbtMainWindow;
-    (void)::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop));
+    bool blurOk = SUCCEEDED(::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop)));
+    if (!blurOk) {
+        // Windows 10 / Win11 21H2 fallback: genuine Acrylic blur-behind (AABBGGRR: ~62% dark graphite)
+        blurOk = enableWin10AcrylicBlur(hwnd, 0x9E1E1A18u);
+    }
+
+    if (blurOk) {
+        w->setAttribute(Qt::WA_NoSystemBackground, true);
+        if (!w->property("_wpAcrylicFilter").toBool()) {
+            w->setProperty("_wpAcrylicFilter", true);
+            w->installEventFilter(new WinAcrylicClearFilter(w));
+        }
+        w->update();
+    } else {
+        w->setWindowOpacity(0.90);
+    }
 }
 
 bool isProcessElevated() {

@@ -51,7 +51,9 @@
 <details>
 <summary><strong>最新更新 · v1.3.13（2026-12-29）</strong></summary>
 
-- **修复设置页与主弹窗透明感偏弱，升级原生窗后毛玻璃**：macOS 端为设置页、更新弹窗、权限引导与窗口选择器新增 `prepareLiquidGlassDialog` 并挂载原生 `NSVisualEffectView`（`HUDWindow` 窗后模糊）配合低不透明度玻璃底色（`rgba(20,20,26,86) -> rgba(14,14,20,108)`），在窗体通透的同时保持文字、开关与图标 100% 锐利；Windows 端同步将毛玻璃弹窗透明值下调至 `0.84`，并进一步降低顶栏、侧栏及输入框底色不透明度。
+- **设置页与主弹窗升级真正的实时窗后毛玻璃模糊**：
+  - **macOS**：将原生 `NSVisualEffectView`（`Popover` 强毛玻璃材质 + `BehindWindow` 实时模糊）设为 `NSWindow` 根视图包裹 Qt 渲染层，叠加极轻通透暗膜（`rgba(18,18,24,28)`）与原生深色毛玻璃标题栏，窗后内容呈现明显柔和毛玻璃模糊，同时文字、开关与图标保持 100% 锐利不发虚。
+  - **Windows**：移除纯降透明度方案，改为真正的系统级 GPU Acrylic 亚克力毛玻璃（Win11 `DwmExtendFrameIntoClientArea(-1)` + `DWMSBT_TRANSIENTWINDOW`；Win10 自动回退 `SetWindowCompositionAttribute` `ACCENT_ENABLE_ACRYLICBLURBEHIND`）。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 </details>
