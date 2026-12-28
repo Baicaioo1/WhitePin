@@ -40,7 +40,8 @@ public:
     enum class Intent {
         Normal,
         Scroll,
-        Record
+        Record,
+        Translate
     };
 
     enum class Handle {

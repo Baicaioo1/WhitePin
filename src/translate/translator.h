@@ -95,6 +95,21 @@ BuiltHttpRequest buildTranslateRequest(
     const QString& targetLangOverride = QString(),
     const QString& fixedSaltOrTokenForTest = QString());
 
+QVector<BuiltHttpRequest> buildMyMemoryFallbackRequests(
+    const QString& text,
+    const QString& targetLang);
+
+TranslateResult parseMyMemoryResponse(
+    int httpStatus,
+    const QByteArray& rawBody);
+
+bool shouldFallbackGoogleFreeToMyMemory(
+    const TranslateConfig& cfg,
+    const BuiltHttpRequest& primaryReq,
+    int httpStatus,
+    const QString& transportError,
+    const TranslateResult& parsed);
+
 TranslateResult parseTranslateResponse(
     const TranslateConfig& cfg,
     int httpStatus,

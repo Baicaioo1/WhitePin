@@ -254,6 +254,7 @@ SettingsDialog::SettingsDialog(
         hkCardLay->setSpacing(0);
 
         m_hkCapture = makeHotkeyEdit(hkCard);
+        m_hkTranslateCapture = makeHotkeyEdit(hkCard);
         m_hkPin = makeHotkeyEdit(hkCard);
         m_hkTogglePins = makeHotkeyEdit(hkCard);
         m_hkDisableCt = makeHotkeyEdit(hkCard);
@@ -272,6 +273,8 @@ SettingsDialog::SettingsDialog(
         };
 
         hkCardLay->addWidget(makeSettingRow(QStringLiteral("智能截图"), makeHkWrap(m_hkCapture), hkCard));
+        hkCardLay->addWidget(makeHairline(hkCard));
+        hkCardLay->addWidget(makeSettingRow(QStringLiteral("翻译截图"), makeHkWrap(m_hkTranslateCapture), hkCard));
         hkCardLay->addWidget(makeHairline(hkCard));
         hkCardLay->addWidget(makeSettingRow(QStringLiteral("剪贴板贴图"), makeHkWrap(m_hkPin), hkCard));
         hkCardLay->addWidget(makeHairline(hkCard));
@@ -1312,6 +1315,7 @@ void SettingsDialog::testTranslationConnection() {
 
 void SettingsDialog::setSettings(const AppSettings& s) {
     m_hkCapture->setKeySequence(QKeySequence::fromString(s.hotkeyCapture, QKeySequence::PortableText));
+    m_hkTranslateCapture->setKeySequence(QKeySequence::fromString(s.hotkeyTranslateCapture, QKeySequence::PortableText));
     m_hkPin->setKeySequence(QKeySequence::fromString(s.hotkeyPin, QKeySequence::PortableText));
     m_hkTogglePins->setKeySequence(QKeySequence::fromString(s.hotkeyTogglePins, QKeySequence::PortableText));
     m_hkDisableCt->setKeySequence(QKeySequence::fromString(s.hotkeyDisableClickThrough, QKeySequence::PortableText));
@@ -1421,6 +1425,7 @@ void SettingsDialog::setSettings(const AppSettings& s) {
 AppSettings SettingsDialog::currentSettings() const {
     AppSettings s;
     s.hotkeyCapture = m_hkCapture->keySequence().toString(QKeySequence::PortableText);
+    s.hotkeyTranslateCapture = m_hkTranslateCapture->keySequence().toString(QKeySequence::PortableText);
     s.hotkeyPin = m_hkPin->keySequence().toString(QKeySequence::PortableText);
     s.hotkeyTogglePins = m_hkTogglePins->keySequence().toString(QKeySequence::PortableText);
     s.hotkeyDisableClickThrough = m_hkDisableCt->keySequence().toString(QKeySequence::PortableText);

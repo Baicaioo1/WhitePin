@@ -48,6 +48,7 @@ private:
     void applySettings(const AppSettings& s, bool showConflicts, bool persist = true);
     void cancelActiveCaptureOrSession();
     void handleCapture();
+    void handleTranslateCapture();
     void handleScrollStart();
     void handleRecordStart(RecordMode mode = RecordMode::Region);
     void handlePin();

@@ -30,6 +30,8 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
+#include <QUrlQuery>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2749,6 +2751,119 @@ void testTranslatorSecurityAndMalformed() {
     std::printf("[PASS] testTranslatorSecurityAndMalformed\n");
 }
 
+void testTranslateFallbackAndTranslateCapture() {
+    // 1. Friendly HTTP 429 / HTML error messages (never dump raw <!DOCTYPE html>)
+    TranslateConfig gCfg;
+    gCfg.provider = QStringLiteral("google_free");
+    gCfg.apiUrl = QStringLiteral("https://translate.googleapis.com/translate_a/single");
+    gCfg.targetLang = QStringLiteral("zh-CN");
+    const QByteArray html429 = "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\"><html><body>Sorry</body></html>";
+    const TranslateResult r429 = translator_util::parseTranslateResponse(gCfg, 429, html429);
+    CHECK(r429.error.contains(QStringLiteral("HTTP 429")));
+    CHECK(r429.error.contains(QStringLiteral("限流")));
+    CHECK(!r429.error.contains(QStringLiteral("<!DOCTYPE"), Qt::CaseInsensitive));
+
+    const TranslateResult r403 = translator_util::parseTranslateResponse(gCfg, 403, html429);
+    CHECK(r403.error.contains(QStringLiteral("HTTP 403")));
+    CHECK(!r403.error.contains(QStringLiteral("<html>"), Qt::CaseInsensitive));
+
+    // 2. Fallback strictly applies to default google_free endpoint only
+    const BuiltHttpRequest gReq = translator_util::buildTranslateRequest(gCfg, QStringLiteral("Hello"));
+    CHECK(translator_util::shouldFallbackGoogleFreeToMyMemory(gCfg, gReq, 429, QString(), r429));
+    CHECK(translator_util::shouldFallbackGoogleFreeToMyMemory(gCfg, gReq, 0, QStringLiteral("timeout"), TranslateResult{}));
+    TranslateConfig customMirror = gCfg;
+    customMirror.apiUrl = QStringLiteral("https://my-mirror.example.com/translate_a/single");
+    const BuiltHttpRequest mirrorReq = translator_util::buildTranslateRequest(customMirror, QStringLiteral("Hello"));
+    CHECK(!translator_util::shouldFallbackGoogleFreeToMyMemory(customMirror, mirrorReq, 429, QString(), r429));
+    TranslateConfig openaiCfg;
+    openaiCfg.provider = QStringLiteral("openai");
+    openaiCfg.apiUrl = QStringLiteral("https://api.openai.com/v1/chat/completions");
+    openaiCfg.apiKey = QStringLiteral("sk-test");
+    const BuiltHttpRequest oaReq = translator_util::buildTranslateRequest(openaiCfg, QStringLiteral("Hello"));
+    CHECK(!translator_util::shouldFallbackGoogleFreeToMyMemory(openaiCfg, oaReq, 429, QString(), r429));
+
+    // 3. MyMemory chunking under 420 UTF-8 bytes & response validation
+    const QString longUtf8 = QStringLiteral("你好世界 ").repeated(120) + QStringLiteral("\nSecond line");
+    const QVector<BuiltHttpRequest> chunks = translator_util::buildMyMemoryFallbackRequests(longUtf8, QStringLiteral("zh-CN"));
+    CHECK(chunks.size() >= 2);
+    for (const auto& c : chunks) {
+        CHECK(c.method == QLatin1String("GET"));
+        CHECK(c.url.startsWith(QStringLiteral("https://api.mymemory.translated.net/get?")));
+        CHECK(c.url.contains(QStringLiteral("langpair=autodetect|zh-CN")));
+        const QUrlQuery q(QUrl(c.url));
+        const QString decodedQ = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("q"), QUrl::FullyEncoded).toLatin1());
+        CHECK(!decodedQ.isEmpty() && decodedQ.toUtf8().size() <= 420);
+    }
+
+    const QByteArray mmOk = R"({"responseData":{"translatedText":"你好世界"},"quotaFinished":false,"responseStatus":200})";
+    const TranslateResult mmResOk = translator_util::parseMyMemoryResponse(200, mmOk);
+    CHECK(mmResOk.error.isEmpty() && mmResOk.translatedText == QStringLiteral("你好世界"));
+    const QByteArray mmQuota = R"({"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"},"quotaFinished":true,"responseStatus":429})";
+    CHECK(!translator_util::parseMyMemoryResponse(200, mmQuota).error.isEmpty());
+    const QByteArray mmWarnOnly = R"({"responseData":{"translatedText":"MYMEMORY WARNING: limit"},"quotaFinished":false,"responseStatus":200})";
+    CHECK(!translator_util::parseMyMemoryResponse(200, mmWarnOnly).error.isEmpty());
+
+    // 4. Dedicated translate capture hotkey default, parser, INI & SettingsDialog round-trip
+    AppSettings defaults = defaultAppSettings();
+#ifdef Q_OS_MACOS
+    CHECK(defaults.hotkeyTranslateCapture == QStringLiteral("Alt+2"));
+#else
+    CHECK(defaults.hotkeyTranslateCapture == QStringLiteral("Alt+F1"));
+#endif
+    unsigned int mods = 0, vk = 0;
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("Alt+2"), &mods, &vk));
+    CHECK(WinHotkeyManager::parseKeySequence(QStringLiteral("Alt+F1"), &mods, &vk));
+
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString iniPath = QDir(tmp.path()).filePath(QStringLiteral("whitepin.ini"));
+    defaults.hotkeyTranslateCapture = QStringLiteral("Ctrl+Shift+T");
+    saveAppSettings(defaults, iniPath);
+    const AppSettings reloaded = loadAppSettings(iniPath);
+    CHECK(reloaded.hotkeyTranslateCapture == QStringLiteral("Ctrl+Shift+T"));
+
+    SettingsDialog dlg(reloaded);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    dlg.show();
+    QCoreApplication::processEvents();
+    CHECK(dlg.currentSettings().hotkeyTranslateCapture == QStringLiteral("Ctrl+Shift+T"));
+    dlg.close();
+
+    // 5. CaptureOverlay Intent::Translate enters selection translation immediately on release
+    MonitorSnapshot snap;
+    snap.image = QImage(400, 300, QImage::Format_ARGB32_Premultiplied);
+    snap.image.fill(QColor(245, 246, 250));
+    snap.physicalRect = QRect(0, 0, 400, 300);
+    snap.logicalRect = QRect(0, 0, 400, 300);
+    snap.dpr = 1.0;
+    std::vector<DetectedRect> wins;
+    UiaElementCache uiaCache;
+    CaptureOverlay ov(
+        snap, &wins, &uiaCache, nullptr, QStringLiteral("auto"),
+        CaptureOverlay::Intent::Translate, 0, QStringLiteral("overlay"), nullptr, gCfg);
+    ov.setAttribute(Qt::WA_DontShowOnScreen, true);
+    ov.show();
+    QCoreApplication::processEvents();
+
+    const QPointF p1(20.0, 20.0);
+    const QPointF p2(220.0, 140.0);
+    QMouseEvent mPress(QEvent::MouseButtonPress, p1, ov.mapToGlobal(p1.toPoint()),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mMove(QEvent::MouseMove, p2, ov.mapToGlobal(p2.toPoint()),
+                      Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent mRel(QEvent::MouseButtonRelease, p2, ov.mapToGlobal(p2.toPoint()),
+                     Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&ov, &mPress);
+    QCoreApplication::sendEvent(&ov, &mMove);
+    QCoreApplication::sendEvent(&ov, &mRel);
+    QCoreApplication::processEvents();
+    CHECK(ov.hasSelection());
+    CHECK(ov.isSelectionTranslateActive());
+    ov.close();
+
+    std::printf("[PASS] testTranslateFallbackAndTranslateCapture\n");
+}
+
 void testSettingsCorruptedIni() {
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
@@ -2886,6 +3001,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("testUiPolishAndScrollRecordUpgrades"), testUiPolishAndScrollRecordUpgrades},
         {QStringLiteral("testScrollStitcherEdgeCases"), testScrollStitcherEdgeCases},
         {QStringLiteral("testTranslatorSecurityAndMalformed"), testTranslatorSecurityAndMalformed},
+        {QStringLiteral("testTranslateFallbackAndTranslateCapture"), testTranslateFallbackAndTranslateCapture},
         {QStringLiteral("testSettingsCorruptedIni"), testSettingsCorruptedIni},
         {QStringLiteral("testMacCoordsMixedDpi"), testMacCoordsMixedDpi},
         {QStringLiteral("testEncoderAndUpdaterEdgeCases"), testEncoderAndUpdaterEdgeCases},

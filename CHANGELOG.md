@@ -1,5 +1,11 @@
 # WhitePin 更新日志
 
+## v1.3.9 (2026-12-28)
+
+- **修复 Google 免费翻译 HTTP 429 HTML 报错并接入自动降级**：`google_free`（默认 `translate.googleapis.com`）在共享代理出口 IP 触发 `HTTP 429` / `403` / `5xx`、网络异常或非 JSON 网页时，自动按 `<= 420` UTF-8 字节分块降级到 MyMemory 公开 JSON 接口（严格拦截 `quotaFinished` 与 `MYMEMORY WARNING`，不影响自建镜像或私有/付费 API）；同时将非 JSON 原始 `<!DOCTYPE html>` 报错替换为清晰的中文限流与节点/API 切换提示。
+- **新增「翻译截图」功能与独立全局快捷键**：新增 `CaptureIntent::Translate` / `CaptureOverlay::Intent::Translate`，框选松手后立即按当前 `translateDisplayMode`（覆盖译文 / 对照弹窗）触发翻译；配备独立全局快捷键 `hotkeyTranslateCapture`（macOS 默认 `Alt+2`，Windows 默认 `Alt+F1`），同步接入托盘菜单与「设置 → 快捷键」。
+- **回归测试**：新增 `testTranslateFallbackAndTranslateCapture`（共 **37** 组离线 CTest 套件全部通过）。
+
 ## v1.3.8 (2026-12-27)
 
 - **安全与配置加固**：`custom_json` 翻译模板改为单遍 `{{...}}` 占位符扫描，防止用户输入注入 `{{key}}` 泄露 API Key；配置文件落盘自动收紧为 `0600` 权限，并在读取损坏/越界 INI 时钳位修复。

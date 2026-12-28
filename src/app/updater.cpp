@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.8");
+    return QStringLiteral("1.3.9");
 #endif
 }
 
@@ -179,11 +179,10 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.8 更新内容：\n\n"
-        "• 加固 custom_json 翻译模板为单遍占位符扫描，防止输入文本注入 {{key}} 泄露 API Key；配置文件权限收紧为 0600。\n"
-        "• 修复 ScreenCaptureKit 停机竞态、HTTP 取消挂起、异步截图回调悬空状态及混合 DPI 最近屏幕回退。\n"
-        "• 修复长截图首帧小图漏检与粘性页脚丢失，重写 previewImage 为 O(1) 缩放切片，并新增批注效果缓存与单调 MP4 时间戳守卫。\n"
-        "• 补齐 5 组极端边界测试（共 36 组离线 CTest 套件），并新增 --dev 增量 Ninja 构建与 --no-install 发布选项。");
+        "WhitePin v1.3.9 更新内容：\n\n"
+        "• 修复 Google 免费翻译在共享代理出口 IP 下返回 HTTP 429 HTML 拦截页的问题：自动按 UTF-8 分块降级至 MyMemory 公开 JSON 接口，并将原始 HTML 报错替换为清晰的中文限流与切换节点提示。\n"
+        "• 新增「翻译截图」独立截图翻译模式：支持单独全局快捷键（macOS 默认 Alt+2 / Windows 默认 Alt+F1），框选松手后立即按当前模式执行覆盖或弹窗翻译，同步接入托盘菜单与「设置 → 快捷键」。\n"
+        "• 补充 HTTP 429 降级、MyMemory 分块/配额拦截与翻译截图/快捷键回归测试（共 37 组离线 CTest 套件全部通过）。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {

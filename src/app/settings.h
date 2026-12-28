@@ -5,11 +5,13 @@
 struct AppSettings {
 #ifdef Q_OS_MACOS
     QString hotkeyCapture = QStringLiteral("Alt+1");
+    QString hotkeyTranslateCapture = QStringLiteral("Alt+2");
     QString hotkeyPin = QStringLiteral("Alt+3");
     QString hotkeyTogglePins = QStringLiteral("Alt+Shift+3");
     QString hotkeyDisableClickThrough = QStringLiteral("Alt+Ctrl+T");
 #else
     QString hotkeyCapture = QStringLiteral("F1");
+    QString hotkeyTranslateCapture = QStringLiteral("Alt+F1");
     QString hotkeyPin = QStringLiteral("F3");
     QString hotkeyTogglePins = QStringLiteral("Shift+F3");
     QString hotkeyDisableClickThrough = QStringLiteral("Ctrl+Alt+T");

@@ -67,6 +67,7 @@ AppSettings loadAppSettings(const QString& filePath) {
     QSettings ini(filePath, QSettings::IniFormat);
 
     d.hotkeyCapture = ini.value(QStringLiteral("hotkeys/capture"), d.hotkeyCapture).toString().trimmed();
+    d.hotkeyTranslateCapture = ini.value(QStringLiteral("hotkeys/translateCapture"), d.hotkeyTranslateCapture).toString().trimmed();
     d.hotkeyPin = ini.value(QStringLiteral("hotkeys/pin"), d.hotkeyPin).toString().trimmed();
     d.hotkeyTogglePins = ini.value(QStringLiteral("hotkeys/togglePins"), d.hotkeyTogglePins).toString().trimmed();
     d.hotkeyDisableClickThrough = ini.value(QStringLiteral("hotkeys/disableClickThrough"), d.hotkeyDisableClickThrough).toString().trimmed();
@@ -181,6 +182,7 @@ void saveAppSettings(const AppSettings& s) {
 void saveAppSettings(const AppSettings& s, const QString& filePath) {
     QSettings ini(filePath, QSettings::IniFormat);
     ini.setValue(QStringLiteral("hotkeys/capture"), s.hotkeyCapture);
+    ini.setValue(QStringLiteral("hotkeys/translateCapture"), s.hotkeyTranslateCapture);
     ini.setValue(QStringLiteral("hotkeys/pin"), s.hotkeyPin);
     ini.setValue(QStringLiteral("hotkeys/togglePins"), s.hotkeyTogglePins);
     ini.setValue(QStringLiteral("hotkeys/disableClickThrough"), s.hotkeyDisableClickThrough);

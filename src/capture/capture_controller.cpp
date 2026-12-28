@@ -90,6 +90,7 @@ void CaptureController::startCapture(
     CaptureOverlay::Intent ovIntent = CaptureOverlay::Intent::Normal;
     if (intent == CaptureIntent::Scroll) ovIntent = CaptureOverlay::Intent::Scroll;
     else if (intent == CaptureIntent::Record) ovIntent = CaptureOverlay::Intent::Record;
+    else if (intent == CaptureIntent::Translate) ovIntent = CaptureOverlay::Intent::Translate;
 
     for (const MonitorSnapshot& mon : desktop.monitors) {
         auto* ov = new CaptureOverlay(

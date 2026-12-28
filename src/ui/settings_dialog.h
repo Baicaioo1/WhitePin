@@ -82,6 +82,7 @@ private:
 
     // General -> Shortcuts
     QKeySequenceEdit* m_hkCapture = nullptr;
+    QKeySequenceEdit* m_hkTranslateCapture = nullptr;
     QKeySequenceEdit* m_hkPin = nullptr;
     QKeySequenceEdit* m_hkTogglePins = nullptr;
     QKeySequenceEdit* m_hkDisableCt = nullptr;

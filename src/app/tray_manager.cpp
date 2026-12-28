@@ -125,6 +125,7 @@ TrayManager::TrayManager(QObject* parent) : QObject(parent) {
 
     // Group 1: Core capture & recording actions (with crisp icons + right-aligned shortcuts)
     m_actCapture = m_menu->addAction(makeIcon(IconId::Select, iconTint, 16), QStringLiteral("截图"), this, &TrayManager::captureRequested);
+    m_actTranslateCapture = m_menu->addAction(makeIcon(IconId::Translate, iconTint, 16), QStringLiteral("翻译截图"), this, &TrayManager::translateCaptureRequested);
     m_menu->addAction(makeIcon(IconId::ScrollCapture, iconTint, 16), QStringLiteral("滚动长截图"), this, &TrayManager::scrollCaptureRequested);
 
     QMenu* recMenu = m_menu->addMenu(makeIcon(IconId::Record, iconTint, 16), QStringLiteral("录屏"));
@@ -202,6 +203,9 @@ void TrayManager::show() {
 void TrayManager::updateLabels(const AppSettings& s) {
     m_actCapture->setText(QStringLiteral("截图"));
     applyMenuShortcut(m_actCapture, hotkeyToMenuSequence(s.hotkeyCapture));
+
+    m_actTranslateCapture->setText(QStringLiteral("翻译截图"));
+    applyMenuShortcut(m_actTranslateCapture, hotkeyToMenuSequence(s.hotkeyTranslateCapture));
 
     m_actPin->setText(QStringLiteral("剪贴板贴图"));
     applyMenuShortcut(m_actPin, hotkeyToMenuSequence(s.hotkeyPin));

@@ -144,6 +144,8 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     connect(m_hotkeyMgr, &WinHotkeyManager::hotkeyTriggered, this, [this](const QString& actionId) {
         if (actionId == QLatin1String("capture")) {
             handleCapture();
+        } else if (actionId == QLatin1String("translateCapture")) {
+            handleTranslateCapture();
         } else if (actionId == QLatin1String("pin")) {
             handlePin();
         } else if (actionId == QLatin1String("togglePins")) {
@@ -154,6 +156,7 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     });
 
     connect(m_trayMgr, &TrayManager::captureRequested, this, &AppController::handleCapture);
+    connect(m_trayMgr, &TrayManager::translateCaptureRequested, this, &AppController::handleTranslateCapture);
     connect(m_trayMgr, &TrayManager::scrollCaptureRequested, this, &AppController::handleScrollStart);
     connect(m_trayMgr, &TrayManager::recordRequested, this, [this](RecordMode mode) {
         m_pendingRecordFormatOverride.clear();
@@ -338,6 +341,7 @@ void AppController::applySettings(const AppSettings& s, bool showConflicts, bool
         }
     };
     reg(QStringLiteral("capture"), s.hotkeyCapture);
+    reg(QStringLiteral("translateCapture"), s.hotkeyTranslateCapture);
     reg(QStringLiteral("pin"), s.hotkeyPin);
     reg(QStringLiteral("togglePins"), s.hotkeyTogglePins);
     reg(QStringLiteral("disableClickThrough"), s.hotkeyDisableClickThrough);
@@ -374,6 +378,18 @@ void AppController::handleCapture() {
     m_captureMgr->startCapture(
         m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
         CaptureController::CaptureIntent::Normal, m_settings.captureCornerRadius,
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
+}
+
+void AppController::handleTranslateCapture() {
+    if (m_scrollSession || m_recordSession) {
+        cancelActiveCaptureOrSession();
+        return;
+    }
+    if (!ensureScreenRecordingPermissionOrGuide()) return;
+    m_captureMgr->startCapture(
+        m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
+        CaptureController::CaptureIntent::Translate, m_settings.captureCornerRadius,
         m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings));
 }
 

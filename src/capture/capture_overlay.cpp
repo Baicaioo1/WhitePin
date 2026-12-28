@@ -1282,6 +1282,8 @@ void CaptureOverlay::paintEvent(QPaintEvent* event) {
     if (banner.isEmpty() && m_state == State::Hovering && m_intent != Intent::Normal) {
         if (m_intent == Intent::Scroll) {
             banner = QStringLiteral("请点击窗口或拖选要滚动长截图的区域 (Esc 取消)");
+        } else if (m_intent == Intent::Translate) {
+            banner = QStringLiteral("翻译截图：点击窗口或拖选要翻译的区域 (Esc 取消)");
         } else if (m_recordMode == RecordMode::Window) {
             const QString appLabel = m_hoverWindowTitle.isEmpty() ? QStringLiteral("当前窗口") : m_hoverWindowTitle;
             banner = QStringLiteral("App 窗口录制：%1 · %2×%3 · 点击锁定开始 (Esc 取消)")
@@ -1724,6 +1726,9 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
                     return;
                 }
                 showToast(QStringLiteral("录屏区域至少需 16×16 像素"));
+            } else if (m_intent == Intent::Translate) {
+                triggerTranslate(false);
+                return;
             }
         } else {
             m_state = State::Hovering;

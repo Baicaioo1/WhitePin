@@ -21,7 +21,8 @@ public:
     enum class CaptureIntent {
         Normal,
         Scroll,
-        Record
+        Record,
+        Translate
     };
 
     explicit CaptureController(

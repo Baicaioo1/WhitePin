@@ -97,6 +97,52 @@ QString mapGoogleTarget(const QString& code) {
     return code;
 }
 
+QString mapMyMemoryTarget(const QString& code) {
+    if (code == QLatin1String("zh-CN")) return QStringLiteral("zh-CN");
+    if (code == QLatin1String("zh-TW")) return QStringLiteral("zh-TW");
+    if (code == QLatin1String("en")) return QStringLiteral("en");
+    if (code == QLatin1String("ja")) return QStringLiteral("ja");
+    if (code == QLatin1String("ko")) return QStringLiteral("ko");
+    if (code == QLatin1String("fr")) return QStringLiteral("fr");
+    if (code == QLatin1String("de")) return QStringLiteral("de");
+    if (code == QLatin1String("es")) return QStringLiteral("es");
+    if (code == QLatin1String("ru")) return QStringLiteral("ru");
+    return code;
+}
+
+void appendSplitLongLine(QStringList& out, const QString& line, int maxUtf8Bytes) {
+    QString current;
+    int currentBytes = 0;
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar ch = line.at(i);
+        const int chBytes = QString(ch).toUtf8().size();
+        if (!current.isEmpty() && currentBytes + chBytes > maxUtf8Bytes) {
+            const int lastSpace = current.lastIndexOf(QLatin1Char(' '));
+            if (lastSpace > current.size() / 2) {
+                const QString head = current.left(lastSpace).trimmed();
+                const QString tail = current.mid(lastSpace + 1);
+                if (!head.isEmpty()) out.push_back(head);
+                current = tail;
+                currentBytes = current.toUtf8().size();
+            } else {
+                out.push_back(current);
+                current.clear();
+                currentBytes = 0;
+            }
+        }
+        current.append(ch);
+        currentBytes += chBytes;
+    }
+    if (!current.isEmpty()) {
+        out.push_back(current);
+    }
+}
+
+bool looksLikeHtmlResponse(const QByteArray& rawBody) {
+    const QByteArray head = rawBody.left(256).trimmed().toLower();
+    return head.startsWith("<!doctype") || head.startsWith("<html") || head.contains("<html");
+}
+
 QString jsonQuotedString(const QString& text) {
     const QByteArray arrBytes = QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
     QString s = QString::fromUtf8(arrBytes);
@@ -229,7 +275,7 @@ QVector<TranslateProviderPreset> providerPresets() {
          QStringLiteral("https://translate.googleapis.com/translate_a/single"),
          {},
          false, false, false, false, false, false,
-         QStringLiteral("免密钥直接调用 Google GTX 翻译；若国内无法直连，开启系统代理后 WhitePin 将自动继承。")},
+         QStringLiteral("免密钥直接调用 Google GTX 翻译；自动继承系统代理，遇到共享代理 IP 触发 HTTP 429 限流时自动降级到 MyMemory 公开 JSON 接口。")},
         {QStringLiteral("azure_translator"),
          QStringLiteral("微软 Azure 翻译（官方 API · 含免费额度）"),
          QStringLiteral("https://api.cognitive.microsofttranslator.com/translate"),
@@ -866,6 +912,119 @@ BuiltHttpRequest buildTranslateRequest(
     return req;
 }
 
+QVector<BuiltHttpRequest> buildMyMemoryFallbackRequests(
+    const QString& text,
+    const QString& targetLang) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return {};
+
+    constexpr int kMaxChunkBytes = 420;
+    QStringList pieces;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString& line : lines) {
+        if (line.toUtf8().size() <= kMaxChunkBytes) {
+            pieces.push_back(line);
+        } else {
+            appendSplitLongLine(pieces, line, kMaxChunkBytes);
+        }
+    }
+
+    QStringList chunks;
+    QString current;
+    int currentBytes = 0;
+    for (const QString& piece : pieces) {
+        const int pieceBytes = piece.toUtf8().size();
+        const int sepBytes = current.isEmpty() ? 0 : 1;
+        if (!current.isEmpty() && currentBytes + sepBytes + pieceBytes > kMaxChunkBytes) {
+            chunks.push_back(current);
+            current = piece;
+            currentBytes = pieceBytes;
+        } else {
+            if (!current.isEmpty()) {
+                current.append(QLatin1Char('\n'));
+                currentBytes += 1;
+            }
+            current.append(piece);
+            currentBytes += pieceBytes;
+        }
+    }
+    if (!current.isEmpty()) {
+        chunks.push_back(current);
+    }
+
+    const QString tl = mapMyMemoryTarget(targetLang);
+    QVector<BuiltHttpRequest> reqs;
+    reqs.reserve(chunks.size());
+    for (const QString& chunk : chunks) {
+        if (chunk.trimmed().isEmpty()) continue;
+        BuiltHttpRequest r;
+        r.method = QStringLiteral("GET");
+        const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(chunk));
+        r.url = QStringLiteral("https://api.mymemory.translated.net/get?q=%1&langpair=autodetect|%2")
+                    .arg(encoded, tl);
+        r.contentType.clear();
+        reqs.push_back(std::move(r));
+    }
+    return reqs;
+}
+
+TranslateResult parseMyMemoryResponse(
+    int httpStatus,
+    const QByteArray& rawBody) {
+    TranslateResult res;
+    res.httpStatus = httpStatus;
+
+    QJsonParseError jerr{};
+    const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &jerr);
+    if (jerr.error != QJsonParseError::NoError || !doc.isObject()) {
+        res.error = QStringLiteral("MyMemory 返回非有效 JSON (HTTP %1)").arg(httpStatus);
+        return res;
+    }
+    if (httpStatus < 200 || httpStatus >= 300) {
+        res.error = QStringLiteral("MyMemory 返回错误 (HTTP %1)").arg(httpStatus);
+        return res;
+    }
+
+    const QJsonObject obj = doc.object();
+    const int respStatus = obj.value(QStringLiteral("responseStatus")).toInt(0);
+    if (respStatus != 200 || obj.value(QStringLiteral("quotaFinished")).toBool(false)) {
+        res.error = QStringLiteral("MyMemory 备用接口配额已用尽或限流 (status=%1)").arg(respStatus);
+        return res;
+    }
+
+    const QString txt = extractJsonPath(obj, QStringLiteral("responseData.translatedText")).trimmed();
+    if (txt.isEmpty() ||
+        txt.contains(QStringLiteral("MYMEMORY WARNING"), Qt::CaseInsensitive) ||
+        txt.contains(QStringLiteral("QUERY LENGTH LIMIT EXCEEDED"), Qt::CaseInsensitive)) {
+        res.error = QStringLiteral("MyMemory 备用接口未返回有效译文");
+        return res;
+    }
+
+    res.translatedText = txt;
+    return res;
+}
+
+bool shouldFallbackGoogleFreeToMyMemory(
+    const TranslateConfig& cfg,
+    const BuiltHttpRequest& primaryReq,
+    int httpStatus,
+    const QString& transportError,
+    const TranslateResult& parsed) {
+    if (cfg.provider != QLatin1String("google_free")) return false;
+    const QUrl u(primaryReq.url);
+    if (u.host().compare(QStringLiteral("translate.googleapis.com"), Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (!transportError.trimmed().isEmpty()) return true;
+    if (httpStatus == 429 || httpStatus == 403 || httpStatus >= 500) return true;
+    if (!parsed.error.isEmpty() &&
+        (parsed.error.contains(QStringLiteral("非有效 JSON")) ||
+         parsed.error.contains(QStringLiteral("返回了网页")))) {
+        return true;
+    }
+    return false;
+}
+
 TranslateResult parseTranslateResponse(
     const TranslateConfig& cfg,
     int httpStatus,
@@ -876,6 +1035,20 @@ TranslateResult parseTranslateResponse(
     QJsonParseError jerr{};
     const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &jerr);
     if (jerr.error != QJsonParseError::NoError || doc.isNull()) {
+        if (httpStatus == 429) {
+            res.error = QStringLiteral("HTTP 429 · 请求过于频繁或当前代理节点出口 IP 已被限流（请切换代理节点，或在设置中改用 DeepSeek / 智谱 / Gemini 等 API）");
+            return res;
+        }
+        if (looksLikeHtmlResponse(rawBody)) {
+            if (httpStatus == 403) {
+                res.error = QStringLiteral("HTTP 403 · 翻译服务拒绝当前出口 IP 访问，请切换代理节点或检查 API 配置");
+            } else if (httpStatus >= 500) {
+                res.error = QStringLiteral("HTTP %1 · 翻译服务暂时不可用或代理连接异常，请稍后重试或切换节点").arg(httpStatus);
+            } else {
+                res.error = QStringLiteral("HTTP %1 · 接口返回了网页而非 JSON（可能被代理/防火墙拦截或接口地址有误）").arg(httpStatus);
+            }
+            return res;
+        }
         const QString preview = QString::fromUtf8(rawBody.left(300)).trimmed();
         res.error = QStringLiteral("HTTP %1 · 响应非有效 JSON: %2")
                         .arg(httpStatus)
@@ -1124,13 +1297,48 @@ struct TranslateService::Impl {
                 out.error = built.error;
             } else {
                 const win_http::HttpResponse http = dispatchHttp(built, job.cfg.timeoutSec);
+                const QString transportErr = QString::fromUtf8(http.error.c_str());
                 if (!http.error.empty()) {
-                    out.error = QString::fromUtf8(http.error.c_str());
+                    out.error = transportErr;
                 } else {
                     out = translator_util::parseTranslateResponse(
                         job.cfg,
                         http.statusCode,
                         QByteArray(http.body.data(), static_cast<int>(http.body.size())));
+                }
+
+                if (translator_util::shouldFallbackGoogleFreeToMyMemory(
+                        job.cfg, built, http.statusCode, transportErr, out)) {
+                    const QString target = job.targetOverride.isEmpty() ? job.cfg.targetLang : job.targetOverride;
+                    const QVector<BuiltHttpRequest> chunks =
+                        translator_util::buildMyMemoryFallbackRequests(job.text, target);
+                    if (!chunks.isEmpty() && chunks.size() <= 8) {
+                        QStringList translatedParts;
+                        translatedParts.reserve(chunks.size());
+                        bool allOk = true;
+                        for (const BuiltHttpRequest& chunkReq : chunks) {
+                            const win_http::HttpResponse fbHttp = dispatchHttp(chunkReq, job.cfg.timeoutSec);
+                            if (!fbHttp.error.empty()) {
+                                allOk = false;
+                                break;
+                            }
+                            const TranslateResult fbRes = translator_util::parseMyMemoryResponse(
+                                fbHttp.statusCode,
+                                QByteArray(fbHttp.body.data(), static_cast<int>(fbHttp.body.size())));
+                            if (!fbRes.error.isEmpty()) {
+                                allOk = false;
+                                break;
+                            }
+                            translatedParts.push_back(fbRes.translatedText);
+                        }
+                        if (allOk && !translatedParts.isEmpty()) {
+                            out.translatedText = translatedParts.join(QLatin1Char('\n'));
+                            out.error.clear();
+                            out.httpStatus = 200;
+                        } else if (!out.error.isEmpty()) {
+                            out.error += QStringLiteral("（已尝试自动切换备用免密钥通道，同样暂不可用）");
+                        }
+                    }
                 }
             }
 

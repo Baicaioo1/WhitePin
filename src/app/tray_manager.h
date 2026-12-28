@@ -22,6 +22,7 @@ public:
 
 signals:
     void captureRequested();
+    void translateCaptureRequested();
     void scrollCaptureRequested();
     void recordRequested(RecordMode mode = RecordMode::Region);
     void gifRecordRequested();
@@ -40,6 +41,7 @@ private:
     QSystemTrayIcon* m_tray = nullptr;
     QMenu* m_menu = nullptr;
     QAction* m_actCapture = nullptr;
+    QAction* m_actTranslateCapture = nullptr;
     QAction* m_actPin = nullptr;
     QAction* m_actToggle = nullptr;
     QAction* m_actDisableCt = nullptr;
