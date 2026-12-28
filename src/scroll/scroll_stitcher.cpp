@@ -90,10 +90,54 @@ double rectMad(
     return count > 0 ? (static_cast<double>(sum) / count) : 255.0;
 }
 
-double patchStdDev(const uint8_t* g, int w, int y0, int height, int x0, int x1) {
+double trimmedRectMad(
+    const uint8_t* a,
+    const uint8_t* b,
+    int w,
+    int yA,
+    int yB,
+    int height,
+    int x0,
+    int x1,
+    int rowStep,
+    int colStep,
+    double keepFraction = 0.75) {
+    if (height <= 0 || x1 <= x0) return 255.0;
+    const int estRows = (height + rowStep - 1) / std::max(1, rowStep);
+    std::vector<double> rowMads;
+    rowMads.reserve(static_cast<size_t>(std::max(1, estRows)));
+    for (int dy = 0; dy < height; dy += rowStep) {
+        const uint8_t* ra = a + static_cast<size_t>(yA + dy) * w;
+        const uint8_t* rb = b + static_cast<size_t>(yB + dy) * w;
+        uint64_t sum = 0;
+        uint64_t count = 0;
+        for (int x = x0; x < x1; x += colStep) {
+            sum += std::abs(static_cast<int>(ra[x]) - static_cast<int>(rb[x]));
+            ++count;
+        }
+        if (count > 0) {
+            rowMads.push_back(static_cast<double>(sum) / count);
+        }
+    }
+    if (rowMads.empty()) return 255.0;
+    std::sort(rowMads.begin(), rowMads.end());
+    const size_t keep = std::clamp<size_t>(
+        static_cast<size_t>(std::ceil(rowMads.size() * keepFraction)),
+        1,
+        rowMads.size());
+    double acc = 0.0;
+    for (size_t i = 0; i < keep; ++i) {
+        acc += rowMads[i];
+    }
+    return acc / static_cast<double>(keep);
+}
+
+double patchTextureScore(const uint8_t* g, int w, int y0, int height, int x0, int x1) {
     double sum = 0.0;
     double sumSq = 0.0;
+    double gradSum = 0.0;
     int count = 0;
+    int gradCount = 0;
     for (int dy = 0; dy < height; dy += 2) {
         const uint8_t* r = g + static_cast<size_t>(y0 + dy) * w;
         for (int x = x0; x < x1; x += 4) {
@@ -101,12 +145,18 @@ double patchStdDev(const uint8_t* g, int w, int y0, int height, int x0, int x1) 
             sum += v;
             sumSq += v * v;
             ++count;
+            if (x + 4 < x1) {
+                gradSum += std::abs(static_cast<int>(r[x + 4]) - static_cast<int>(r[x]));
+                ++gradCount;
+            }
         }
     }
     if (count <= 0) return 0.0;
     const double mean = sum / count;
     const double var = std::max(0.0, (sumSq / count) - mean * mean);
-    return std::sqrt(var);
+    const double stdDev = std::sqrt(var);
+    const double meanGrad = gradCount > 0 ? (gradSum / gradCount) : 0.0;
+    return stdDev + meanGrad * 1.4;
 }
 
 struct XInterval {
@@ -145,21 +195,30 @@ bool detectMovingHorizontalPane(
         smooth[x] = acc / cnt;
     }
 
-    std::vector<XInterval> rawIntervals;
-    bool inSeg = false;
-    int segStart = 0;
-    for (int x = 0; x < w; ++x) {
-        const bool active = (smooth[x] >= 1.25);
-        if (active && !inSeg) {
-            inSeg = true;
-            segStart = x;
-        } else if (!active && inSeg) {
-            inSeg = false;
-            rawIntervals.push_back({segStart, x});
+    auto collectIntervals = [&](double minDelta) -> std::vector<XInterval> {
+        std::vector<XInterval> raw;
+        bool inSeg = false;
+        int segStart = 0;
+        for (int x = 0; x < w; ++x) {
+            const bool active = (smooth[x] >= minDelta);
+            if (active && !inSeg) {
+                inSeg = true;
+                segStart = x;
+            } else if (!active && inSeg) {
+                inSeg = false;
+                raw.push_back({segStart, x});
+            }
         }
-    }
-    if (inSeg) {
-        rawIntervals.push_back({segStart, w});
+        if (inSeg) {
+            raw.push_back({segStart, w});
+        }
+        return raw;
+    };
+
+    std::vector<XInterval> rawIntervals = collectIntervals(1.25);
+    if (rawIntervals.empty()) {
+        // Fallback threshold for dark-mode / low-contrast apps (Cursor, VS Code, Slack, dark web pages)
+        rawIntervals = collectIntervals(0.9);
     }
     if (rawIntervals.empty()) return false;
 
@@ -349,82 +408,118 @@ StitchOutcome ScrollStitcher::appendFrame(const QImage& rawFrame) {
     }
 
     const int tplH = std::clamp(bandH / 4, 24, 96);
+    const int maxTplStart = std::max(bandTop, bandBottom - tplH);
 
-    // Template A: near bottom of prev scrollable band
-    int tplA = std::max(bandTop, bandBottom - 4 - tplH);
-    if (patchStdDev(prevGray.data(), w, tplA, tplH, matchX0, matchX1) < 4.0) {
-        for (int probe = tplA - 8; probe >= bandTop; probe -= 8) {
-            if (patchStdDev(prevGray.data(), w, probe, tplH, matchX0, matchX1) >= 4.0) {
-                tplA = probe;
-                break;
+    auto anchorWithMinTexture = [&](int preferredY) -> int {
+        const int startY = std::clamp(preferredY, bandTop, maxTplStart);
+        double bestScore = patchTextureScore(prevGray.data(), w, startY, tplH, matchX0, matchX1);
+        if (bestScore >= 3.0) {
+            return startY;
+        }
+        int bestY = startY;
+        for (int probe = startY - 8; probe >= bandTop; probe -= 8) {
+            const double sc = patchTextureScore(prevGray.data(), w, probe, tplH, matchX0, matchX1);
+            if (sc >= 3.0) {
+                return probe;
+            }
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestY = probe;
             }
         }
-    }
+        return bestY;
+    };
 
-    // Template B: near middle of prev scrollable band (handles large fast scroll steps)
-    int tplB = std::clamp(bandTop + (bandH - tplH) / 2, bandTop, std::max(bandTop, bandBottom - tplH));
-    if (patchStdDev(prevGray.data(), w, tplB, tplH, matchX0, matchX1) < 4.0) {
-        for (int probe = tplB - 8; probe >= bandTop; probe -= 8) {
-            if (patchStdDev(prevGray.data(), w, probe, tplH, matchX0, matchX1) >= 4.0) {
-                tplB = probe;
-                break;
-            }
-        }
-    }
+    // 3 downward-scroll templates preserving maximum detectable dy while dodging bottom-corner floating overlays
+    const int tplA = anchorWithMinTexture(bandBottom - 4 - tplH);
+    const int tplB = anchorWithMinTexture(bandBottom - 4 - tplH - std::max(24, tplH));
+    const int tplC = anchorWithMinTexture(bandTop + (bandH - tplH) / 2);
 
     struct Cand {
         double mad = 255.0;
         int dy = 0;
     };
-    std::vector<Cand> cands;
-    cands.reserve(512);
-
     const int minDy = 4;
     const int maxDy = bandH - 12;
 
-    auto collectForTemplate = [&](int tplStart) {
-        std::vector<Cand> local;
-        for (int y = tplStart - minDy; y >= bandTop; y -= 2) {
-            const int dy = tplStart - y;
-            if (dy < minDy || dy > maxDy) continue;
-            const double mad = rectMad(prevGray.data(), currGray.data(), w, tplStart, y, tplH, matchX0, matchX1, 2, 4);
-            local.push_back({mad, dy});
+    auto runMatchPass = [&](bool useTrimmed) -> int {
+        std::vector<Cand> cands;
+        cands.reserve(512);
+        auto collectForTemplate = [&](int tplStart) {
+            std::vector<Cand> local;
+            for (int y = tplStart - minDy; y >= bandTop; y -= 2) {
+                const int dy = tplStart - y;
+                if (dy < minDy || dy > maxDy) continue;
+                const double mad = useTrimmed
+                    ? trimmedRectMad(prevGray.data(), currGray.data(), w, tplStart, y, tplH, matchX0, matchX1, 2, 4, 0.80)
+                    : rectMad(prevGray.data(), currGray.data(), w, tplStart, y, tplH, matchX0, matchX1, 2, 4);
+                local.push_back({mad, dy});
+            }
+            std::sort(local.begin(), local.end(), [](const Cand& a, const Cand& b) { return a.mad < b.mad; });
+            const int take = std::min<int>(4, static_cast<int>(local.size()));
+            for (int i = 0; i < take; ++i) {
+                cands.push_back(local[i]);
+            }
+        };
+
+        collectForTemplate(tplA);
+        if (std::abs(tplB - tplA) >= 12) {
+            collectForTemplate(tplB);
         }
-        std::sort(local.begin(), local.end(), [](const Cand& a, const Cand& b) { return a.mad < b.mad; });
-        const int take = std::min<int>(4, static_cast<int>(local.size()));
-        for (int i = 0; i < take; ++i) {
-            cands.push_back(local[i]);
+        if (std::abs(tplC - tplA) >= 12 && std::abs(tplC - tplB) >= 12) {
+            collectForTemplate(tplC);
         }
-    };
+        if (cands.empty()) return -1;
 
-    collectForTemplate(tplA);
-    if (tplB != tplA) {
-        collectForTemplate(tplB);
-    }
-    if (cands.empty()) return out;
+        int foundDy = -1;
+        double bestMad = std::numeric_limits<double>::max();
+        double secondDistinctMad = std::numeric_limits<double>::max();
 
-    int bestDy = -1;
-    double bestFullMad = std::numeric_limits<double>::max();
-
-    for (const Cand& c : cands) {
-        for (int dy = c.dy - 2; dy <= c.dy + 2; ++dy) {
-            if (dy < minDy || dy > maxDy) continue;
-            const int overlapH = bandH - dy;
-            const double fullMad = rectMad(
-                prevGray.data(), currGray.data(), w, bandTop + dy, bandTop, overlapH, matchX0, matchX1, 2, 3);
-            if (fullMad < bestFullMad) {
-                bestFullMad = fullMad;
-                bestDy = dy;
+        for (const Cand& c : cands) {
+            for (int dy = c.dy - 2; dy <= c.dy + 2; ++dy) {
+                if (dy < minDy || dy > maxDy) continue;
+                const int overlapH = bandH - dy;
+                const double mad = useTrimmed
+                    ? trimmedRectMad(prevGray.data(), currGray.data(), w, bandTop + dy, bandTop, overlapH, matchX0, matchX1, 2, 3, 0.80)
+                    : rectMad(prevGray.data(), currGray.data(), w, bandTop + dy, bandTop, overlapH, matchX0, matchX1, 2, 3);
+                if (mad < bestMad) {
+                    if (foundDy >= 0 && std::abs(dy - foundDy) > 6) {
+                        secondDistinctMad = std::min(secondDistinctMad, bestMad);
+                    }
+                    bestMad = mad;
+                    foundDy = dy;
+                } else if (std::abs(dy - foundDy) > 6) {
+                    secondDistinctMad = std::min(secondDistinctMad, mad);
+                }
             }
         }
-    }
 
-    if (bestDy < minDy) return out;
-    const int overlapH = bandH - bestDy;
-    const double threshold = (overlapH < 48) ? 10.5 : 14.5;
-    if (bestFullMad >= threshold) {
-        return out;
+        if (foundDy < minDy) return -1;
+        const int overlapH = bandH - foundDy;
+        const double threshold = useTrimmed
+            ? ((overlapH < 48) ? 10.0 : 14.0)
+            : ((overlapH < 48) ? 10.5 : 14.5);
+        if (bestMad >= threshold) return -1;
+
+        const double overlapTex = patchTextureScore(prevGray.data(), w, bandTop + foundDy, overlapH, matchX0, matchX1);
+        const double minTex = useTrimmed ? 3.0 : 2.0;
+        const double minGap = useTrimmed ? 0.8 : 0.6;
+        if (overlapTex < minTex && secondDistinctMad < bestMad + minGap) {
+            return -1;
+        }
+        if (useTrimmed && secondDistinctMad < bestMad + 0.35 && overlapTex < 12.0) {
+            return -1;
+        }
+        return foundDy;
+    };
+
+    // Pass 1: exact full-overlap MAD (preserves pixel-accurate alignment on clean pages)
+    int bestDy = runMatchPass(false);
+    // Pass 2: trimmed 80%-best-row MAD fallback (immune to floating buttons, blinking cursors, sticky toasts)
+    if (bestDy < minDy) {
+        bestDy = runMatchPass(true);
     }
+    if (bestDy < minDy) return out;
 
     // Commit band & pane bounds
     if (!m_bandLocked) {
@@ -575,22 +670,36 @@ QImage ScrollStitcher::resultImage() const {
 }
 
 QImage ScrollStitcher::previewImage(int maxWidth, int maxHeight) const {
-    if (maxWidth <= 0 || maxHeight <= 0 || m_width <= 0) return {};
+    if (maxWidth <= 0 || maxHeight <= 0 || m_firstFrame.isNull() || m_width <= 0) return {};
     const int totH = totalHeight();
     if (totH <= 0) return {};
-    const double scale = std::min(static_cast<double>(maxWidth) / m_width,
+
+    const bool cropSides = m_bandLocked && hasStaticSidebars() && m_cropStaticSidebars;
+    const int srcX = cropSides ? m_paneLeft : 0;
+    const int srcW = cropSides ? (m_paneRight - m_paneLeft) : m_width;
+    if (srcW <= 0) return {};
+
+    const double scale = std::min(static_cast<double>(maxWidth) / srcW,
                                   static_cast<double>(maxHeight) / totH);
-    const int outW = std::max(1, static_cast<int>(std::lround(m_width * scale)));
+    const int outW = std::max(1, static_cast<int>(std::lround(srcW * scale)));
     const int outH = std::max(1, static_cast<int>(std::lround(totH * scale)));
     QImage out(outW, outH, QImage::Format_ARGB32);
     out.fill(Qt::transparent);
     QPainter p(&out);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    if (!m_bandLocked) {
+        // Show frame 1 immediately instead of a transparent/black preview before the first match locks.
+        p.drawImage(QRectF(0.0, 0.0, outW, outH), m_firstFrame);
+        p.end();
+        return out;
+    }
+
     int y = 0;
     auto drawSlice = [&](const QImage& img) {
         if (img.isNull() || img.height() <= 0) return;
         const QRectF dst(0.0, y * scale, outW, std::max(1.0, img.height() * scale));
-        p.drawImage(dst, img);
+        p.drawImage(dst, img, QRectF(srcX, 0, srcW, img.height()));
         y += img.height();
     };
     if (!m_header.isNull()) drawSlice(m_header);

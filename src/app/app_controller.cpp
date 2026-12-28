@@ -11,6 +11,7 @@
 #include "platform/win_capture.h"
 #include "platform/win_hotkey.h"
 #include "platform/win_window_style.h"
+#include "record/app_window_picker.h"
 #include "record/record_session.h"
 #include "scroll/scroll_capture_session.h"
 #include "translate/overlay_translator.h"
@@ -59,6 +60,7 @@ AppController::AppController(QObject* parent) : QObject(parent) {
     });
     connect(m_captureMgr, &CaptureController::scrollCaptureRequested, this, &AppController::startScrollSession);
     connect(m_captureMgr, &CaptureController::recordTargetRequested, this, &AppController::startRecordTarget);
+    connect(m_captureMgr, &CaptureController::windowPickerRequested, this, &AppController::openAppWindowPicker);
     connect(m_captureMgr, &CaptureController::recordRequested, this,
             [this](const QRect& phys, const QRect& log, double dpr) {
                 startRecordTarget(RecordTarget{RecordMode::Region, phys, log, 0, QString(), dpr});
@@ -107,9 +109,12 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                 job.pin->setOverlayTranslating(false, QStringLiteral("未检测到需要翻译的文字"));
                 return;
             }
+            job.blocks = overlay_translator::buildTranslationBlocks(job.baseImage, job.lines, job.allLines);
             const bool useMarkers = translator_util::isLlmProvider(effectiveCfg.provider);
-            const QString packed = overlay_translator::packOcrLinesForTranslation(job.lines, useMarkers);
-            job.pin->setOverlayTranslating(true, QStringLiteral("正在覆盖翻译 (%1 行)...").arg(job.lines.size()));
+            const QString packed = overlay_translator::packBlocksForTranslation(job.blocks, useMarkers);
+            job.pin->setOverlayTranslating(true, QStringLiteral("正在覆盖翻译 (%1 块/%2 行)...")
+                                                     .arg(job.blocks.size())
+                                                     .arg(job.lines.size()));
             const quint64 transId = m_translateService->translateAsync(effectiveCfg, packed);
             m_pendingOverlayTrans.insert(transId, std::move(job));
             return;
@@ -139,9 +144,9 @@ AppController::AppController(QObject* parent) : QObject(parent) {
                     job.pin->setOverlayTranslating(false, QStringLiteral("翻译失败：%1").arg(res.error));
                     return;
                 }
-                const QStringList transLines = overlay_translator::unpackTranslatedLines(res.translatedText, job.lines.size());
-                const QImage rendered = overlay_translator::renderTranslatedOverlayImage(
-                    job.baseImage, job.lines, transLines, job.allLines);
+                const QStringList transBlocks = overlay_translator::unpackTranslatedLines(res.translatedText, job.blocks.size());
+                const QImage rendered = overlay_translator::renderTranslatedBlocksImage(
+                    job.baseImage, job.blocks, transBlocks, job.allLines);
                 if (job.compareStacked) {
                     const QImage stacked = overlay_translator::renderCompareStackedImage(job.baseImage, rendered);
                     job.pin->setOverlayTranslationResult(stacked, res.translatedText);
@@ -424,13 +429,57 @@ void AppController::handleScrollStart() {
 void AppController::handleRecordStart(RecordMode mode) {
     if (!ensureScreenRecordingPermissionOrGuide()) return;
     cancelActiveCaptureOrSession();
-    const RecordMode effMode = (mode == RecordMode::Region)
-        ? recordModeFromKey(m_settings.recordMode)
-        : mode;
+    if (mode == RecordMode::Window) {
+        openAppWindowPicker();
+        return;
+    }
     m_captureMgr->startCapture(
         m_settings.saveDir, m_settings.saveFormat, m_settings.jpegQuality, m_settings.ocrLanguage,
         CaptureController::CaptureIntent::Record, m_settings.captureCornerRadius,
-        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings), effMode);
+        m_settings.translateDisplayMode, TranslateConfig::fromSettings(m_settings), mode);
+}
+
+void AppController::openAppWindowPicker() {
+    if (!ensureScreenRecordingPermissionOrGuide()) return;
+    cancelActiveCaptureOrSession();
+    if (m_windowPickerDlg) {
+        m_windowPickerDlg->refreshWindows();
+        m_windowPickerDlg->raise();
+        m_windowPickerDlg->activateWindow();
+        activateAppForDialog(m_windowPickerDlg);
+        return;
+    }
+    auto* dlg = new AppWindowPickerDialog();
+    dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+    connect(dlg, &AppWindowPickerDialog::windowSelected, this, [this, dlg](const AppWindowInfo& chosen) {
+        dlg->hide();
+        activateAppWindow(chosen.windowId, chosen.pid);
+        const AppWindowInfo picked = chosen;
+        QTimer::singleShot(240, this, [this, picked]() {
+            QRect phys = picked.physicalRect;
+            QRect log = picked.logicalRect;
+            QRect livePhys;
+            QRect liveLog;
+            bool minimized = false;
+            if (queryWindowBounds(picked.windowId, &livePhys, &liveLog, &minimized) &&
+                !livePhys.isEmpty() && !liveLog.isEmpty()) {
+                phys = livePhys;
+                log = liveLog;
+            }
+            const double dpr = (!log.isEmpty() && log.width() > 0)
+                ? static_cast<double>(phys.width()) / log.width()
+                : (picked.dpr > 0.0 ? picked.dpr : 1.0);
+            const QString label = (!picked.appName.isEmpty() && !picked.windowTitle.isEmpty())
+                ? QStringLiteral("%1 · %2").arg(picked.appName, picked.windowTitle)
+                : (!picked.windowTitle.isEmpty() ? picked.windowTitle : picked.appName);
+            startRecordTarget(RecordTarget{RecordMode::Window, phys, log, picked.windowId, label, dpr});
+        });
+    });
+    m_windowPickerDlg = dlg;
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+    activateAppForDialog(dlg);
 }
 
 void AppController::handlePin() {
@@ -523,7 +572,14 @@ void AppController::handleTranslateClipboard() {
 
 void AppController::startScrollSession(const QRect& physRect, const QRect& logRect, double dpr) {
     cancelActiveCaptureOrSession();
-    auto* session = new ScrollCaptureSession(physRect, logRect, dpr, m_settings.captureCornerRadius, this);
+    ScrollCaptureOptions opts;
+    opts.autoMode = (m_settings.scrollMode != QLatin1String("manual"));
+    opts.speed = m_settings.scrollSpeed;
+    opts.maxHeight = m_settings.scrollMaxHeight;
+    opts.cropSidebars = m_settings.scrollCropSidebars;
+    opts.autoToTop = m_settings.scrollAutoToTop;
+    opts.autoStop = m_settings.scrollAutoStop;
+    auto* session = new ScrollCaptureSession(physRect, logRect, dpr, m_settings.captureCornerRadius, opts, this);
     m_scrollSession = session;
 
     connect(session, &ScrollCaptureSession::finishedCopy, this, [this, session](const QImage& img) {

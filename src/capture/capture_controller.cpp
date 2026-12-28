@@ -137,6 +137,10 @@ void CaptureController::startCapture(
                     cleanupOverlays();
                     emit recordTargetRequested(target);
                 });
+        connect(ov, &CaptureOverlay::windowPickerRequested, this, [this]() {
+            cleanupOverlays();
+            emit windowPickerRequested();
+        });
         connect(ov, &CaptureOverlay::translateImageRequested, this,
                 [this](const QImage& baked, const QPoint& anchor) {
                     cleanupOverlays();

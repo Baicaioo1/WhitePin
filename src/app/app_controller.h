@@ -3,6 +3,7 @@
 #include "app/settings.h"
 #include "ocr/ocr_worker.h"
 #include "record/record_types.h"
+#include "translate/overlay_translator.h"
 
 #include <QHash>
 #include <QImage>
@@ -12,6 +13,7 @@
 #include <QRect>
 #include <QVector>
 
+class AppWindowPickerDialog;
 class CaptureController;
 class MacPermissionDialog;
 class OcrService;
@@ -43,6 +45,7 @@ private:
         QImage baseImage;
         QVector<OcrQtLine> allLines;
         QVector<OcrQtLine> lines;
+        QVector<overlay_translator::TranslationBlock> blocks;
         bool compareStacked = false;
     };
 
@@ -64,6 +67,7 @@ private:
         bool compareStacked = false);
     void startScrollSession(const QRect& physRect, const QRect& logRect, double dpr);
     void startRecordTarget(const RecordTarget& target);
+    void openAppWindowPicker();
     void saveImageWithDialog(const QImage& img, const QString& prefix);
     TranslatePopup* ensureTranslatePopup();
     UpdateDialog* ensureUpdateDialog();
@@ -92,6 +96,7 @@ private:
     QPointer<TranslatePopup> m_translatePopup;
     QPointer<ScrollCaptureSession> m_scrollSession;
     QPointer<RecordSession> m_recordSession;
+    QPointer<AppWindowPickerDialog> m_windowPickerDlg;
 
     quint64 m_pendingUpdateCheckReq = 0;
     bool m_pendingUpdateCheckSilent = false;

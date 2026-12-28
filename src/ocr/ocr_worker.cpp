@@ -154,7 +154,12 @@ OcrQtResult runOcrSync(const QImage& sourceImg, const QString& langTag) {
     }
 
     const std::wstring langW = langTag.toStdWString();
+#ifdef Q_OS_MACOS
+    // macOS Vision handles mixed dark/light UI natively; avoid inverting colorful cards first.
+    const bool primaryInvert = false;
+#else
     const bool primaryInvert = (bgLum < 115);
+#endif
     win_ocr::OcrResult raw = runPass(canvas, primaryInvert, langW);
 
     if (raw.error.empty() && (raw.lines.empty() || raw.fullText.size() <= 1)) {

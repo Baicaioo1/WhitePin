@@ -824,7 +824,60 @@ SettingsDialog::SettingsDialog(
         m_stack->addWidget(wrapScrollPage(page));
     }
 
-    // --- Stack 7: 录屏与保存 / 高帧率录屏 ---
+    // --- Stack 7: 录屏与保存 / 滚动长截图 ---
+    {
+        QVBoxLayout* lay = nullptr;
+        QWidget* page = makeSectionPage(&lay);
+        lay->addWidget(makePageTitle(QStringLiteral("滚动长截图"), page));
+
+        QFrame* scrollCard = makeMacCard(page);
+        auto* scrollLay = new QVBoxLayout(scrollCard);
+        scrollLay->setContentsMargins(0, 4, 0, 4);
+        scrollLay->setSpacing(0);
+
+        m_scrollModeCombo = new QComboBox(scrollCard);
+        configureCombo(m_scrollModeCombo);
+        m_scrollModeCombo->addItem(QStringLiteral("自动向下滚动（推荐）"), QStringLiteral("auto"));
+        m_scrollModeCombo->addItem(QStringLiteral("手动滚轮控制"), QStringLiteral("manual"));
+
+        m_scrollSpeedCombo = new QComboBox(scrollCard);
+        configureCombo(m_scrollSpeedCombo);
+        m_scrollSpeedCombo->addItem(QStringLiteral("慢速（高精度 · 适合复杂页面）"), QStringLiteral("slow"));
+        m_scrollSpeedCombo->addItem(QStringLiteral("中速（均衡 · 推荐）"), QStringLiteral("medium"));
+        m_scrollSpeedCombo->addItem(QStringLiteral("快速（高效长网页）"), QStringLiteral("fast"));
+
+        m_scrollMaxHeightCombo = new QComboBox(scrollCard);
+        configureCombo(m_scrollMaxHeightCombo);
+        m_scrollMaxHeightCombo->addItem(QStringLiteral("12000 px"), 12000);
+        m_scrollMaxHeightCombo->addItem(QStringLiteral("24000 px（默认）"), 24000);
+        m_scrollMaxHeightCombo->addItem(QStringLiteral("40000 px"), 40000);
+        m_scrollMaxHeightCombo->addItem(QStringLiteral("60000 px"), 60000);
+
+        m_scrollCropSidebarsSwitch = new MacSwitch(scrollCard);
+        m_scrollAutoToTopSwitch = new MacSwitch(scrollCard);
+        m_scrollAutoStopSwitch = new MacSwitch(scrollCard);
+
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("默认滚动方式"), m_scrollModeCombo, scrollCard));
+        scrollLay->addWidget(makeHairline(scrollCard));
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("自动滚动速度"), m_scrollSpeedCombo, scrollCard));
+        scrollLay->addWidget(makeHairline(scrollCard));
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("最大拼接高度"), m_scrollMaxHeightCombo, scrollCard));
+        scrollLay->addWidget(makeHairline(scrollCard));
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("自动裁剪静态侧边栏"), makeSwitchWrap(m_scrollCropSidebarsSwitch, scrollCard), scrollCard));
+        scrollLay->addWidget(makeHairline(scrollCard));
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("自动滚动前先回到顶部"), makeSwitchWrap(m_scrollAutoToTopSwitch, scrollCard), scrollCard));
+        scrollLay->addWidget(makeHairline(scrollCard));
+        scrollLay->addWidget(makeSettingRow(QStringLiteral("触底自动停止滚动"), makeSwitchWrap(m_scrollAutoStopSwitch, scrollCard), scrollCard));
+        lay->addWidget(scrollCard);
+        lay->addWidget(makeHintLabel(
+            QStringLiteral("捕获过程中可随时切换自动/手动滚动；为避免聊天软件或无限流页面误触发下拉刷新或加载历史记录，"
+                           "“先回到顶部”默认关闭，直接从当前位置稳定向下拼接。开启“自动裁剪静态侧边栏”可只保留中间滚动正文区。"),
+            page));
+        lay->addStretch(1);
+        m_stack->addWidget(wrapScrollPage(page));
+    }
+
+    // --- Stack 8: 录屏与保存 / 高帧率录屏 ---
     {
         QVBoxLayout* lay = nullptr;
         QWidget* page = makeSectionPage(&lay);
@@ -872,7 +925,7 @@ SettingsDialog::SettingsDialog(
         m_stack->addWidget(wrapScrollPage(page));
     }
 
-    // --- Stack 8: 软件更新 / 版本与检查 ---
+    // --- Stack 9: 软件更新 / 版本与检查 ---
     {
         QVBoxLayout* lay = nullptr;
         QWidget* page = makeSectionPage(&lay);
@@ -915,7 +968,7 @@ SettingsDialog::SettingsDialog(
         m_stack->addWidget(wrapScrollPage(page));
     }
 
-    // --- Stack 9: 软件更新 / 下载线路与策略 ---
+    // --- Stack 10: 软件更新 / 下载线路与策略 ---
     {
         QVBoxLayout* lay = nullptr;
         QWidget* page = makeSectionPage(&lay);
@@ -999,11 +1052,12 @@ SettingsDialog::SettingsDialog(
         },
         {
             {QStringLiteral("保存路径与图片"), 6, static_cast<int>(IconId::Folder)},
-            {QStringLiteral("高帧率录屏"), 7, static_cast<int>(IconId::Record)},
+            {QStringLiteral("滚动长截图"), 7, static_cast<int>(IconId::ScrollCapture)},
+            {QStringLiteral("高帧率录屏"), 8, static_cast<int>(IconId::Record)},
         },
         {
-            {QStringLiteral("版本与检查"), 8, static_cast<int>(IconId::Update)},
-            {QStringLiteral("下载线路与策略"), 9, static_cast<int>(IconId::Shield)},
+            {QStringLiteral("版本与检查"), 9, static_cast<int>(IconId::Update)},
+            {QStringLiteral("下载线路与策略"), 10, static_cast<int>(IconId::Shield)},
         },
     };
 
@@ -1407,6 +1461,21 @@ void SettingsDialog::setSettings(const AppSettings& s) {
     m_saveFormatCombo->setCurrentIndex(fmtIdx >= 0 ? fmtIdx : 0);
     m_jpegQualitySpin->setValue(s.jpegQuality);
 
+    const int sModeIdx = m_scrollModeCombo->findData(s.scrollMode);
+    m_scrollModeCombo->setCurrentIndex(sModeIdx >= 0 ? sModeIdx : 0);
+    const int sSpdIdx = m_scrollSpeedCombo->findData(s.scrollSpeed);
+    m_scrollSpeedCombo->setCurrentIndex(sSpdIdx >= 0 ? sSpdIdx : 1);
+    const int clampedMaxH = std::clamp(s.scrollMaxHeight, 4000, 60000);
+    int sMaxIdx = m_scrollMaxHeightCombo->findData(clampedMaxH);
+    if (sMaxIdx < 0) {
+        m_scrollMaxHeightCombo->addItem(QStringLiteral("%1 px（自定义）").arg(clampedMaxH), clampedMaxH);
+        sMaxIdx = m_scrollMaxHeightCombo->count() - 1;
+    }
+    m_scrollMaxHeightCombo->setCurrentIndex(sMaxIdx);
+    m_scrollCropSidebarsSwitch->setChecked(s.scrollCropSidebars);
+    m_scrollAutoToTopSwitch->setChecked(s.scrollAutoToTop);
+    m_scrollAutoStopSwitch->setChecked(s.scrollAutoStop);
+
     const int rModeIdx = m_recordModeCombo->findData(s.recordMode);
     m_recordModeCombo->setCurrentIndex(rModeIdx >= 0 ? rModeIdx : 0);
     const int rFmtIdx = m_recordFormatCombo->findData(s.recordFormat);
@@ -1471,6 +1540,13 @@ AppSettings SettingsDialog::currentSettings() const {
     s.saveDir = m_saveDirEdit->text().trimmed();
     s.saveFormat = m_saveFormatCombo->currentData().toString();
     s.jpegQuality = m_jpegQualitySpin->value();
+
+    s.scrollMode = m_scrollModeCombo->currentData().toString();
+    s.scrollSpeed = m_scrollSpeedCombo->currentData().toString();
+    s.scrollMaxHeight = m_scrollMaxHeightCombo->currentData().toInt();
+    s.scrollCropSidebars = m_scrollCropSidebarsSwitch->isChecked();
+    s.scrollAutoToTop = m_scrollAutoToTopSwitch->isChecked();
+    s.scrollAutoStop = m_scrollAutoStopSwitch->isChecked();
 
     s.recordMode = m_recordModeCombo->currentData().toString();
     s.recordFormat = m_recordFormatCombo->currentData().toString();

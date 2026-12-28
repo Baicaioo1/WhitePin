@@ -4,7 +4,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(WhitePin VERSION 1.3.10 LANGUAGES CXX)
+project(WhitePin VERSION 1.3.11 LANGUAGES CXX)
 
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)
@@ -103,6 +103,8 @@ set(WHITEPIN_COMMON_SOURCES
     src/scroll/scroll_capture_session.h
     src/scroll/scroll_capture_session.cpp
     src/record/record_types.h
+    src/record/app_window_picker.h
+    src/record/app_window_picker.cpp
     src/record/frame_capturer.h
     src/record/gif_encoder.h
     src/record/gif_encoder.cpp

@@ -1,6 +1,7 @@
 #include "platform/win_window_detector.h"
 #include "platform/mac_coords.h"
 
+#include <QImage>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -364,6 +365,250 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
         g_windowMetaMap = std::move(nextMetaMap);
     }
     return out;
+}
+
+QPixmap nsImageToQPixmap(NSImage* img, int logicalSize = 32) {
+    if (!img) return {};
+    const int scale = 2;
+    const int px = std::max(1, logicalSize * scale);
+    NSRect proposed = NSMakeRect(0, 0, logicalSize, logicalSize);
+    CGImageRef cgImg = [img CGImageForProposedRect:&proposed context:nil hints:nil];
+    if (!cgImg) return {};
+
+    QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+    if (out.isNull()) return {};
+    out.fill(Qt::transparent);
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        out.bits(),
+        static_cast<size_t>(px),
+        static_cast<size_t>(px),
+        8,
+        static_cast<size_t>(out.bytesPerLine()),
+        cs,
+        kCGBitmapByteOrder32Host | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return {};
+
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, px, px), cgImg);
+    CGContextRelease(ctx);
+    out.setDevicePixelRatio(static_cast<qreal>(scale));
+    return QPixmap::fromImage(out);
+}
+
+std::vector<AppWindowInfo> listRecordableAppWindows(uint32_t excludePid) {
+    std::vector<AppWindowInfo> raw;
+    @autoreleasepool {
+        const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+        std::unordered_map<pid_t, NSRunningApplication*> regularApps;
+        std::unordered_map<pid_t, QPixmap> iconCache;
+
+        for (NSRunningApplication* app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+            if (!app || app.terminated) continue;
+            if (app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
+            const pid_t pid = app.processIdentifier;
+            if (pid <= 0 || static_cast<uint32_t>(pid) == excludePid) continue;
+            regularApps[pid] = app;
+        }
+
+        CFArrayRef list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID);
+        if (!list) return raw;
+
+        std::unordered_map<pid_t, bool> pidHasTitledOrOnscreen;
+        const CFIndex count = CFArrayGetCount(list);
+        raw.reserve(static_cast<size_t>(count));
+
+        for (CFIndex i = 0; i < count; ++i) {
+            NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, i);
+            if (!info) continue;
+
+            NSNumber* pidNum = info[(__bridge NSString*)kCGWindowOwnerPID];
+            if (!pidNum) continue;
+            const pid_t pid = static_cast<pid_t>(pidNum.intValue);
+            auto appIt = regularApps.find(pid);
+            if (appIt == regularApps.end()) continue;
+
+            NSNumber* layerNum = info[(__bridge NSString*)kCGWindowLayer];
+            if (!layerNum || layerNum.intValue != 0) continue;
+
+            NSNumber* alphaNum = info[(__bridge NSString*)kCGWindowAlpha];
+            if (alphaNum && alphaNum.doubleValue <= 0.01) continue;
+
+            NSDictionary* boundsDict = info[(__bridge NSString*)kCGWindowBounds];
+            CGRect cgBounds = CGRectZero;
+            if (!boundsDict || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &cgBounds)) {
+                continue;
+            }
+            if (cgBounds.size.width < 100.0 || cgBounds.size.height < 80.0) continue;
+
+            NSNumber* winIdNum = info[(__bridge NSString*)kCGWindowNumber];
+            const uintptr_t wid = winIdNum ? static_cast<uintptr_t>(winIdNum.unsignedLongLongValue) : 0;
+            if (wid == 0) continue;
+
+            NSNumber* onScreenNum = info[(__bridge NSString*)kCGWindowIsOnscreen];
+            const bool isOnScreen = onScreenNum ? onScreenNum.boolValue : NO;
+
+            NSRunningApplication* app = appIt->second;
+            NSString* ownerName = info[(__bridge NSString*)kCGWindowOwnerName];
+            NSString* winName = info[(__bridge NSString*)kCGWindowName];
+            QString qApp = app.localizedName ? QString::fromNSString(app.localizedName).trimmed() : QString();
+            if (qApp.isEmpty() && ownerName) qApp = QString::fromNSString(ownerName).trimmed();
+            const QString qTitle = winName ? QString::fromNSString(winName).trimmed() : QString();
+
+            if (!qTitle.isEmpty() || isOnScreen) {
+                pidHasTitledOrOnscreen[pid] = true;
+            }
+
+            if (!iconCache.contains(pid)) {
+                iconCache[pid] = nsImageToQPixmap(app.icon, 32);
+            }
+
+            AppWindowInfo wi;
+            wi.windowId = wid;
+            wi.pid = static_cast<uint32_t>(pid);
+            wi.appName = qApp;
+            wi.windowTitle = qTitle;
+            wi.physicalRect = mac_coords::cgRectToPhysical(topo, cgBounds);
+            wi.logicalRect = QRect(
+                qRound(cgBounds.origin.x),
+                qRound(cgBounds.origin.y),
+                std::max(1, qRound(cgBounds.size.width)),
+                std::max(1, qRound(cgBounds.size.height)));
+            wi.dpr = (wi.logicalRect.width() > 0)
+                ? static_cast<double>(wi.physicalRect.width()) / wi.logicalRect.width()
+                : 1.0;
+            wi.minimized = !isOnScreen;
+            wi.appIcon = iconCache[pid];
+            raw.push_back(std::move(wi));
+        }
+        CFRelease(list);
+
+        // Drop untitled offscreen helper windows when the app already exposes real titled/onscreen windows
+        std::vector<AppWindowInfo> filtered;
+        filtered.reserve(raw.size());
+        std::unordered_map<pid_t, bool> pidKeptFallback;
+        for (AppWindowInfo& wi : raw) {
+            const pid_t pid = static_cast<pid_t>(wi.pid);
+            if (wi.windowTitle.isEmpty() && wi.minimized) {
+                if (pidHasTitledOrOnscreen[pid] || pidKeptFallback[pid] ||
+                    wi.logicalRect.width() < 200 || wi.logicalRect.height() < 120) {
+                    continue;
+                }
+                pidKeptFallback[pid] = true;
+            }
+            filtered.push_back(std::move(wi));
+        }
+
+        // Preserve z-order for onscreen windows first, then group minimized/offscreen windows by app name
+        std::vector<AppWindowInfo> onscreen;
+        std::vector<AppWindowInfo> offscreen;
+        for (AppWindowInfo& wi : filtered) {
+            if (!wi.minimized) onscreen.push_back(std::move(wi));
+            else offscreen.push_back(std::move(wi));
+        }
+        std::sort(offscreen.begin(), offscreen.end(), [](const AppWindowInfo& a, const AppWindowInfo& b) {
+            const int cmp = QString::compare(a.appName, b.appName, Qt::CaseInsensitive);
+            if (cmp != 0) return cmp < 0;
+            return QString::compare(a.windowTitle, b.windowTitle, Qt::CaseInsensitive) < 0;
+        });
+        onscreen.insert(onscreen.end(),
+                        std::make_move_iterator(offscreen.begin()),
+                        std::make_move_iterator(offscreen.end()));
+        return onscreen;
+    }
+}
+
+bool activateAppWindow(uintptr_t windowId, uint32_t pid) {
+    if (pid == 0) return false;
+    @autoreleasepool {
+        NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:static_cast<pid_t>(pid)];
+        if (!app || app.terminated) return false;
+        if (app.hidden) {
+            [app unhide];
+        }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [app activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+
+        if (AXIsProcessTrusted() && windowId != 0) {
+            QString targetTitle;
+            QRect targetBounds;
+            if (CFArrayRef list = CGWindowListCopyWindowInfo(
+                    kCGWindowListOptionIncludingWindow,
+                    static_cast<CGWindowID>(windowId))) {
+                if (CFArrayGetCount(list) > 0) {
+                    NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, 0);
+                    if (NSString* wn = info[(__bridge NSString*)kCGWindowName]) {
+                        targetTitle = QString::fromNSString(wn).trimmed();
+                    }
+                    if (NSDictionary* bd = info[(__bridge NSString*)kCGWindowBounds]) {
+                        CGRect r = CGRectZero;
+                        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bd, &r)) {
+                            targetBounds = QRect(qRound(r.origin.x), qRound(r.origin.y), qRound(r.size.width), qRound(r.size.height));
+                        }
+                    }
+                }
+                CFRelease(list);
+            }
+
+            ScopedCf<AXUIElementRef> appElem(AXUIElementCreateApplication(static_cast<pid_t>(pid)));
+            CFTypeRef winsVal = nullptr;
+            if (appElem.ptr &&
+                AXUIElementCopyAttributeValue(appElem.ptr, kAXWindowsAttribute, &winsVal) == kAXErrorSuccess &&
+                winsVal && CFGetTypeID(winsVal) == CFArrayGetTypeID()) {
+                CFArrayRef arr = static_cast<CFArrayRef>(winsVal);
+                const CFIndex count = CFArrayGetCount(arr);
+                AXUIElementRef matchWin = nullptr;
+                const mac_coords::DisplayTopology topo = cachedTopology();
+                for (CFIndex i = 0; i < count; ++i) {
+                    AXUIElementRef wEl = static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i));
+                    if (!wEl) continue;
+                    if (!targetTitle.isEmpty()) {
+                        CFTypeRef titleVal = nullptr;
+                        if (AXUIElementCopyAttributeValue(wEl, kAXTitleAttribute, &titleVal) == kAXErrorSuccess && titleVal) {
+                            if (CFGetTypeID(titleVal) == CFStringGetTypeID()) {
+                                const QString axTitle = QString::fromCFString(static_cast<CFStringRef>(titleVal)).trimmed();
+                                if (axTitle == targetTitle) {
+                                    matchWin = wEl;
+                                    CFRelease(titleVal);
+                                    break;
+                                }
+                            }
+                            CFRelease(titleVal);
+                        }
+                    }
+                    if (!matchWin && !targetBounds.isEmpty()) {
+                        QRect wr;
+                        if (readAxRect(wEl, topo, QRect(), &wr) && !wr.isEmpty()) {
+                            const QRect targetPhys = mac_coords::cgRectToPhysical(
+                                topo, CGRectMake(targetBounds.x(), targetBounds.y(), targetBounds.width(), targetBounds.height()));
+                            if (std::abs(wr.left() - targetPhys.left()) <= 6 &&
+                                std::abs(wr.top() - targetPhys.top()) <= 6 &&
+                                std::abs(wr.width() - targetPhys.width()) <= 6 &&
+                                std::abs(wr.height() - targetPhys.height()) <= 6) {
+                                matchWin = wEl;
+                            }
+                        }
+                    }
+                }
+                if (!matchWin && count > 0) {
+                    matchWin = static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, 0));
+                }
+                if (matchWin) {
+                    AXUIElementSetAttributeValue(matchWin, kAXMinimizedAttribute, kCFBooleanFalse);
+                    AXUIElementPerformAction(matchWin, kAXRaiseAction);
+                    AXUIElementSetAttributeValue(appElem.ptr, kAXMainWindowAttribute, matchWin);
+                }
+            }
+            if (winsVal) CFRelease(winsVal);
+        }
+        return true;
+    }
 }
 
 bool queryWindowBounds(

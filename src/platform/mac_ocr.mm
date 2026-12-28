@@ -103,6 +103,7 @@ OcrResult recognizeRgba(const uint8_t* rgbaData, int width, int height, const st
         VNRecognizeTextRequest* req = [[VNRecognizeTextRequest alloc] init];
         req.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
         req.usesLanguageCorrection = YES;
+        req.minimumTextHeight = 0.0f;
 
         const QString qTag = QString::fromStdWString(langTag).trimmed();
         const bool isAuto = (qTag.isEmpty() || qTag.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0);

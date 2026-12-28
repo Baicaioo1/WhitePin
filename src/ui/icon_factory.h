@@ -41,8 +41,12 @@ enum class IconId {
     OverlayTranslate,
     Folder,
     Update,
-    Shield
+    Shield,
+    Crop,
+    VideoCam,
+    Gif
 };
 
 QPixmap makeIconPixmap(IconId id, const QColor& color = QColor(235, 240, 248), int logicalSize = 18);
 QIcon makeIcon(IconId id, const QColor& color = QColor(235, 240, 248), int logicalSize = 18);
+QIcon makeMenuTemplateIcon(IconId id, int logicalSize = 16);

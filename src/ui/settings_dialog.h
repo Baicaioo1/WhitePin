@@ -146,6 +146,12 @@ private:
     QLineEdit* m_saveDirEdit = nullptr;
     QComboBox* m_saveFormatCombo = nullptr;
     QSpinBox* m_jpegQualitySpin = nullptr;
+    QComboBox* m_scrollModeCombo = nullptr;
+    QComboBox* m_scrollSpeedCombo = nullptr;
+    QComboBox* m_scrollMaxHeightCombo = nullptr;
+    MacSwitch* m_scrollCropSidebarsSwitch = nullptr;
+    MacSwitch* m_scrollAutoToTopSwitch = nullptr;
+    MacSwitch* m_scrollAutoStopSwitch = nullptr;
     QComboBox* m_recordModeCombo = nullptr;
     QComboBox* m_recordFormatCombo = nullptr;
     QComboBox* m_recordFpsCombo = nullptr;

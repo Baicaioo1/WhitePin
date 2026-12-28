@@ -42,6 +42,62 @@ struct ScopedBitmap {
     }
 };
 
+bool isImageAllBlackOrTransparent(const QImage& img) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) return true;
+    const int w = img.width();
+    const int h = img.height();
+    for (int gy = 0; gy < 8; ++gy) {
+        const int y = std::clamp((h * (gy * 2 + 1)) / 16, 0, h - 1);
+        for (int gx = 0; gx < 8; ++gx) {
+            const int x = std::clamp((w * (gx * 2 + 1)) / 16, 0, w - 1);
+            const QRgb px = img.pixel(x, y);
+            if (qAlpha(px) >= 8 && (qRed(px) + qGreen(px) + qBlue(px)) > 6) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+QImage grabRegionWithQtFallback(const QRect& physRect) {
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const double dpr = scr->devicePixelRatio() > 0.0 ? scr->devicePixelRatio() : 1.0;
+        const QRect logRect(
+            qRound(physRect.x() / dpr),
+            qRound(physRect.y() / dpr),
+            std::max(1, qRound(physRect.width() / dpr)),
+            std::max(1, qRound(physRect.height() / dpr)));
+        QPixmap pm = scr->grabWindow(0, logRect.x(), logRect.y(), logRect.width(), logRect.height());
+        if (!pm.isNull()) {
+            QImage fb = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            if (fb.size() != physRect.size()) {
+                fb = fb.scaled(physRect.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
+            return fb;
+        }
+    }
+    return {};
+}
+
+void moveWinCursorForScroll(const QPoint& globalPhysPt) {
+    ::SetCursorPos(globalPhysPt.x(), globalPhysPt.y());
+    POINT cur{};
+    if (!::GetCursorPos(&cur) ||
+        std::abs(cur.x - globalPhysPt.x()) > 12 ||
+        std::abs(cur.y - globalPhysPt.y()) > 12) {
+        const int vx = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int vy = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const int vw = std::max(1, ::GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        const int vh = std::max(1, ::GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        INPUT moveIn{};
+        moveIn.type = INPUT_MOUSE;
+        moveIn.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        moveIn.mi.dx = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.x() - vx) * 65535.0) / std::max(1, vw - 1)));
+        moveIn.mi.dy = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.y() - vy) * 65535.0) / std::max(1, vh - 1)));
+        ::SendInput(1, &moveIn, sizeof(INPUT));
+    }
+}
+
 }  // namespace
 
 QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* lastErrorOut) {
@@ -106,23 +162,10 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
     if (!ok) {
         if (lastErrorOut) *lastErrorOut = ::GetLastError();
         ::SelectObject(memDc.dc, oldObj);
-        // Fallback for virtual/RDP displays where GDI BitBlt on the desktop DC fails.
-        if (QScreen* scr = QGuiApplication::primaryScreen()) {
-            const double dpr = scr->devicePixelRatio() > 0.0 ? scr->devicePixelRatio() : 1.0;
-            const QRect logRect(
-                qRound(physRect.x() / dpr),
-                qRound(physRect.y() / dpr),
-                std::max(1, qRound(physRect.width() / dpr)),
-                std::max(1, qRound(physRect.height() / dpr)));
-            QPixmap pm = scr->grabWindow(0, logRect.x(), logRect.y(), logRect.width(), logRect.height());
-            if (!pm.isNull()) {
-                QImage fb = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-                if (fb.size() != physRect.size()) {
-                    fb = fb.scaled(physRect.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                }
-                if (lastErrorOut) *lastErrorOut = 0;
-                return fb;
-            }
+        QImage fb = grabRegionWithQtFallback(physRect);
+        if (!fb.isNull()) {
+            if (lastErrorOut) *lastErrorOut = 0;
+            return fb;
         }
         return {};
     }
@@ -159,6 +202,12 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
             dstRow[col] = srcRow[col] | 0xFF000000u;
         }
     }
+    if (isImageAllBlackOrTransparent(img)) {
+        QImage fb = grabRegionWithQtFallback(physRect);
+        if (!fb.isNull() && !isImageAllBlackOrTransparent(fb)) {
+            return fb;
+        }
+    }
     return img;
 }
 
@@ -172,25 +221,23 @@ QPoint currentCursorPhysicalPos() {
 
 void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor, int notches, bool scrollUp) {
     if (moveCursor) {
-        ::SetCursorPos(globalPhysPt.x(), globalPhysPt.y());
-        POINT cur{};
-        if (!::GetCursorPos(&cur) ||
-            std::abs(cur.x - globalPhysPt.x()) > 12 ||
-            std::abs(cur.y - globalPhysPt.y()) > 12) {
-            const int vx = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
-            const int vy = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
-            const int vw = std::max(1, ::GetSystemMetrics(SM_CXVIRTUALSCREEN));
-            const int vh = std::max(1, ::GetSystemMetrics(SM_CYVIRTUALSCREEN));
-            INPUT moveIn{};
-            moveIn.type = INPUT_MOUSE;
-            moveIn.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-            moveIn.mi.dx = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.x() - vx) * 65535.0) / std::max(1, vw - 1)));
-            moveIn.mi.dy = static_cast<LONG>(std::lround((static_cast<double>(globalPhysPt.y() - vy) * 65535.0) / std::max(1, vh - 1)));
-            ::SendInput(1, &moveIn, sizeof(INPUT));
-        }
+        moveWinCursorForScroll(globalPhysPt);
     }
 
     const int delta = WHEEL_DELTA * std::max(1, notches) * (scrollUp ? 1 : -1);
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    input.mi.mouseData = static_cast<DWORD>(delta);
+    ::SendInput(1, &input, sizeof(INPUT));
+}
+
+void sendSmoothScrollPixels(const QPoint& globalPhysPt, bool moveCursor, int pixelDelta, bool scrollUp) {
+    if (moveCursor) {
+        moveWinCursorForScroll(globalPhysPt);
+    }
+
+    const int delta = std::clamp(qRound(pixelDelta * 1.15), 40, WHEEL_DELTA * 4) * (scrollUp ? 1 : -1);
     INPUT input{};
     input.type = INPUT_MOUSE;
     input.mi.dwFlags = MOUSEEVENTF_WHEEL;

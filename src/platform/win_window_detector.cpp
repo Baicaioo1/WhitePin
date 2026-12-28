@@ -12,8 +12,11 @@
 #include <UIAutomation.h>
 #include <dwmapi.h>
 
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QScreen>
+#include <shellapi.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -193,6 +196,113 @@ BOOL CALLBACK topEnumProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
+QPixmap extractWindowAppIconWin(HWND hwnd, const QString& exePath) {
+    HICON hIcon = nullptr;
+    DWORD_PTR res = 0;
+    if (::SendMessageTimeoutW(hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 50, &res) && res) {
+        hIcon = reinterpret_cast<HICON>(res);
+    }
+    if (!hIcon) {
+        hIcon = reinterpret_cast<HICON>(::GetClassLongPtrW(hwnd, GCLP_HICON));
+    }
+    if (!hIcon) {
+        hIcon = reinterpret_cast<HICON>(::GetClassLongPtrW(hwnd, GCLP_HICONSM));
+    }
+    HICON ownedIcon = nullptr;
+    if (!hIcon && !exePath.isEmpty()) {
+        const std::wstring wPath = exePath.toStdWString();
+        HICON largeIcon = nullptr;
+        if (::ExtractIconExW(wPath.c_str(), 0, &largeIcon, nullptr, 1) > 0 && largeIcon) {
+            hIcon = largeIcon;
+            ownedIcon = largeIcon;
+        }
+    }
+    QPixmap pm;
+    if (hIcon) {
+        QImage img = QImage::fromHICON(hIcon);
+        if (!img.isNull()) {
+            pm = QPixmap::fromImage(img.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            pm.setDevicePixelRatio(2.0);
+        }
+    }
+    if (ownedIcon) {
+        ::DestroyIcon(ownedIcon);
+    }
+    return pm;
+}
+
+QString readProcessExePathWin(DWORD pid) {
+    if (pid == 0) return {};
+    HANDLE hProc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return {};
+    wchar_t buf[MAX_PATH]{};
+    DWORD len = MAX_PATH;
+    QString out;
+    if (::QueryFullProcessImageNameW(hProc, 0, buf, &len) && len > 0) {
+        out = QString::fromWCharArray(buf, static_cast<int>(len));
+    }
+    ::CloseHandle(hProc);
+    return out;
+}
+
+struct AppListEnumCtx {
+    std::vector<AppWindowInfo>* out = nullptr;
+    uint32_t excludePid = 0;
+};
+
+BOOL CALLBACK appListEnumProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<AppListEnumCtx*>(lParam);
+    if (!::IsWindowVisible(hwnd)) return TRUE;
+
+    const LONG_PTR ex = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW) return TRUE;
+    if (isIgnoredHelperWindow(hwnd)) return TRUE;
+
+    const bool minimized = (::IsIconic(hwnd) != FALSE);
+    if (!minimized && isCloaked(hwnd)) return TRUE;
+
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || pid == ctx->excludePid) return TRUE;
+
+    QRect phys;
+    if (minimized) {
+        WINDOWPLACEMENT wp{};
+        wp.length = sizeof(wp);
+        if (::GetWindowPlacement(hwnd, &wp)) {
+            phys = toQRect(wp.rcNormalPosition);
+        }
+    } else {
+        phys = getWindowBounds(hwnd);
+    }
+    if (phys.width() < 100 || phys.height() < 80) return TRUE;
+
+    const QString title = readWindowTitleWin(hwnd);
+    const QString exePath = readProcessExePathWin(pid);
+    const QString appName = exePath.isEmpty() ? QString() : QFileInfo(exePath).completeBaseName();
+    if (title.isEmpty() && appName.isEmpty()) return TRUE;
+
+    AppWindowInfo wi;
+    wi.windowId = reinterpret_cast<uintptr_t>(hwnd);
+    wi.pid = static_cast<uint32_t>(pid);
+    wi.appName = appName.isEmpty() ? title : appName;
+    wi.windowTitle = title;
+    wi.physicalRect = phys;
+    wi.minimized = minimized;
+    wi.dpr = QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
+    QRect logRect;
+    if (!minimized && queryWindowBounds(wi.windowId, nullptr, &logRect, nullptr)) {
+        wi.logicalRect = logRect;
+    } else {
+        const double d = wi.dpr > 0.0 ? wi.dpr : 1.0;
+        wi.logicalRect = QRect(qRound(phys.x() / d), qRound(phys.y() / d),
+                               std::max(1, qRound(phys.width() / d)), std::max(1, qRound(phys.height() / d)));
+    }
+    wi.appIcon = extractWindowAppIconWin(hwnd, exePath);
+    ctx->out->push_back(std::move(wi));
+    return TRUE;
+}
+
 }  // namespace
 
 std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
@@ -201,6 +311,50 @@ std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid) {
     TopEnumCtx ctx{&out, excludePid, 0};
     ::EnumWindows(topEnumProc, reinterpret_cast<LPARAM>(&ctx));
     return out;
+}
+
+std::vector<AppWindowInfo> listRecordableAppWindows(uint32_t excludePid) {
+    std::vector<AppWindowInfo> out;
+    out.reserve(64);
+    AppListEnumCtx ctx{&out, excludePid};
+    ::EnumWindows(appListEnumProc, reinterpret_cast<LPARAM>(&ctx));
+
+    std::vector<AppWindowInfo> active;
+    std::vector<AppWindowInfo> minimized;
+    for (AppWindowInfo& wi : out) {
+        if (!wi.minimized) active.push_back(std::move(wi));
+        else minimized.push_back(std::move(wi));
+    }
+    std::sort(minimized.begin(), minimized.end(), [](const AppWindowInfo& a, const AppWindowInfo& b) {
+        const int cmp = QString::compare(a.appName, b.appName, Qt::CaseInsensitive);
+        if (cmp != 0) return cmp < 0;
+        return QString::compare(a.windowTitle, b.windowTitle, Qt::CaseInsensitive) < 0;
+    });
+    active.insert(active.end(),
+                  std::make_move_iterator(minimized.begin()),
+                  std::make_move_iterator(minimized.end()));
+    return active;
+}
+
+bool activateAppWindow(uintptr_t windowId, uint32_t) {
+    HWND hwnd = reinterpret_cast<HWND>(windowId);
+    if (!hwnd || !::IsWindow(hwnd)) return false;
+    if (::IsIconic(hwnd)) {
+        ::ShowWindow(hwnd, SW_RESTORE);
+    }
+    ::BringWindowToTop(hwnd);
+    if (!::SetForegroundWindow(hwnd)) {
+        const HWND fg = ::GetForegroundWindow();
+        const DWORD fgThread = fg ? ::GetWindowThreadProcessId(fg, nullptr) : 0;
+        const DWORD curThread = ::GetCurrentThreadId();
+        if (fgThread && fgThread != curThread) {
+            ::AttachThreadInput(curThread, fgThread, TRUE);
+            ::SetForegroundWindow(hwnd);
+            ::BringWindowToTop(hwnd);
+            ::AttachThreadInput(curThread, fgThread, FALSE);
+        }
+    }
+    return true;
 }
 
 bool queryWindowBounds(

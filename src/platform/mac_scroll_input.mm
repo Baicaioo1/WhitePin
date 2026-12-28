@@ -9,12 +9,32 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <dispatch/dispatch.h>
 #include <memory>
 #include <mutex>
 
 namespace {
+
+std::atomic<bool> g_useFullDisplayCrop{false};
+
+bool isImageAllBlackOrTransparent(const QImage& img) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) return true;
+    const int w = img.width();
+    const int h = img.height();
+    for (int gy = 0; gy < 8; ++gy) {
+        const int y = std::clamp((h * (gy * 2 + 1)) / 16, 0, h - 1);
+        for (int gx = 0; gx < 8; ++gx) {
+            const int x = std::clamp((w * (gx * 2 + 1)) / 16, 0, w - 1);
+            const QRgb px = img.pixel(x, y);
+            if (qAlpha(px) >= 8 && (qRed(px) + qGreen(px) + qBlue(px)) > 6) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 struct CachedScFilter {
     CGDirectDisplayID displayId = 0;
@@ -110,6 +130,17 @@ QImage cgImageToQImageCopy(CGImageRef cgImg, double dpr) {
     return out;
 }
 
+void moveMacCursorForScroll(const CGPoint& cgPt) {
+    // CGWarpMouseCursorPosition moves the real cursor WindowServer routes scroll events to.
+    CGWarpMouseCursorPosition(cgPt);
+    CGAssociateMouseAndMouseCursorPosition(true);
+    CGEventRef moveEvt = CGEventCreateMouseEvent(nullptr, kCGEventMouseMoved, cgPt, kCGMouseButtonLeft);
+    if (moveEvt) {
+        CGEventPost(kCGHIDEventTap, moveEvt);
+        CFRelease(moveEvt);
+    }
+}
+
 }  // namespace
 
 QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* lastErrorOut) {
@@ -130,74 +161,120 @@ QImage capturePhysicalRegion(const QRect& physRect, bool drawCursor, uint32_t* l
             return {};
         }
 
-        // Convert global Quartz coordinates into display-local sourceRect
+        // Align display-local sourceRect to integral points so SCScreenshotManager avoids HiDPI black frames
         CGRect localSource = CGRectMake(
             globalCg.origin.x - disp->cgBounds.origin.x,
             globalCg.origin.y - disp->cgBounds.origin.y,
             globalCg.size.width,
             globalCg.size.height);
         const CGRect dispLocalBounds = CGRectMake(0, 0, disp->cgBounds.size.width, disp->cgBounds.size.height);
-        localSource = CGRectIntersection(localSource, dispLocalBounds);
+        localSource = CGRectIntersection(CGRectIntegral(localSource), dispLocalBounds);
         if (CGRectIsEmpty(localSource) || localSource.size.width <= 0.5 || localSource.size.height <= 0.5) {
             return {};
         }
 
-        SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
-        cfg.sourceRect = localSource;
-        cfg.width = static_cast<size_t>(std::max(1, qRound(localSource.size.width * disp->dpr)));
-        cfg.height = static_cast<size_t>(std::max(1, qRound(localSource.size.height * disp->dpr)));
-        cfg.showsCursor = drawCursor ? YES : NO;
-        cfg.capturesAudio = NO;
-        cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+        auto captureWithConfig = [&](CGRect srcRect, size_t outW, size_t outH, uint32_t* errOut) -> QImage {
+            SCStreamConfiguration* cfg = [[SCStreamConfiguration alloc] init];
+            cfg.sourceRect = srcRect;
+            cfg.width = std::max<size_t>(1, outW);
+            cfg.height = std::max<size_t>(1, outH);
+            cfg.scalesToFit = YES;
+            cfg.showsCursor = drawCursor ? YES : NO;
+            cfg.capturesAudio = NO;
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA;
 
-        struct CaptureState {
-            std::mutex mtx;
-            bool timedOut = false;
-            CGImageRef img = nullptr;
-            uint32_t errCode = 0;
-        };
-        auto capState = std::make_shared<CaptureState>();
-        dispatch_semaphore_t capSema = dispatch_semaphore_create(0);
-        [SCScreenshotManager captureImageWithFilter:filter
-                                      configuration:cfg
-                                  completionHandler:^(CGImageRef img, NSError* err) {
-                                      std::lock_guard<std::mutex> lock(capState->mtx);
-                                      if (!capState->timedOut) {
-                                          if (err) {
-                                              capState->errCode = static_cast<uint32_t>(err.code);
-                                          } else if (img) {
-                                              capState->img = CGImageRetain(img);
+            struct CaptureState {
+                std::mutex mtx;
+                bool timedOut = false;
+                CGImageRef img = nullptr;
+                uint32_t errCode = 0;
+            };
+            auto capState = std::make_shared<CaptureState>();
+            dispatch_semaphore_t capSema = dispatch_semaphore_create(0);
+            [SCScreenshotManager captureImageWithFilter:filter
+                                          configuration:cfg
+                                      completionHandler:^(CGImageRef img, NSError* err) {
+                                          std::lock_guard<std::mutex> lock(capState->mtx);
+                                          if (!capState->timedOut) {
+                                              if (err) {
+                                                  capState->errCode = static_cast<uint32_t>(err.code);
+                                              } else if (img) {
+                                                  capState->img = CGImageRetain(img);
+                                              }
                                           }
-                                      }
-                                      dispatch_semaphore_signal(capSema);
-                                  }];
-        const long waitRes = dispatch_semaphore_wait(capSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC));
-        CGImageRef captured = nullptr;
-        uint32_t errCode = 0;
-        {
-            std::lock_guard<std::mutex> lock(capState->mtx);
-            if (waitRes != 0) {
-                capState->timedOut = true;
-                if (capState->img) {
-                    CGImageRelease(capState->img);
+                                          dispatch_semaphore_signal(capSema);
+                                      }];
+            const long waitRes = dispatch_semaphore_wait(capSema, dispatch_time(DISPATCH_TIME_NOW, 3LL * NSEC_PER_SEC));
+            CGImageRef captured = nullptr;
+            uint32_t errCode = 0;
+            {
+                std::lock_guard<std::mutex> lock(capState->mtx);
+                if (waitRes != 0) {
+                    capState->timedOut = true;
+                    if (capState->img) {
+                        CGImageRelease(capState->img);
+                        capState->img = nullptr;
+                    }
+                    errCode = 4u;
+                } else {
+                    captured = capState->img;
                     capState->img = nullptr;
+                    errCode = capState->errCode;
                 }
-                errCode = 4u;
-            } else {
-                captured = capState->img;
-                capState->img = nullptr;
-                errCode = capState->errCode;
+            }
+            if (waitRes != 0 || errCode != 0 || !captured) {
+                if (captured) CGImageRelease(captured);
+                if (errOut) *errOut = errCode != 0 ? errCode : 4u;
+                return {};
+            }
+
+            QImage img = cgImageToQImageCopy(captured, disp->dpr);
+            CGImageRelease(captured);
+            return img;
+        };
+
+        QImage result;
+        uint32_t subErr = 0;
+        if (!g_useFullDisplayCrop.load(std::memory_order_relaxed)) {
+            result = captureWithConfig(
+                localSource,
+                static_cast<size_t>(std::max(1, qRound(localSource.size.width * disp->dpr))),
+                static_cast<size_t>(std::max(1, qRound(localSource.size.height * disp->dpr))),
+                &subErr);
+        }
+
+        // Fall back to full-display capture + CPU crop when sub-rect capture returns null or black frames.
+        if (result.isNull() || isImageAllBlackOrTransparent(result)) {
+            uint32_t fullErr = 0;
+            const size_t fullW = static_cast<size_t>(std::max(1, qRound(disp->cgBounds.size.width * disp->dpr)));
+            const size_t fullH = static_cast<size_t>(std::max(1, qRound(disp->cgBounds.size.height * disp->dpr)));
+            QImage fullImg = captureWithConfig(dispLocalBounds, fullW, fullH, &fullErr);
+            if (!fullImg.isNull()) {
+                const QRect cropRect = QRect(
+                    qRound((globalCg.origin.x - disp->cgBounds.origin.x) * disp->dpr),
+                    qRound((globalCg.origin.y - disp->cgBounds.origin.y) * disp->dpr),
+                    std::max(1, qRound(globalCg.size.width * disp->dpr)),
+                    std::max(1, qRound(globalCg.size.height * disp->dpr))).intersected(fullImg.rect());
+                if (cropRect.isValid() && !cropRect.isEmpty()) {
+                    QImage cropped = fullImg.copy(cropRect);
+                    cropped.setDevicePixelRatio(disp->dpr);
+                    if (!isImageAllBlackOrTransparent(cropped)) {
+                        g_useFullDisplayCrop.store(true, std::memory_order_relaxed);
+                        result = std::move(cropped);
+                    } else if (result.isNull()) {
+                        result = std::move(cropped);
+                    }
+                }
+            } else if (result.isNull() && lastErrorOut) {
+                *lastErrorOut = fullErr != 0 ? fullErr : subErr;
             }
         }
-        if (waitRes != 0 || errCode != 0 || !captured) {
-            if (captured) CGImageRelease(captured);
-            if (lastErrorOut) *lastErrorOut = errCode != 0 ? errCode : 4u;
+
+        if (result.isNull()) {
+            if (lastErrorOut && *lastErrorOut == 0) *lastErrorOut = subErr != 0 ? subErr : 4u;
             return {};
         }
-
-        QImage result = cgImageToQImageCopy(captured, disp->dpr);
-        CGImageRelease(captured);
-        if (result.size() != physRect.size() && !result.isNull()) {
+        if (result.size() != physRect.size()) {
             result = result.scaled(physRect.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
             result.setDevicePixelRatio(disp->dpr);
         }
@@ -218,14 +295,10 @@ void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor, int notches, bo
     const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
 
     if (moveCursor) {
-        CGEventRef moveEvt = CGEventCreateMouseEvent(nullptr, kCGEventMouseMoved, cgPt, kCGMouseButtonLeft);
-        if (moveEvt) {
-            CGEventPost(kCGHIDEventTap, moveEvt);
-            CFRelease(moveEvt);
-        }
+        moveMacCursorForScroll(cgPt);
     }
 
-    const int deltaLines = std::max(1, notches) * 2 * (scrollUp ? 1 : -1);
+    const int deltaLines = std::max(1, notches) * (scrollUp ? 1 : -1);
     CGEventRef scrollEvt = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, deltaLines);
     if (scrollEvt) {
         CGEventSetLocation(scrollEvt, cgPt);
@@ -234,7 +307,30 @@ void sendMouseWheel(const QPoint& globalPhysPt, bool moveCursor, int notches, bo
     }
 }
 
+void sendSmoothScrollPixels(const QPoint& globalPhysPt, bool moveCursor, int pixelDelta, bool scrollUp) {
+    const mac_coords::DisplayTopology topo = mac_coords::queryTopology();
+    const CGPoint cgPt = mac_coords::physicalPointToCg(topo, globalPhysPt);
+
+    if (moveCursor) {
+        moveMacCursorForScroll(cgPt);
+    }
+
+    const int total = std::max(24, pixelDelta) * (scrollUp ? 1 : -1);
+    const int first = total / 2;
+    const int second = total - first;
+    for (int step : {first, second}) {
+        if (step == 0) continue;
+        CGEventRef scrollEvt = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, step);
+        if (scrollEvt) {
+            CGEventSetLocation(scrollEvt, cgPt);
+            CGEventPost(kCGHIDEventTap, scrollEvt);
+            CFRelease(scrollEvt);
+        }
+    }
+}
+
 void resetScrollCaptureCache() {
+    g_useFullDisplayCrop.store(false, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(g_scCacheMu);
     g_scCache.displayId = 0;
     g_scCache.filter = nil;

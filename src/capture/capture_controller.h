@@ -53,6 +53,7 @@ signals:
     void scrollCaptureRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
     void recordRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
     void recordTargetRequested(const RecordTarget& target);
+    void windowPickerRequested();
     void translateImageRequested(const QImage& bakedImage, const QPoint& anchorGlobal);
     void translateTextRequested(const QString& text, const QPoint& anchorGlobal);
 

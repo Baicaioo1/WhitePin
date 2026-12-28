@@ -91,6 +91,12 @@ QString extractJsonPath(const QJsonValue& root, const QString& dotPath);
 
 QString mapYoudaoMobileType(const QString& text, const QString& targetLang);
 QString decodeHtmlEntities(const QString& htmlText);
+QStringList splitLongLineByPunctuation(const QString& line, int maxChars);
+QVector<QStringList> splitLinesIntoCharChunks(const QString& text, int maxCharsPerChunk);
+QVector<BuiltHttpRequest> buildYoudaoChunkRequests(
+    const QString& text,
+    const QString& targetLang,
+    int maxChars = 400);
 
 BuiltHttpRequest buildTranslateRequest(
     const TranslateConfig& cfg,

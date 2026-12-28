@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -613,6 +614,122 @@ QString decodeHtmlEntities(const QString& htmlText) {
     // Decode &amp; last so sequences like &amp;lt; never double-unescape.
     s.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
     return s;
+}
+
+QStringList splitLongLineByPunctuation(const QString& line, int maxChars) {
+    QStringList parts;
+    const int limit = std::max(32, maxChars);
+    int pos = 0;
+    const int len = static_cast<int>(line.size());
+    while (pos < len) {
+        if (len - pos <= limit) {
+            const QString tail = line.mid(pos).trimmed();
+            if (!tail.isEmpty()) parts.push_back(tail);
+            break;
+        }
+        int cut = -1;
+        const int searchStart = pos + limit / 2;
+        const int searchEnd = pos + limit;
+        // Prefer sentence-ending punctuation, then clause punctuation, then whitespace
+        for (int i = searchEnd - 1; i >= searchStart; --i) {
+            const QChar c = line.at(i);
+            if (c == QStringLiteral("。").at(0) || c == QStringLiteral("？").at(0) ||
+                c == QStringLiteral("！").at(0) || c == QStringLiteral("；").at(0)) {
+                cut = i + 1;
+                break;
+            }
+            if ((c == QLatin1Char('.') || c == QLatin1Char('?') || c == QLatin1Char('!') ||
+                 c == QLatin1Char(';')) && i + 1 < len && line.at(i + 1).isSpace()) {
+                cut = i + 1;
+                break;
+            }
+        }
+        if (cut < 0) {
+            for (int i = searchEnd - 1; i >= searchStart; --i) {
+                const QChar c = line.at(i);
+                if (c == QStringLiteral("，").at(0) || c == QLatin1Char(',')) {
+                    cut = i + 1;
+                    break;
+                }
+            }
+        }
+        if (cut < 0) {
+            for (int i = searchEnd - 1; i >= searchStart; --i) {
+                if (line.at(i).isSpace()) {
+                    cut = i + 1;
+                    break;
+                }
+            }
+        }
+        if (cut <= pos) {
+            cut = searchEnd;
+        }
+        const QString seg = line.mid(pos, cut - pos).trimmed();
+        if (!seg.isEmpty()) parts.push_back(seg);
+        pos = cut;
+    }
+    return parts;
+}
+
+QVector<QStringList> splitLinesIntoCharChunks(const QString& text, int maxCharsPerChunk) {
+    QVector<QStringList> chunks;
+    const int limit = std::max(32, maxCharsPerChunk);
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    QStringList current;
+    int currentChars = 0;
+
+    for (const QString& rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) continue;
+        if (line.size() > limit) {
+            if (!current.isEmpty()) {
+                chunks.push_back(std::move(current));
+                current.clear();
+                currentChars = 0;
+            }
+            chunks.push_back(QStringList{line});
+            continue;
+        }
+        const int sep = current.isEmpty() ? 0 : 1;
+        if (!current.isEmpty() && currentChars + sep + static_cast<int>(line.size()) > limit) {
+            chunks.push_back(std::move(current));
+            current.clear();
+            currentChars = 0;
+        }
+        currentChars += (current.isEmpty() ? 0 : 1) + static_cast<int>(line.size());
+        current.push_back(line);
+    }
+    if (!current.isEmpty()) {
+        chunks.push_back(std::move(current));
+    }
+    return chunks;
+}
+
+QVector<BuiltHttpRequest> buildYoudaoChunkRequests(
+    const QString& text,
+    const QString& targetLang,
+    int maxChars) {
+    QVector<BuiltHttpRequest> reqs;
+    const int limit = std::max(32, maxChars);
+    TranslateConfig ydCfg;
+    ydCfg.provider = QStringLiteral("youdao_free");
+    ydCfg.apiUrl = QStringLiteral("https://m.youdao.com/translate");
+    ydCfg.targetLang = targetLang;
+
+    const QVector<QStringList> lineChunks = splitLinesIntoCharChunks(text, limit);
+    for (const QStringList& chunk : lineChunks) {
+        if (chunk.size() == 1 && chunk.first().size() > limit) {
+            const QStringList parts = splitLongLineByPunctuation(chunk.first(), limit);
+            for (const QString& part : parts) {
+                BuiltHttpRequest r = buildTranslateRequest(ydCfg, part, targetLang);
+                if (r.error.isEmpty()) reqs.push_back(std::move(r));
+            }
+        } else {
+            BuiltHttpRequest r = buildTranslateRequest(ydCfg, chunk.join(QLatin1Char('\n')), targetLang);
+            if (r.error.isEmpty()) reqs.push_back(std::move(r));
+        }
+    }
+    return reqs;
 }
 
 BuiltHttpRequest buildTranslateRequest(
@@ -1418,32 +1535,170 @@ struct TranslateService::Impl {
 
             TranslateResult out;
             const QString target = job.targetOverride.isEmpty() ? job.cfg.targetLang : job.targetOverride;
+
+            auto paceIfNeeded = [&]() {
+                if (lastReqTime.time_since_epoch().count() != 0) {
+                    const int minIntervalMs = std::max(16, 1000 / std::clamp(job.cfg.maxRps, 1, 60));
+                    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - lastReqTime).count();
+                    if (elapsedMs < minIntervalMs) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(minIntervalMs - elapsedMs));
+                    }
+                }
+                lastReqTime = std::chrono::steady_clock::now();
+            };
+
+            auto runRawOnce = [&](const TranslateConfig& cfg,
+                                  const QString& text,
+                                  bool isMyMemory,
+                                  BuiltHttpRequest* builtOut,
+                                  int* statusOut,
+                                  QString* transportErrOut) -> TranslateResult {
+                paceIfNeeded();
+                TranslateResult res;
+                BuiltHttpRequest built;
+                if (isMyMemory) {
+                    const QVector<BuiltHttpRequest> mm = translator_util::buildMyMemoryFallbackRequests(text, target);
+                    if (mm.isEmpty()) {
+                        res.error = QStringLiteral("MyMemory 请求为空");
+                        return res;
+                    }
+                    built = mm.first();
+                } else {
+                    built = translator_util::buildTranslateRequest(cfg, text, target);
+                }
+                if (builtOut) *builtOut = built;
+                if (!built.error.isEmpty()) {
+                    res.error = built.error;
+                    return res;
+                }
+                const win_http::HttpResponse http = dispatchHttp(built, cfg.timeoutSec);
+                if (statusOut) *statusOut = http.statusCode;
+                const QString tErr = QString::fromUtf8(http.error.c_str());
+                if (transportErrOut) *transportErrOut = tErr;
+                if (!http.error.empty()) {
+                    res.error = tErr;
+                    return res;
+                }
+                const QByteArray body(http.body.data(), static_cast<int>(http.body.size()));
+                return isMyMemory
+                    ? translator_util::parseMyMemoryResponse(http.statusCode, body)
+                    : translator_util::parseTranslateResponse(cfg, http.statusCode, body);
+            };
+
+            std::function<QStringList(const TranslateConfig&, const QStringList&, int, bool, TranslateResult*, BuiltHttpRequest*, int*, QString*)>
+                translateLinesAligned = [&](const TranslateConfig& cfg,
+                                            const QStringList& lines,
+                                            int maxChars,
+                                            bool isMyMemory,
+                                            TranslateResult* errOut,
+                                            BuiltHttpRequest* firstBuiltOut,
+                                            int* firstStatusOut,
+                                            QString* firstTransportErrOut) -> QStringList {
+                if (stop.load() || lines.isEmpty()) return {};
+                if (lines.size() == 1) {
+                    const QString& single = lines.first();
+                    if (single.size() > maxChars) {
+                        const QStringList subParts = translator_util::splitLongLineByPunctuation(single, maxChars);
+                        QStringList subOut;
+                        subOut.reserve(subParts.size());
+                        for (int si = 0; si < subParts.size(); ++si) {
+                            if (stop.load()) return {};
+                            TranslateResult sr = runRawOnce(
+                                cfg, subParts[si], isMyMemory,
+                                si == 0 ? firstBuiltOut : nullptr,
+                                si == 0 ? firstStatusOut : nullptr,
+                                si == 0 ? firstTransportErrOut : nullptr);
+                            if (!sr.error.isEmpty()) {
+                                if (errOut) *errOut = sr;
+                                return {};
+                            }
+                            QString cleaned = sr.translatedText;
+                            cleaned.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                            subOut.push_back(cleaned.trimmed());
+                        }
+                        return QStringList{subOut.join(QLatin1Char(' '))};
+                    }
+                    TranslateResult sr = runRawOnce(
+                        cfg, single, isMyMemory, firstBuiltOut, firstStatusOut, firstTransportErrOut);
+                    if (!sr.error.isEmpty()) {
+                        if (errOut) *errOut = sr;
+                        return {};
+                    }
+                    QString cleaned = sr.translatedText;
+                    cleaned.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                    return QStringList{cleaned.trimmed()};
+                }
+
+                const QString batchText = lines.join(QLatin1Char('\n'));
+                TranslateResult br = runRawOnce(
+                    cfg, batchText, isMyMemory, firstBuiltOut, firstStatusOut, firstTransportErrOut);
+                if (!br.error.isEmpty()) {
+                    if (errOut) *errOut = br;
+                    return {};
+                }
+                const QStringList got = br.translatedText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                if (got.size() == lines.size()) {
+                    QStringList trimmed;
+                    trimmed.reserve(got.size());
+                    for (const QString& g : got) trimmed.push_back(g.trimmed());
+                    return trimmed;
+                }
+                // Engine merged or split newlines: bisect recursively until every block aligns 1:1.
+                const int mid = static_cast<int>(lines.size()) / 2;
+                const QStringList left = translateLinesAligned(
+                    cfg, lines.mid(0, mid), maxChars, isMyMemory, errOut, nullptr, nullptr, nullptr);
+                if (left.isEmpty()) return {};
+                const QStringList right = translateLinesAligned(
+                    cfg, lines.mid(mid), maxChars, isMyMemory, errOut, nullptr, nullptr, nullptr);
+                if (right.isEmpty()) return {};
+                QStringList merged = left;
+                merged.append(right);
+                return merged;
+            };
+
+            auto translateChunkedAligned = [&](const TranslateConfig& cfg,
+                                               const QString& fullText,
+                                               int maxChars,
+                                               bool isMyMemory,
+                                               BuiltHttpRequest* firstBuiltOut,
+                                               int* firstStatusOut,
+                                               QString* firstTransportErrOut) -> TranslateResult {
+                const QVector<QStringList> chunks = translator_util::splitLinesIntoCharChunks(fullText, maxChars);
+                const int maxChunks = isMyMemory ? 24 : 40;
+                if (chunks.isEmpty() || chunks.size() > maxChunks) {
+                    TranslateResult err;
+                    err.error = QStringLiteral("待翻译内容过长（超过 %1 批），请缩小选区后重试").arg(maxChunks);
+                    return err;
+                }
+                QStringList allOut;
+                TranslateResult errHolder;
+                for (int ci = 0; ci < chunks.size(); ++ci) {
+                    if (stop.load()) return errHolder;
+                    const QStringList piece = translateLinesAligned(
+                        cfg, chunks[ci], maxChars, isMyMemory, &errHolder,
+                        ci == 0 ? firstBuiltOut : nullptr,
+                        ci == 0 ? firstStatusOut : nullptr,
+                        ci == 0 ? firstTransportErrOut : nullptr);
+                    if (piece.isEmpty()) {
+                        if (errHolder.error.isEmpty()) {
+                            errHolder.error = QStringLiteral("翻译返回结果为空");
+                        }
+                        return errHolder;
+                    }
+                    allOut.append(piece);
+                }
+                TranslateResult ok;
+                ok.translatedText = allOut.join(QLatin1Char('\n'));
+                ok.httpStatus = 200;
+                return ok;
+            };
+
             auto tryMyMemoryFallback = [&]() -> bool {
-                const QVector<BuiltHttpRequest> chunks =
-                    translator_util::buildMyMemoryFallbackRequests(job.text, target);
-                if (chunks.isEmpty() || chunks.size() > 8) {
-                    return false;
-                }
-                QStringList translatedParts;
-                translatedParts.reserve(chunks.size());
-                for (const BuiltHttpRequest& chunkReq : chunks) {
-                    if (stop.load()) return false;
-                    const win_http::HttpResponse fbHttp = dispatchHttp(chunkReq, job.cfg.timeoutSec);
-                    if (!fbHttp.error.empty()) {
-                        return false;
-                    }
-                    const TranslateResult fbRes = translator_util::parseMyMemoryResponse(
-                        fbHttp.statusCode,
-                        QByteArray(fbHttp.body.data(), static_cast<int>(fbHttp.body.size())));
-                    if (!fbRes.error.isEmpty()) {
-                        return false;
-                    }
-                    translatedParts.push_back(fbRes.translatedText);
-                }
-                if (!translatedParts.isEmpty()) {
-                    out.translatedText = translatedParts.join(QLatin1Char('\n'));
-                    out.error.clear();
-                    out.httpStatus = 200;
+                const TranslateResult fb = translateChunkedAligned(
+                    job.cfg, job.text, 320, true, nullptr, nullptr, nullptr);
+                if (fb.error.isEmpty() && !fb.translatedText.trimmed().isEmpty()) {
+                    out = fb;
                     return true;
                 }
                 return false;
@@ -1455,14 +1710,8 @@ struct TranslateService::Impl {
                 TranslateConfig ydCfg = job.cfg;
                 ydCfg.provider = QStringLiteral("youdao_free");
                 ydCfg.apiUrl = QStringLiteral("https://m.youdao.com/translate");
-                const BuiltHttpRequest ydBuilt = translator_util::buildTranslateRequest(ydCfg, job.text, target);
-                if (!ydBuilt.error.isEmpty()) return false;
-                const win_http::HttpResponse ydHttp = dispatchHttp(ydBuilt, job.cfg.timeoutSec);
-                if (!ydHttp.error.empty()) return false;
-                const TranslateResult ydRes = translator_util::parseTranslateResponse(
-                    ydCfg,
-                    ydHttp.statusCode,
-                    QByteArray(ydHttp.body.data(), static_cast<int>(ydHttp.body.size())));
+                const TranslateResult ydRes = translateChunkedAligned(
+                    ydCfg, job.text, 400, false, nullptr, nullptr, nullptr);
                 if (ydRes.error.isEmpty() && !ydRes.translatedText.trimmed().isEmpty()) {
                     out = ydRes;
                     return true;
@@ -1476,6 +1725,26 @@ struct TranslateService::Impl {
             if (youdaoUnsupportedPair) {
                 if (!tryMyMemoryFallback()) {
                     out.error = QStringLiteral("有道免费翻译暂不支持当前语种方向，且备用免密钥接口暂不可用");
+                }
+            } else if (job.cfg.provider == QLatin1String("youdao_free")) {
+                out = translateChunkedAligned(job.cfg, job.text, 400, false, nullptr, nullptr, nullptr);
+                if (!stop.load() && !out.error.isEmpty()) {
+                    if (!tryMyMemoryFallback()) {
+                        out.error += QStringLiteral("（已尝试自动切换备用免密钥通道，同样暂不可用）");
+                    }
+                }
+            } else if (job.cfg.provider == QLatin1String("google_free")) {
+                BuiltHttpRequest firstBuilt;
+                int firstStatus = 0;
+                QString firstTransportErr;
+                out = translateChunkedAligned(
+                    job.cfg, job.text, 1200, false, &firstBuilt, &firstStatus, &firstTransportErr);
+                if (!stop.load() &&
+                    translator_util::shouldFallbackGoogleFreeToMyMemory(
+                        job.cfg, firstBuilt, firstStatus, firstTransportErr, out)) {
+                    if (!tryYoudaoFallback() && !tryMyMemoryFallback() && !out.error.isEmpty()) {
+                        out.error += QStringLiteral("（已尝试自动切换有道与 MyMemory 备用通道，同样暂不可用）");
+                    }
                 }
             } else {
                 BuiltHttpRequest built = translator_util::buildTranslateRequest(
@@ -1492,18 +1761,6 @@ struct TranslateService::Impl {
                             job.cfg,
                             http.statusCode,
                             QByteArray(http.body.data(), static_cast<int>(http.body.size())));
-                    }
-
-                    if (!stop.load() && job.cfg.provider == QLatin1String("youdao_free") && !out.error.isEmpty()) {
-                        if (!tryMyMemoryFallback()) {
-                            out.error += QStringLiteral("（已尝试自动切换备用免密钥通道，同样暂不可用）");
-                        }
-                    } else if (!stop.load() &&
-                               translator_util::shouldFallbackGoogleFreeToMyMemory(
-                                   job.cfg, built, http.statusCode, transportErr, out)) {
-                        if (!tryYoudaoFallback() && !tryMyMemoryFallback() && !out.error.isEmpty()) {
-                            out.error += QStringLiteral("（已尝试自动切换有道与 MyMemory 备用通道，同样暂不可用）");
-                        }
                     }
                 }
             }

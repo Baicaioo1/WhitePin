@@ -5,6 +5,7 @@
 #include "platform/win_window_detector.h"
 #include "ocr/ocr_overlay_dialog.h"
 #include "record/record_types.h"
+#include "translate/overlay_translator.h"
 #include "translate/translator.h"
 
 #include <QColor>
@@ -104,6 +105,7 @@ signals:
     void recordRequested(const QRect& globalPhysicalRect, const QRect& globalLogicalRect, double sourceDpr);
     void recordTargetRequested(const RecordTarget& target);
     void recordModeChanged(RecordMode mode);
+    void windowPickerRequested();
     void translateImageRequested(const QImage& bakedImage, const QPoint& anchorGlobal);
     void translateTextRequested(const QString& text, const QPoint& anchorGlobal);
     void cancelRequested();
@@ -230,6 +232,7 @@ private:
     QImage m_translatedOverlayImg;
     QVector<OcrQtLine> m_transOcrLines;
     QVector<OcrQtLine> m_transFilteredLines;
+    QVector<overlay_translator::TranslationBlock> m_transBlocks;
     QString m_transSourceText;
     QString m_translatedText;
 

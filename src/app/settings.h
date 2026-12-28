@@ -33,6 +33,14 @@ struct AppSettings {
     int recordFps = 30;
     bool recordCursor = true;
 
+    // Scroll capture defaults
+    QString scrollMode = QStringLiteral("auto");     // "auto" | "manual"
+    QString scrollSpeed = QStringLiteral("medium");  // "slow" | "medium" | "fast"
+    int scrollMaxHeight = 24000;
+    bool scrollCropSidebars = true;
+    bool scrollAutoToTop = false;
+    bool scrollAutoStop = true;
+
     // API Translation config
     QString translateProvider = QStringLiteral("google_free");
     QString translateServiceName;

@@ -401,6 +401,45 @@ void paintVectorIcon(QPainter& p, IconId id, const QColor& color, const QRectF& 
             p.drawLine(QPointF(11.2, 14.2), QPointF(15.2, 10.0));
             break;
         }
+        case IconId::Crop: {
+            // Interlocking crop brackets with subtle overhangs
+            p.drawLine(QPointF(7.2, 3.8), QPointF(7.2, 16.8));
+            p.drawLine(QPointF(7.2, 16.8), QPointF(20.2, 16.8));
+            p.drawLine(QPointF(3.8, 7.2), QPointF(16.8, 7.2));
+            p.drawLine(QPointF(16.8, 7.2), QPointF(16.8, 20.2));
+            break;
+        }
+        case IconId::VideoCam: {
+            // Rounded camera body + right lens trapezoid
+            p.drawRoundedRect(QRectF(3.2, 6.8, 11.8, 10.4), 2.3, 2.3);
+            QPainterPath lens;
+            lens.moveTo(15.0, 10.2);
+            lens.lineTo(20.6, 7.6);
+            lens.lineTo(20.6, 16.4);
+            lens.lineTo(15.0, 13.8);
+            lens.closeSubpath();
+            p.drawPath(lens);
+            break;
+        }
+        case IconId::Gif: {
+            // Clean monochrome geometric "GIF" glyph strokes
+            QPainterPath gPath;
+            gPath.moveTo(8.5, 9.0);
+            gPath.cubicTo(8.0, 7.7, 6.8, 7.2, 5.6, 7.2);
+            gPath.cubicTo(3.6, 7.2, 2.5, 9.0, 2.5, 12.0);
+            gPath.cubicTo(2.5, 15.0, 3.6, 16.8, 5.6, 16.8);
+            gPath.cubicTo(7.4, 16.8, 8.6, 15.6, 8.6, 13.6);
+            gPath.lineTo(8.6, 12.2);
+            gPath.lineTo(6.0, 12.2);
+            p.drawPath(gPath);
+
+            p.drawLine(QPointF(12.0, 7.4), QPointF(12.0, 16.6));
+
+            p.drawLine(QPointF(15.8, 7.4), QPointF(15.8, 16.6));
+            p.drawLine(QPointF(15.8, 7.4), QPointF(21.2, 7.4));
+            p.drawLine(QPointF(15.8, 11.9), QPointF(20.0, 11.9));
+            break;
+        }
     }
 
     p.restore();
@@ -464,4 +503,23 @@ QPixmap makeIconPixmap(IconId id, const QColor& color, int logicalSize) {
 QIcon makeIcon(IconId id, const QColor& color, int logicalSize) {
     Q_UNUSED(logicalSize);
     return QIcon(new VectorIconEngine(id, color));
+}
+
+QIcon makeMenuTemplateIcon(IconId id, int logicalSize) {
+#ifdef Q_OS_MACOS
+    QIcon icon;
+    for (int scale : {1, 2, 3}) {
+        const int px = std::max(1, logicalSize * scale);
+        QPixmap pm(px, px);
+        pm.fill(Qt::transparent);
+        pm.setDevicePixelRatio(static_cast<qreal>(scale));
+        QPainter p(&pm);
+        paintVectorIcon(p, id, Qt::black, QRectF(0, 0, logicalSize, logicalSize));
+        icon.addPixmap(pm);
+    }
+    icon.setIsMask(true);
+    return icon;
+#else
+    return makeIcon(id, QColor(220, 224, 232), logicalSize);
+#endif
 }

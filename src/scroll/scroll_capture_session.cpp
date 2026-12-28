@@ -80,13 +80,32 @@ ScrollCaptureSession::ScrollCaptureSession(
     const QRect& logicalRect,
     double dpr,
     int cornerRadius,
+    const ScrollCaptureOptions& options,
     QObject* parent)
     : QObject(parent),
       m_physicalRect(physicalRect),
       m_logicalRect(logicalRect),
       m_dpr(dpr > 0.0 ? dpr : 1.0),
-      m_cornerRadius(std::clamp(cornerRadius, 0, 48)) {
-    m_stitcher.reset(24000);
+      m_cornerRadius(std::clamp(cornerRadius, 0, 48)),
+      m_options(options) {
+    m_options.maxHeight = std::clamp(m_options.maxHeight, 4000, 60000);
+    m_autoMode = m_options.autoMode;
+    m_phase = (m_autoMode && m_options.autoToTop) ? AutoPhase::DetectingTop : AutoPhase::ScrollingDown;
+
+    const int logH = std::max(120, m_logicalRect.height());
+    if (m_options.speed == QLatin1String("slow")) {
+        m_scrollPixelStep = std::clamp(qRound(logH * 0.22), 70, 220);
+        m_scrollNotches = 2;
+    } else if (m_options.speed == QLatin1String("fast")) {
+        m_scrollPixelStep = std::clamp(qRound(logH * 0.38), 120, 380);
+        m_scrollNotches = 4;
+    } else {
+        m_scrollPixelStep = std::clamp(qRound(logH * 0.30), 90, 300);
+        m_scrollNotches = 3;
+    }
+
+    m_stitcher.reset(m_options.maxHeight);
+    m_stitcher.setCropStaticSidebars(m_options.cropSidebars);
 
     m_frameWin = new HollowBorderWidget(theme::kAccent);
     // Keep the 2px stroke strictly outside m_logicalRect so it never contaminates captured frames
@@ -117,10 +136,16 @@ ScrollCaptureSession::ScrollCaptureSession(
     root->addWidget(m_previewLabel);
 
     m_statsLabel = new QLabel(QStringLiteral("准备中..."), m_hudWin);
-    m_statsLabel->setStyleSheet(QStringLiteral("color: #F2F5FA; font-family: Menlo, Consolas, monospace; font-size: 12px;"));
+    m_statsLabel->setStyleSheet(QStringLiteral("color: #F2F5FA; font-family: '%1'; font-size: 12px;")
+                                    .arg(theme::monoFontFamily()));
     root->addWidget(m_statsLabel);
 
-    m_statusLabel = new QLabel(QStringLiteral("正在自动识别页面顶部..."), m_hudWin);
+    const QString initStatus = !m_autoMode
+        ? QStringLiteral("手动模式：请滚动鼠标滚轮向下浏览")
+        : (m_phase == AutoPhase::DetectingTop
+               ? QStringLiteral("正在自动识别页面顶部...")
+               : QStringLiteral("正在准备自动向下拼接..."));
+    m_statusLabel = new QLabel(initStatus, m_hudWin);
     m_statusLabel->setStyleSheet(QStringLiteral("color: #9CA6BC; font-size: 11px;"));
     m_statusLabel->setWordWrap(true);
     root->addWidget(m_statusLabel);
@@ -132,7 +157,7 @@ ScrollCaptureSession::ScrollCaptureSession(
     auto* cropLbl = new QLabel(QStringLiteral("仅保留滚动区"), m_cropSideRow);
     cropLbl->setStyleSheet(QStringLiteral("color: #DCE2F0; font-size: 12px;"));
     m_cropSideSwitch = new MacSwitch(m_cropSideRow);
-    m_cropSideSwitch->setChecked(true);
+    m_cropSideSwitch->setChecked(m_options.cropSidebars);
     m_cropSideSwitch->setToolTip(QStringLiteral("自动裁剪左右静止分栏，只拼接中间滚动内容"));
     connect(m_cropSideSwitch, &MacSwitch::toggled, this, [this](bool on) {
         m_stitcher.setCropStaticSidebars(on);
@@ -144,7 +169,10 @@ ScrollCaptureSession::ScrollCaptureSession(
     m_cropSideRow->setVisible(false);
     root->addWidget(m_cropSideRow);
 
-    auto* modeBtn = new GlassActionButton(QStringLiteral("切换为手动滚动"), GlassActionButton::Variant::Neutral, m_hudWin);
+    auto* modeBtn = new GlassActionButton(
+        m_autoMode ? QStringLiteral("切换为手动滚动") : QStringLiteral("恢复自动滚动"),
+        GlassActionButton::Variant::Neutral,
+        m_hudWin);
     modeBtn->setCornerRadius(5.5);
     modeBtn->setPadding(10, 5);
     m_modeBtn = modeBtn;
@@ -229,12 +257,31 @@ void ScrollCaptureSession::start() {
 #endif
     m_hudWin->raise();
 
-    // Give the compositor one frame to unmap CaptureOverlay before grabbing frame 0.
-    QTimer::singleShot(55, this, [this]() {
+    resetScrollCaptureCache();
+    // Give the compositor enough time to unmap CaptureOverlay before grabbing frame 0.
+    QTimer::singleShot(120, this, [this]() {
         if (!m_hudWin) return;
         captureTick();
-        m_timer.start(m_autoMode ? (m_phase == AutoPhase::DetectingTop ? 95 : 135) : 140);
+        m_timer.start(m_autoMode ? (m_phase == AutoPhase::DetectingTop ? 105 : tickIntervalMs()) : 140);
     });
+}
+
+int ScrollCaptureSession::tickIntervalMs() const {
+    if (m_options.speed == QLatin1String("slow")) return 220;
+    if (m_options.speed == QLatin1String("fast")) return 125;
+    return 165;
+}
+
+int ScrollCaptureSession::pixelScrollStep() const {
+    return std::max(48, m_scrollPixelStep);
+}
+
+void ScrollCaptureSession::dispatchScrollStep(const QPoint& wheelTarget, bool moveCursor, bool scrollUp) {
+    if (m_useLineWheelFallback) {
+        sendMouseWheel(wheelTarget, moveCursor, m_scrollNotches, scrollUp);
+    } else {
+        sendSmoothScrollPixels(wheelTarget, moveCursor, pixelScrollStep(), scrollUp);
+    }
 }
 
 void ScrollCaptureSession::stopAndCancel() {
@@ -263,7 +310,7 @@ void ScrollCaptureSession::toggleAutoMode() {
     if (m_autoMode) {
         m_autoCursorPlaced = false;
         m_cursorGraceTicks = 0;
-        if (m_stitcher.frameCount() > 0) {
+        if (m_stitcher.frameCount() > 0 || !m_options.autoToTop) {
             m_phase = AutoPhase::ScrollingDown;
             m_statusLabel->setText(QStringLiteral("正在自动向下拼接..."));
         } else {
@@ -273,8 +320,9 @@ void ScrollCaptureSession::toggleAutoMode() {
             m_rewindPrevFrame = {};
             m_statusLabel->setText(QStringLiteral("正在自动识别页面顶部..."));
         }
+        m_useLineWheelFallback = false;
         m_modeBtn->setText(QStringLiteral("切换为手动滚动"));
-        m_timer.start(m_phase == AutoPhase::DetectingTop ? 95 : 135);
+        m_timer.start(m_phase == AutoPhase::DetectingTop ? 105 : tickIntervalMs());
     } else {
         m_phase = AutoPhase::ScrollingDown;
         pauseAutoMode(QStringLiteral("请手动滚动页面内容..."));
@@ -324,16 +372,15 @@ void ScrollCaptureSession::handleDetectTopTick(const QImage& frame) {
     if ((same && m_rewindTicks == 1) || m_rewindDupStreak >= 2 || m_rewindTicks >= kMaxRewindTicks) {
         m_phase = AutoPhase::ScrollingDown;
         m_rewindPrevFrame = {};
-        m_scrollNotches = 5;
-        m_statusLabel->setText(QStringLiteral("已识别页面顶部，正在快速向下拼接..."));
-        m_timer.setInterval(135);
+        m_statusLabel->setText(QStringLiteral("已识别页面顶部，正在向下拼接..."));
+        m_timer.setInterval(tickIntervalMs());
 
         QImage stamped = frame;
         stamped.setDevicePixelRatio(m_dpr);
         m_stitcher.appendFrame(stamped);
         updateHud();
 
-        sendMouseWheel(wheelTarget, false, m_scrollNotches, false);
+        dispatchScrollStep(wheelTarget, false, false);
         return;
     }
 
@@ -374,15 +421,17 @@ void ScrollCaptureSession::captureTick() {
             m_hudWin->adjustSize();
             m_statusLabel->setText(QStringLiteral("已识别分栏并锁定中间滚动区"));
         }
-        // Adapt scroll speed to page step size for fast yet seamless stitching
+        // Adapt scroll step to page step size for smooth yet seamless stitching
         if (out.deltaY > 0) {
             const int bandH = std::max(64, m_stitcher.detectedActiveRect().isEmpty()
                                                ? m_physicalRect.height()
                                                : m_stitcher.detectedActiveRect().height());
-            if (out.deltaY < bandH / 5 && m_scrollNotches < 10) {
-                ++m_scrollNotches;
-            } else if (out.deltaY > (bandH * 3) / 5 && m_scrollNotches > 2) {
-                --m_scrollNotches;
+            if (out.deltaY < bandH / 5) {
+                if (m_useLineWheelFallback && m_scrollNotches < 8) ++m_scrollNotches;
+                else if (!m_useLineWheelFallback) m_scrollPixelStep = std::min(420, m_scrollPixelStep + 24);
+            } else if (out.deltaY > (bandH * 3) / 5) {
+                if (m_useLineWheelFallback && m_scrollNotches > 1) --m_scrollNotches;
+                else if (!m_useLineWheelFallback) m_scrollPixelStep = std::max(64, m_scrollPixelStep - 28);
             }
         }
         if (out.limitReached) {
@@ -392,24 +441,37 @@ void ScrollCaptureSession::captureTick() {
             m_autoCursorPlaced = false;
             m_timer.stop();
             m_modeBtn->setText(QStringLiteral("恢复自动滚动"));
-            m_statusLabel->setText(QStringLiteral("已达到最大长度限制 (24000 px)"));
+            m_statusLabel->setText(QStringLiteral("已达到最大长度限制 (%1 px)").arg(m_options.maxHeight));
         }
         updateHud();
     } else if (out.duplicate || (out.matched && out.deltaY == 0)) {
         ++m_dupStreak;
         ++m_noProgressStreak;
+        // If pixel-unit smooth scrolling produces duplicate frames (legacy app), fall back to line wheel once
+        if (m_autoMode && !m_useLineWheelFallback && m_dupStreak >= 2) {
+            m_useLineWheelFallback = true;
+            m_dupStreak = 0;
+            m_statusLabel->setText(QStringLiteral("正在切换兼容滚轮模式继续滚动..."));
+        }
     } else {
         ++m_missStreak;
         ++m_noProgressStreak;
-        if (m_autoMode && m_scrollNotches > 2) {
-            m_scrollNotches = std::max(2, m_scrollNotches - 2);
-        }
-        if (m_missStreak >= 3) {
-            m_statusLabel->setText(QStringLiteral("滚动过快或内容变化过大，已自动降速"));
+        if (m_autoMode) {
+            if (m_useLineWheelFallback && m_scrollNotches > 1) {
+                m_scrollNotches = std::max(1, m_scrollNotches - 1);
+            } else if (!m_useLineWheelFallback) {
+                m_scrollPixelStep = std::max(60, m_scrollPixelStep - 36);
+            }
+            if (m_missStreak >= 3) {
+                m_statusLabel->setText(QStringLiteral("滚动过快或内容变化过大，已自动降速"));
+            }
+        } else if (m_missStreak >= 2) {
+            m_statusLabel->setText(QStringLiteral("滚动过快，请稍微回滚或放慢速度以继续拼接"));
         }
     }
 
-    if (m_autoMode && !m_scrollEnded && (m_dupStreak >= 3 || m_noProgressStreak >= 6)) {
+    if (m_autoMode && m_options.autoStop && !m_scrollEnded &&
+        ((m_useLineWheelFallback && m_dupStreak >= 4) || m_noProgressStreak >= 8)) {
         m_scrollEnded = true;
         m_autoMode = false;
         m_phase = AutoPhase::Done;
@@ -436,7 +498,7 @@ void ScrollCaptureSession::captureTick() {
                 pauseAutoMode(QStringLiteral("指针位于控制面板上，已暂停自动滚动"));
                 return;
             }
-            sendMouseWheel(wheelTarget, true, m_scrollNotches, false);
+            dispatchScrollStep(wheelTarget, true, false);
             m_autoCursorPlaced = true;
             m_cursorGraceTicks = 2;
             m_lastAutoCursorPhys = currentCursorPhysicalPos();
@@ -448,13 +510,13 @@ void ScrollCaptureSession::captureTick() {
             if (cursorValid && m_physicalRect.contains(cursorPhys)) {
                 m_lastAutoCursorPhys = cursorPhys;
             }
-            sendMouseWheel(wheelTarget, false, m_scrollNotches, false);
+            dispatchScrollStep(wheelTarget, false, false);
         } else if (overHud ||
                    (cursorValid && (!m_physicalRect.contains(cursorPhys) ||
                                     (cursorPhys - m_lastAutoCursorPhys).manhattanLength() > moveTolerance))) {
             pauseAutoMode(QStringLiteral("检测到鼠标移出，已暂停自动滚动（可手动滚动或点击按钮）"));
         } else if (!m_paneCursorAdjusted && m_stitcher.hasStaticSidebars()) {
-            sendMouseWheel(wheelTarget, true, m_scrollNotches, false);
+            dispatchScrollStep(wheelTarget, true, false);
             m_paneCursorAdjusted = true;
             m_cursorGraceTicks = 2;
             m_lastAutoCursorPhys = currentCursorPhysicalPos();
@@ -462,7 +524,7 @@ void ScrollCaptureSession::captureTick() {
                 m_lastAutoCursorPhys = wheelTarget;
             }
         } else {
-            sendMouseWheel(wheelTarget, false, m_scrollNotches, false);
+            dispatchScrollStep(wheelTarget, false, false);
         }
     }
 }

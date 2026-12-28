@@ -14,6 +14,13 @@ class QPushButton;
 
 namespace overlay_translator {
 
+struct TranslationBlock {
+    QVector<OcrQtLine> sourceLines;
+    QString mergedText;
+    QRectF boundingRect;
+    Qt::Alignment alignment = Qt::AlignLeft;
+};
+
 QString normalizeTranslateDisplayMode(const QString& mode);
 QRectF computeComparePanelRect(
     const QRectF& selectionRect,
@@ -26,6 +33,17 @@ bool shouldTranslateLine(const QString& text, const QString& targetLang);
 bool isMeaningfullyTranslated(const QString& source, const QString& translated);
 QVector<OcrQtLine> filterTranslatableLines(const QVector<OcrQtLine>& lines, const QString& targetLang);
 QString suggestFallbackTargetLang(const QVector<OcrQtLine>& lines, const QString& currentTargetLang);
+
+QVector<TranslationBlock> buildTranslationBlocks(
+    const QImage& baseImage,
+    const QVector<OcrQtLine>& translatableLines,
+    const QVector<OcrQtLine>& allContextLines = {});
+QString packBlocksForTranslation(const QVector<TranslationBlock>& blocks, bool useLineMarkers);
+QImage renderTranslatedBlocksImage(
+    const QImage& baseImage,
+    const QVector<TranslationBlock>& blocks,
+    const QStringList& translatedBlocks,
+    const QVector<OcrQtLine>& allContextLines = {});
 
 QString packOcrLinesForTranslation(const QVector<OcrQtLine>& lines, bool useLineMarkers);
 QStringList unpackTranslatedLines(const QString& translatedText, int expectedCount);

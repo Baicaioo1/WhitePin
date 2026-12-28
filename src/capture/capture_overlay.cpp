@@ -123,6 +123,10 @@ CaptureOverlay::CaptureOverlay(
         m_recordModeBar->adjustSize();
         connect(m_recordModeBar, &LiquidSegmentedBar::currentChanged, this, [this](int idx) {
             const RecordMode nextMode = static_cast<RecordMode>(std::clamp(idx, 0, 2));
+            if (nextMode == RecordMode::Window) {
+                emit windowPickerRequested();
+                return;
+            }
             if (nextMode != m_recordMode) {
                 m_recordMode = nextMode;
                 emit recordModeChanged(nextMode);
@@ -188,16 +192,20 @@ CaptureOverlay::CaptureOverlay(
                         positionTransBar();
                         return;
                     }
-                    const QStringList transLines = overlay_translator::unpackTranslatedLines(
-                        res.translatedText, m_transFilteredLines.size());
-                    m_translatedOverlayImg = overlay_translator::renderTranslatedOverlayImage(
-                        m_transBaseNoCorners, m_transFilteredLines, transLines, m_transOcrLines);
+                    const QStringList transBlocks = overlay_translator::unpackTranslatedLines(
+                        res.translatedText, m_transBlocks.size());
+                    m_translatedOverlayImg = overlay_translator::renderTranslatedBlocksImage(
+                        m_transBaseNoCorners, m_transBlocks, transBlocks, m_transOcrLines);
                     m_translatedText = res.translatedText;
                     m_showingTranslation = !m_translatedOverlayImg.isNull();
                     bar->setHasTranslation(m_showingTranslation, m_showingTranslation);
                     bar->setStatusText(m_activeTransDisplayMode == QLatin1String("compare")
-                                           ? QStringLiteral("对照已译 %1 行 · Tab 切覆盖").arg(m_transFilteredLines.size())
-                                           : QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
+                                           ? QStringLiteral("对照已译 %1 块 (%2 行) · Tab 切覆盖")
+                                                 .arg(m_transBlocks.size())
+                                                 .arg(m_transFilteredLines.size())
+                                           : QStringLiteral("选区已译 %1 块 (%2 行) · Tab 切换")
+                                                 .arg(m_transBlocks.size())
+                                                 .arg(m_transFilteredLines.size()));
                     positionTransBar();
                     update();
                 });
@@ -904,8 +912,12 @@ void CaptureOverlay::triggerTranslateWithMode(const QString& mode) {
         bar->setHasTranslation(ready, m_showingTranslation);
         if (ready) {
             bar->setStatusText(norm == QLatin1String("compare")
-                                   ? QStringLiteral("对照已译 %1 行 · Tab 切覆盖").arg(m_transFilteredLines.size())
-                                   : QStringLiteral("选区已译 %1 行 · Tab 切换").arg(m_transFilteredLines.size()));
+                                   ? QStringLiteral("对照已译 %1 块 (%2 行) · Tab 切覆盖")
+                                         .arg(m_transBlocks.size())
+                                         .arg(m_transFilteredLines.size())
+                                   : QStringLiteral("选区已译 %1 块 (%2 行) · Tab 切换")
+                                         .arg(m_transBlocks.size())
+                                         .arg(m_transFilteredLines.size()));
         }
         positionTransBar();
         bar->show();
@@ -937,6 +949,7 @@ void CaptureOverlay::startInSelectionOverlayTranslate(const OcrQtResult* precomp
     m_translatedOverlayImg = {};
     m_transOcrLines.clear();
     m_transFilteredLines.clear();
+    m_transBlocks.clear();
     m_transSourceText.clear();
     m_translatedText.clear();
     m_activeTransOcrReq = 0;
@@ -1010,15 +1023,22 @@ void CaptureOverlay::runSelectionTranslationForLines() {
         update();
         return;
     }
+    m_transBlocks = overlay_translator::buildTranslationBlocks(
+        m_transBaseNoCorners, m_transFilteredLines, m_transOcrLines);
     const bool useMarkers = translator_util::isLlmProvider(m_translateConfig.provider);
-    const QString packed = overlay_translator::packOcrLinesForTranslation(m_transFilteredLines, useMarkers);
+    const QString packed = overlay_translator::packBlocksForTranslation(m_transBlocks, useMarkers);
     bar->setTranslating(true);
     if (autoFlipped) {
         const QString langName = m_translateConfig.targetLang.startsWith(QStringLiteral("en"))
             ? QStringLiteral("英文") : QStringLiteral("中文");
-        bar->setStatusText(QStringLiteral("已自动切换译为%1 (%2 行)...").arg(langName).arg(m_transFilteredLines.size()));
+        bar->setStatusText(QStringLiteral("已自动切换译为%1 (%2 块/%3 行)...")
+                               .arg(langName)
+                               .arg(m_transBlocks.size())
+                               .arg(m_transFilteredLines.size()));
     } else {
-        bar->setStatusText(QStringLiteral("正在翻译 (%1 行)...").arg(m_transFilteredLines.size()));
+        bar->setStatusText(QStringLiteral("正在翻译 (%1 块/%2 行)...")
+                               .arg(m_transBlocks.size())
+                               .arg(m_transFilteredLines.size()));
     }
     positionTransBar();
     m_activeTransReq = m_translateService->translateAsync(m_translateConfig, packed);
@@ -1051,6 +1071,7 @@ void CaptureOverlay::exitSelectionTranslateMode() {
     m_translatedOverlayImg = {};
     m_transOcrLines.clear();
     m_transFilteredLines.clear();
+    m_transBlocks.clear();
     m_transSourceText.clear();
     m_translatedText.clear();
     if (m_transBar) m_transBar->hide();

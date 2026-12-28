@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QListWidget>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -41,6 +42,7 @@
 #include "annotation/annotation_model.h"
 #include "app/settings.h"
 #include "app/single_instance.h"
+#include "app/tray_manager.h"
 #include "app/update_installer.h"
 #include "app/updater.h"
 #include "capture/capture_overlay.h"
@@ -57,6 +59,7 @@
 #ifdef Q_OS_MACOS
 #include "platform/mac_coords.h"
 #endif
+#include "record/app_window_picker.h"
 #include "record/gif_encoder.h"
 #include "record/mp4_encoder.h"
 #include "record/record_session.h"
@@ -2298,7 +2301,7 @@ void testTwoLevelSettingsAndLiquidControls() {
     dlg.selectMajorCategory(1);
     CHECK(dlg.subCategoryCount() == 3);
     dlg.selectMajorCategory(2);
-    CHECK(dlg.subCategoryCount() == 2);
+    CHECK(dlg.subCategoryCount() == 3);
     dlg.selectMajorCategory(3);
     CHECK(dlg.subCategoryCount() == 2);
 
@@ -3096,6 +3099,159 @@ void testDomesticFreeAndCompareTranslate() {
     std::printf("[PASS] testDomesticFreeAndCompareTranslate\n");
 }
 
+void testBlockLayoutAndChunkedTranslation() {
+    // 1. Long multi-line text chunks strictly <= 400 chars for youdao_free with 0 line/char loss
+    QStringList longLines;
+    for (int i = 0; i < 20; ++i) {
+        longLines.push_back(QStringLiteral("Paragraph %1: Configure display mode and keep consistent layout typography across every section.").arg(i));
+    }
+    const QString longText = longLines.join(QLatin1Char('\n'));
+    CHECK(longText.size() > 1500);
+    const QVector<QStringList> charChunks = translator_util::splitLinesIntoCharChunks(longText, 400);
+    CHECK(charChunks.size() >= 4);
+    int totalLines = 0;
+    for (const QStringList& ch : charChunks) {
+        const QString joined = ch.join(QLatin1Char('\n'));
+        CHECK(joined.size() <= 400);
+        totalLines += ch.size();
+    }
+    CHECK(totalLines == 20);
+    const QVector<BuiltHttpRequest> ydChunks = translator_util::buildYoudaoChunkRequests(longText, QStringLiteral("zh-CN"), 400);
+    CHECK(ydChunks.size() == charChunks.size());
+
+    // Single >500-char sentence splits cleanly at punctuation boundaries with no lost characters
+    QString singleLong;
+    for (int i = 0; i < 12; ++i) {
+        singleLong += QStringLiteral("This is sentence number %1 describing exact layout fidelity. ").arg(i);
+    }
+    singleLong = singleLong.trimmed();
+    CHECK(singleLong.size() > 500);
+    const QStringList subParts = translator_util::splitLongLineByPunctuation(singleLong, 400);
+    CHECK(subParts.size() >= 2);
+    for (const QString& sp : subParts) {
+        CHECK(sp.size() <= 400);
+    }
+    CHECK(subParts.join(QLatin1Char(' ')).contains(QStringLiteral("number 0")));
+    CHECK(subParts.join(QLatin1Char(' ')).contains(QStringLiteral("number 11")));
+
+    // 2. Mixed CJK+Latin filtering avoids dropping untranslated English words while keeping pure target/tech tokens untouched
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("文件 File"), QStringLiteral("zh-CN")));
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("口口 Edit"), QStringLiteral("zh-CN")));
+    CHECK(overlay_translator::shouldTranslateLine(QStringLiteral("点击 Settings"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("偏好设置"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("12:34"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("100%"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("https://example.com"), QStringLiteral("zh-CN")));
+    CHECK(!overlay_translator::shouldTranslateLine(QStringLiteral("PNG 图片"), QStringLiteral("zh-CN")));
+
+    // 3. Paragraph merging vs heading/short menu isolation + untranslated badge pixel preservation
+    QImage canvas(680, 420, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(QColor(246, 247, 250));
+    OcrQtLine heading;
+    heading.text = QStringLiteral("Translation Settings");
+    heading.rect = QRectF(32, 24, 320, 38);
+    OcrQtLine p1;
+    p1.text = QStringLiteral("WhitePin keeps the original screenshot intact and renders a matching");
+    p1.rect = QRectF(32, 84, 500, 20);
+    OcrQtLine p2;
+    p2.text = QStringLiteral("translated layout directly above your selected region so reading");
+    p2.rect = QRectF(32, 110, 480, 20);
+    OcrQtLine p3;
+    p3.text = QStringLiteral("long documents side by side feels natural and clear.");
+    p3.rect = QRectF(32, 136, 400, 20);
+
+    // 3 vertical short menu items must stay separate single-line blocks
+    OcrQtLine m1{QStringLiteral("File"), QRectF(32, 200, 60, 20), {}};
+    OcrQtLine m2{QStringLiteral("Edit"), QRectF(32, 226, 60, 20), {}};
+    OcrQtLine m3{QStringLiteral("View"), QRectF(32, 252, 60, 20), {}};
+
+    // Untranslated numeric badge "98%" + colored blue link line
+    OcrQtLine badge{QStringLiteral("98%"), QRectF(560, 84, 60, 20), {}};
+    OcrQtLine blueLink{QStringLiteral("Open Documentation"), QRectF(32, 310, 220, 22), {}};
+
+    {
+        QPainter p(&canvas);
+        QFont f(theme::uiFontFamily());
+        f.setPixelSize(30);
+        f.setWeight(QFont::DemiBold);
+        p.setFont(f);
+        p.setPen(QColor(22, 24, 30));
+        p.drawText(heading.rect, Qt::AlignLeft | Qt::AlignVCenter, heading.text);
+
+        f.setPixelSize(16);
+        f.setWeight(QFont::Normal);
+        p.setFont(f);
+        for (const OcrQtLine& ln : {p1, p2, p3, m1, m2, m3, badge}) {
+            p.drawText(ln.rect, Qt::AlignLeft | Qt::AlignVCenter, ln.text);
+        }
+        p.setPen(QColor(10, 102, 218));
+        p.drawText(blueLink.rect, Qt::AlignLeft | Qt::AlignVCenter, blueLink.text);
+    }
+
+    const QVector<OcrQtLine> allCtx = {heading, p1, p2, p3, m1, m2, m3, badge, blueLink};
+    const QVector<OcrQtLine> filtered = overlay_translator::filterTranslatableLines(allCtx, QStringLiteral("zh-CN"));
+    CHECK(filtered.size() == 8);  // 98% excluded
+
+    const QVector<overlay_translator::TranslationBlock> blocks =
+        overlay_translator::buildTranslationBlocks(canvas, filtered, allCtx);
+    CHECK(blocks.size() == 6);  // heading + 1 merged paragraph + 3 menus + blue link
+
+    bool foundParagraph = false;
+    for (const auto& b : blocks) {
+        if (b.sourceLines.size() == 3) {
+            foundParagraph = true;
+            CHECK(b.mergedText.contains(QStringLiteral("intact and renders a matching translated layout")));
+            CHECK(!b.mergedText.contains(QLatin1Char('\n')));
+        }
+    }
+    CHECK(foundParagraph);
+
+    QStringList transBlocks;
+    for (const auto& b : blocks) {
+        if (b.sourceLines.size() == 3) {
+            transBlocks.push_back(QStringLiteral("WhitePin 会完整保留原始截图，并在选区正上方渲染同排版的译文区域，让长文档对照阅读更加自然清晰。"));
+        } else if (b.mergedText.contains(QStringLiteral("Translation Settings"))) {
+            transBlocks.push_back(QStringLiteral("翻译设置"));
+        } else if (b.mergedText == QLatin1String("File")) {
+            transBlocks.push_back(QStringLiteral("文件"));
+        } else if (b.mergedText == QLatin1String("Edit")) {
+            transBlocks.push_back(QStringLiteral("编辑"));
+        } else if (b.mergedText == QLatin1String("View")) {
+            transBlocks.push_back(QStringLiteral("视图"));
+        } else {
+            transBlocks.push_back(QStringLiteral("打开文档"));
+        }
+    }
+
+    const QImage rendered = overlay_translator::renderTranslatedBlocksImage(canvas, blocks, transBlocks, allCtx);
+    CHECK(rendered.size() == canvas.size());
+
+    // Untranslated badge "98%" must stay 100% pixel-identical to original screenshot
+    for (int y = 84; y <= 104; ++y) {
+        for (int x = 560; x <= 620; ++x) {
+            CHECK(rendered.pixel(x, y) == canvas.pixel(x, y));
+        }
+    }
+
+    // Borderless erasure: no gray 1px sticker frame directly around heading patch
+    CHECK(rendered.pixelColor(29, 21) == QColor(246, 247, 250));
+    CHECK(rendered.pixelColor(28, 40) == QColor(246, 247, 250));
+
+    // Original blue link foreground color is preserved (strong blue dominance)
+    int blueInkCount = 0;
+    for (int y = 310; y <= 332; ++y) {
+        for (int x = 32; x <= 200; ++x) {
+            const QColor c = rendered.pixelColor(x, y);
+            if (c.blue() > c.red() + 60 && c.blue() > 140) {
+                ++blueInkCount;
+            }
+        }
+    }
+    CHECK(blueInkCount > 15);
+
+    std::printf("[PASS] testBlockLayoutAndChunkedTranslation\n");
+}
+
 void testEncoderAndUpdaterEdgeCases() {
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
@@ -3120,6 +3276,178 @@ void testEncoderAndUpdaterEdgeCases() {
     CHECK(updater_util::parseSha256Manifest(QStringLiteral("deadbeef *WhitePin.pkg\r\n"), QStringLiteral("WhitePin.pkg")).isEmpty());
 
     std::printf("[PASS] testEncoderAndUpdaterEdgeCases\n");
+}
+
+void testScrollReliabilitySettingsAndAppPicker() {
+    // 1. Scroll capture settings INI round-trip, validation, and SettingsDialog sync
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    const QString iniPath = QDir(tmp.path()).filePath(QStringLiteral("whitepin.ini"));
+    {
+        AppSettings s = defaultAppSettings();
+        CHECK(s.scrollMode == QLatin1String("auto"));
+        CHECK(s.scrollSpeed == QLatin1String("medium"));
+        CHECK(s.scrollMaxHeight == 24000);
+        CHECK(s.scrollCropSidebars);
+        CHECK(!s.scrollAutoToTop);
+        CHECK(s.scrollAutoStop);
+
+        s.scrollMode = QStringLiteral("manual");
+        s.scrollSpeed = QStringLiteral("fast");
+        s.scrollMaxHeight = 40000;
+        s.scrollCropSidebars = false;
+        s.scrollAutoToTop = true;
+        s.scrollAutoStop = false;
+        saveAppSettings(s, iniPath);
+
+        const AppSettings loaded = loadAppSettings(iniPath);
+        CHECK(loaded.scrollMode == QLatin1String("manual"));
+        CHECK(loaded.scrollSpeed == QLatin1String("fast"));
+        CHECK(loaded.scrollMaxHeight == 40000);
+        CHECK(!loaded.scrollCropSidebars);
+        CHECK(loaded.scrollAutoToTop);
+        CHECK(!loaded.scrollAutoStop);
+
+        SettingsDialog dlg(loaded);
+        dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+        const AppSettings fromDlg = dlg.currentSettings();
+        CHECK(fromDlg.scrollMode == QLatin1String("manual"));
+        CHECK(fromDlg.scrollSpeed == QLatin1String("fast"));
+        CHECK(fromDlg.scrollMaxHeight == 40000);
+        CHECK(!fromDlg.scrollCropSidebars);
+        CHECK(fromDlg.scrollAutoToTop);
+        CHECK(!fromDlg.scrollAutoStop);
+    }
+    {
+        QSettings raw(iniPath, QSettings::IniFormat);
+        raw.setValue(QStringLiteral("scroll/mode"), QStringLiteral("bogus"));
+        raw.setValue(QStringLiteral("scroll/speed"), QStringLiteral("hyper"));
+        raw.setValue(QStringLiteral("scroll/maxHeight"), 999999);
+        raw.sync();
+        const AppSettings clamped = loadAppSettings(iniPath);
+        CHECK(clamped.scrollMode == QLatin1String("auto"));
+        CHECK(clamped.scrollSpeed == QLatin1String("medium"));
+        CHECK(clamped.scrollMaxHeight == 60000);
+    }
+
+    // 2. Black-preview regression: frame 1 (!m_bandLocked) must render visible non-black preview
+    constexpr int kW = 320;
+    constexpr int kViewH = 300;
+    constexpr int kStep = 80;
+    QImage canvas(kW, 640, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(QColor(246, 248, 252));
+    {
+        QPainter p(&canvas);
+        for (int row = 0; row < 20; ++row) {
+            const int y = row * 32;
+            const QColor accent((row * 53) % 180 + 40, (row * 97) % 160 + 50, (row * 37) % 180 + 40);
+            p.fillRect(16, y + 4, 288, 22, accent);
+            p.fillRect(28, y + 9, 80 + (row % 5) * 32, 12, Qt::white);
+        }
+    }
+    ScrollStitcher stitcher;
+    stitcher.reset(24000);
+    const QImage frame1 = canvas.copy(0, 0, kW, kViewH);
+    CHECK(stitcher.appendFrame(frame1).matched);
+    const QImage prev1 = stitcher.previewImage(188, 268);
+    CHECK(!prev1.isNull());
+    int litPixels = 0;
+    for (int y = 0; y < prev1.height(); y += 4) {
+        for (int x = 0; x < prev1.width(); x += 4) {
+            const QRgb px = prev1.pixel(x, y);
+            if (qAlpha(px) > 120 && (qRed(px) + qGreen(px) + qBlue(px)) > 60) {
+                ++litPixels;
+            }
+        }
+    }
+    CHECK(litPixels > 50);
+
+    // 3. Floating-widget immunity: persistent circular button inside scrolling band must not break stitching
+    auto drawFloatingButton = [&](QImage& frame) {
+        QPainter p(&frame);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(QColor(255, 69, 58));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QRect(kW - 58, kViewH - 58, 36, 36));
+    };
+    ScrollStitcher floatStitcher;
+    floatStitcher.reset(24000);
+    QImage f0 = canvas.copy(0, 0, kW, kViewH);
+    QImage f1 = canvas.copy(0, kStep, kW, kViewH);
+    QImage f2 = canvas.copy(0, kStep * 2, kW, kViewH);
+    drawFloatingButton(f0);
+    drawFloatingButton(f1);
+    drawFloatingButton(f2);
+    CHECK(floatStitcher.appendFrame(f0).matched);
+    const StitchOutcome o1 = floatStitcher.appendFrame(f1);
+    CHECK(o1.matched && std::abs(o1.deltaY - kStep) <= 4);
+    const StitchOutcome o2 = floatStitcher.appendFrame(f2);
+    CHECK(o2.matched && std::abs(o2.deltaY - kStep) <= 4);
+    CHECK(std::abs(floatStitcher.totalHeight() - (kViewH + kStep * 2)) <= 8);
+
+    // 4. AppWindowPickerDialog filtering and selection
+    AppWindowPickerDialog picker;
+    picker.setAttribute(Qt::WA_DontShowOnScreen, true);
+    AppWindowInfo w1{101, 1001, QStringLiteral("Safari"), QStringLiteral("GitHub Release"), QRect(0, 0, 1200, 800), QRect(0, 0, 1200, 800), 1.0, false, QPixmap()};
+    AppWindowInfo w2{102, 1002, QStringLiteral("VS Code"), QStringLiteral("scroll_stitcher.cpp"), QRect(0, 0, 1400, 900), QRect(0, 0, 1400, 900), 1.0, true, QPixmap()};
+    AppWindowInfo w3{103, 1003, QStringLiteral("WeChat"), QStringLiteral("工作群"), QRect(0, 0, 900, 700), QRect(0, 0, 900, 700), 1.0, false, QPixmap()};
+    picker.setWindowsForTesting({w1, w2, w3});
+    CHECK(picker.visibleWindowCount() == 3);
+    CHECK(picker.selectedWindow().windowId == 101);
+    picker.setFilterText(QStringLiteral("stitcher"));
+    CHECK(picker.visibleWindowCount() == 1);
+    CHECK(picker.selectedWindow().windowId == 102 && picker.selectedWindow().minimized);
+    picker.setFilterText(QStringLiteral("wechat"));
+    CHECK(picker.visibleWindowCount() == 1);
+    CHECK(picker.selectedWindow().windowId == 103);
+
+    // 5. TrayManager unified primary actions block (no separator splitting capture/recording)
+    TrayManager tray;
+    QMenu* m = tray.menu();
+    CHECK(m != nullptr);
+    const QStringList expectedTop = {
+        QStringLiteral("开始截图"),
+        QStringLiteral("翻译截图"),
+        QStringLiteral("滚动长截图"),
+        QStringLiteral("区域录屏"),
+        QStringLiteral("App 窗口录屏"),
+        QStringLiteral("全屏录屏"),
+        QStringLiteral("GIF 录制"),
+    };
+    int separators = 0;
+    QStringList topTexts;
+    bool topAllHaveIcons = true;
+    bool secondaryAllNoIcons = true;
+    bool foundMorePinsSubmenu = false;
+    bool foundMergedUpdate = false;
+    bool foundOldVersionRow = false;
+    for (QAction* act : m->actions()) {
+        if (act->isSeparator()) {
+            ++separators;
+            continue;
+        }
+        const QString t = act->text();
+        if (separators == 0) {
+            topTexts.push_back(t);
+            if (act->icon().isNull()) topAllHaveIcons = false;
+        } else {
+            if (!act->icon().isNull()) secondaryAllNoIcons = false;
+        }
+        if (t == QStringLiteral("更多贴图操作") && act->menu() != nullptr && act->menu()->actions().size() == 2) {
+            foundMorePinsSubmenu = true;
+        }
+        if (t.startsWith(QStringLiteral("检查更新... (v"))) foundMergedUpdate = true;
+        if (t.startsWith(QStringLiteral("WhitePin v"))) foundOldVersionRow = true;
+    }
+    CHECK(separators == 3);
+    CHECK(topTexts == expectedTop);
+    CHECK(topAllHaveIcons);
+    CHECK(secondaryAllNoIcons);
+    CHECK(foundMorePinsSubmenu);
+    CHECK(foundMergedUpdate);
+    CHECK(!foundOldVersionRow);
+
+    std::printf("[PASS] testScrollReliabilitySettingsAndAppPicker\n");
 }
 
 }  // namespace
@@ -3184,7 +3512,9 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("testSettingsCorruptedIni"), testSettingsCorruptedIni},
         {QStringLiteral("testMacCoordsMixedDpi"), testMacCoordsMixedDpi},
         {QStringLiteral("testDomesticFreeAndCompareTranslate"), testDomesticFreeAndCompareTranslate},
+        {QStringLiteral("testBlockLayoutAndChunkedTranslation"), testBlockLayoutAndChunkedTranslation},
         {QStringLiteral("testEncoderAndUpdaterEdgeCases"), testEncoderAndUpdaterEdgeCases},
+        {QStringLiteral("testScrollReliabilitySettingsAndAppPicker"), testScrollReliabilitySettingsAndAppPicker},
     };
 
     int ran = 0;

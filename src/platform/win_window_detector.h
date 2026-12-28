@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPixmap>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -16,7 +17,21 @@ struct DetectedRect {
     QString title;
 };
 
+struct AppWindowInfo {
+    uintptr_t windowId = 0;
+    uint32_t pid = 0;
+    QString appName;
+    QString windowTitle;
+    QRect physicalRect;
+    QRect logicalRect;
+    double dpr = 1.0;
+    bool minimized = false;
+    QPixmap appIcon;
+};
+
 std::vector<DetectedRect> snapshotVisibleWindows(uint32_t excludePid);
+std::vector<AppWindowInfo> listRecordableAppWindows(uint32_t excludePid);
+bool activateAppWindow(uintptr_t windowId, uint32_t pid);
 bool queryWindowBounds(
     uintptr_t hwnd,
     QRect* physRectOut,

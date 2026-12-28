@@ -103,6 +103,21 @@ AppSettings loadAppSettings(const QString& filePath) {
     d.recordFps = std::clamp(ini.value(QStringLiteral("record/fps"), d.recordFps).toInt(), 10, 60);
     d.recordCursor = ini.value(QStringLiteral("record/cursor"), d.recordCursor).toBool();
 
+    d.scrollMode = ini.value(QStringLiteral("scroll/mode"), d.scrollMode).toString().trimmed().toLower();
+    if (d.scrollMode != QLatin1String("auto") && d.scrollMode != QLatin1String("manual")) {
+        d.scrollMode = QStringLiteral("auto");
+    }
+    d.scrollSpeed = ini.value(QStringLiteral("scroll/speed"), d.scrollSpeed).toString().trimmed().toLower();
+    if (d.scrollSpeed != QLatin1String("slow") &&
+        d.scrollSpeed != QLatin1String("medium") &&
+        d.scrollSpeed != QLatin1String("fast")) {
+        d.scrollSpeed = QStringLiteral("medium");
+    }
+    d.scrollMaxHeight = std::clamp(ini.value(QStringLiteral("scroll/maxHeight"), d.scrollMaxHeight).toInt(), 4000, 60000);
+    d.scrollCropSidebars = ini.value(QStringLiteral("scroll/cropSidebars"), d.scrollCropSidebars).toBool();
+    d.scrollAutoToTop = ini.value(QStringLiteral("scroll/autoToTop"), d.scrollAutoToTop).toBool();
+    d.scrollAutoStop = ini.value(QStringLiteral("scroll/autoStop"), d.scrollAutoStop).toBool();
+
     d.translateProvider = ini.value(QStringLiteral("translate/provider"), d.translateProvider).toString().trimmed();
     const bool migratedRetiredBing = (d.translateProvider == QLatin1String("bing_free"));
     if (migratedRetiredBing || !translator_util::findProviderPreset(d.translateProvider)) {
@@ -203,6 +218,13 @@ void saveAppSettings(const AppSettings& s, const QString& filePath) {
     ini.setValue(QStringLiteral("record/format"), s.recordFormat);
     ini.setValue(QStringLiteral("record/fps"), std::clamp(s.recordFps, 10, 60));
     ini.setValue(QStringLiteral("record/cursor"), s.recordCursor);
+
+    ini.setValue(QStringLiteral("scroll/mode"), s.scrollMode);
+    ini.setValue(QStringLiteral("scroll/speed"), s.scrollSpeed);
+    ini.setValue(QStringLiteral("scroll/maxHeight"), std::clamp(s.scrollMaxHeight, 4000, 60000));
+    ini.setValue(QStringLiteral("scroll/cropSidebars"), s.scrollCropSidebars);
+    ini.setValue(QStringLiteral("scroll/autoToTop"), s.scrollAutoToTop);
+    ini.setValue(QStringLiteral("scroll/autoStop"), s.scrollAutoStop);
 
     ini.setValue(QStringLiteral("translate/provider"), s.translateProvider);
     ini.setValue(QStringLiteral("translate/serviceName"), s.translateServiceName);

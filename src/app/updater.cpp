@@ -29,7 +29,7 @@ QString currentVersion() {
 #ifdef WHITEPIN_VERSION
     return QStringLiteral(WHITEPIN_VERSION);
 #else
-    return QStringLiteral("1.3.10");
+    return QStringLiteral("1.3.11");
 #endif
 }
 
@@ -179,12 +179,13 @@ void fillFallbackAssetForVersion(UpdateInfo& info, bool preferWindowsInstaller) 
 
 QString currentReleaseNotes() {
     return QStringLiteral(
-        "WhitePin v1.3.10 更新内容：\n\n"
-        "• 新增「对照翻译」显示方式（选区上方同排版译文）：保留原始选区完整可见，在上方浮空渲染等尺寸同排版译文（空间不足自动回退下方/左右/等比缩放）；设置页支持原位覆盖 / 对照翻译 / 独立弹窗三选一默认显示，截图主工具栏（下拉箭头/右键）、选区翻译工具条、OCR 工具栏与翻译弹窗均支持一键切换另外两种显示方式，且覆盖 ↔ 对照间瞬时切换零重复请求。\n"
-        "• 新增「有道翻译（国内免费直连 · 免密钥）」引擎：无需代理与 API Key 即可高速直连（实测约 160–200ms），支持中与英/日/韩/法/俄/西/德互译及 HTML 实体安全解码；Google 免费翻译触发限流时优先自动降级至有道国内直连，再回退 MyMemory。\n"
-        "• 截图翻译排版与字体统一加固：全面消除硬编码缺失字体（统一使用 theme::uiFontFamily()/monoFontFamily()），译文渲染按阅读顺序排序并新增已放置框防重叠保护、自动向下扩框防裁切与灰阶背景对比度优化，修复取消下载文案比较 bug。\n"
-        "• 优化 macOS 首次截图卡顿：ScreenCaptureKit 内容缓存延长至 10 分钟并监听显示器拓扑变更失效、多屏并行截图、惰性创建隐藏工具栏/OCR/翻译条、将毛玻璃模糊移至后台线程并在启动后预热字体与常用图标（消除 162ms 字体别名扫描停顿）。\n"
-        "• 新增回归测试 testDomesticFreeAndCompareTranslate（共 38 组离线 CTest 套件全部通过）。");
+        "WhitePin v1.3.11 更新内容：\n\n"
+        "• 截图翻译 1:1 段落排版还原与长文分块防漏译：放开 macOS Vision 小字号阈值并优先非反相识别；免费直连引擎支持 <= 400 字符智能分块与按行二分自愈；升级段落级字号聚类、前景色采样、无边框背景擦除及 QTextLayout 均匀渲染。\n"
+        "• 右键菜单栏排版重塑：顶部核心截图与录屏共 7 项合并为统一无分隔线区块（配单色自适应模板图标，新增 Crop / VideoCam / GIF 矢量图标），下方贴图与设置区保持纯文字对齐，低频项收纳至「更多贴图操作」。\n"
+        "• 滚动长截图防黑屏与可靠性升级：修复首帧黑屏预览；macOS 补齐 scalesToFit、整数源框与全黑帧全屏 CPU 裁剪回退，使用 CGWarpMouseCursorPosition 定位并新增像素平滑滚动与兼容行滚轮回退；Windows 补齐 BitBlt 黑帧回退；升级 3 锚点匹配与截尾 80% 行抗悬浮按钮回退。\n"
+        "• 新增「设置 → 录屏与保存 → 滚动长截图」设置页：支持默认自动/手动、速度档位、最大拼接高度、裁剪静态侧边栏、是否先回到顶部（默认关闭）与触底自动停止。\n"
+        "• App 窗口录屏改版为系统窗口列表选择器：枚举含遮挡与最小化在内的已开启应用窗口（含图标、标题、尺寸与后台徽标），支持实时搜索并自动唤出前置录制。\n"
+        "• 回归测试：共 40 组离线 CTest 套件全部通过。");
 }
 
 bool isTrustedGitHubUrl(const QString& url) {

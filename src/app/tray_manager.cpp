@@ -54,15 +54,6 @@ void applyMenuShortcut(QAction* act, const QKeySequence& seq) {
     act->setShortcutVisibleInContextMenu(true);
 }
 
-QColor trayMenuIconTint() {
-#ifdef Q_OS_MACOS
-    // Neutral adaptive tint for macOS menu bar items (high contrast on light/dark vibrancy menus)
-    return QColor(118, 122, 132);
-#else
-    return QColor(220, 224, 232);
-#endif
-}
-
 QIcon makeCrispTrayIcon() {
     QImage src(QStringLiteral(":/app_icon.png"));
     if (src.isNull()) {
@@ -121,40 +112,38 @@ TrayManager::TrayManager(QObject* parent) : QObject(parent) {
     theme::polishDarkMenu(m_menu);
 #endif
 
-    const QColor iconTint = trayMenuIconTint();
-
-    // Group 1: Core capture & recording actions (with crisp icons + right-aligned shortcuts)
-    m_actCapture = m_menu->addAction(makeIcon(IconId::Select, iconTint, 16), QStringLiteral("截图"), this, &TrayManager::captureRequested);
-    m_actTranslateCapture = m_menu->addAction(makeIcon(IconId::Translate, iconTint, 16), QStringLiteral("翻译截图"), this, &TrayManager::translateCaptureRequested);
-    m_menu->addAction(makeIcon(IconId::ScrollCapture, iconTint, 16), QStringLiteral("滚动长截图"), this, &TrayManager::scrollCaptureRequested);
-
-    QMenu* recMenu = m_menu->addMenu(makeIcon(IconId::Record, iconTint, 16), QStringLiteral("录屏"));
-#ifndef Q_OS_MACOS
-    theme::polishDarkMenu(recMenu);
-#endif
-    recMenu->addAction(makeIcon(IconId::Select, iconTint, 15), QStringLiteral("框选区域录屏"), this, [this]() {
+    // Primary actions: single unified block with monochrome template icons (no separator splitting capture/recording)
+    m_actCapture = m_menu->addAction(makeMenuTemplateIcon(IconId::Crop, 16), QStringLiteral("开始截图"), this, &TrayManager::captureRequested);
+    m_actTranslateCapture = m_menu->addAction(makeMenuTemplateIcon(IconId::Translate, 16), QStringLiteral("翻译截图"), this, &TrayManager::translateCaptureRequested);
+    m_menu->addAction(makeMenuTemplateIcon(IconId::ScrollCapture, 16), QStringLiteral("滚动长截图"), this, &TrayManager::scrollCaptureRequested);
+    m_menu->addAction(makeMenuTemplateIcon(IconId::VideoCam, 16), QStringLiteral("区域录屏"), this, [this]() {
         emit recordRequested(RecordMode::Region);
     });
-    recMenu->addAction(makeIcon(IconId::Rect, iconTint, 15), QStringLiteral("App 窗口录屏"), this, [this]() {
+    m_menu->addAction(makeMenuTemplateIcon(IconId::Rect, 16), QStringLiteral("App 窗口录屏"), this, [this]() {
         emit recordRequested(RecordMode::Window);
     });
-    recMenu->addAction(makeIcon(IconId::Record, theme::kDanger, 15), QStringLiteral("全局全屏录屏"), this, [this]() {
+    m_menu->addAction(makeMenuTemplateIcon(IconId::Record, 16), QStringLiteral("全屏录屏"), this, [this]() {
         emit recordRequested(RecordMode::FullScreen);
     });
-    m_menu->addAction(makeIcon(IconId::Record, theme::kDanger, 16), QStringLiteral("GIF 录制"), this, &TrayManager::gifRecordRequested);
+    m_menu->addAction(makeMenuTemplateIcon(IconId::Gif, 16), QStringLiteral("GIF 录制"), this, &TrayManager::gifRecordRequested);
 
     m_menu->addSeparator();
 
-    // Group 2: Pin, clipboard & translation tools (clean text alignment + right-aligned shortcuts)
+    // Secondary pin & clipboard tools (clean text-only alignment)
     m_actPin = m_menu->addAction(QStringLiteral("剪贴板贴图"), this, &TrayManager::pinClipboardRequested);
-    m_menu->addAction(QStringLiteral("翻译剪贴板内容"), this, &TrayManager::translateClipboardRequested);
+    m_menu->addAction(QStringLiteral("翻译剪贴板"), this, &TrayManager::translateClipboardRequested);
     m_actToggle = m_menu->addAction(QStringLiteral("显示 / 隐藏全部贴图"), this, &TrayManager::toggleAllPinsRequested);
-    m_actDisableCt = m_menu->addAction(QStringLiteral("解除所有鼠标穿透"), this, &TrayManager::disableClickThroughRequested);
-    m_menu->addAction(QStringLiteral("关闭全部贴图"), this, &TrayManager::closeAllPinsRequested);
+
+    QMenu* morePinsMenu = m_menu->addMenu(QStringLiteral("更多贴图操作"));
+#ifndef Q_OS_MACOS
+    theme::polishDarkMenu(morePinsMenu);
+#endif
+    m_actDisableCt = morePinsMenu->addAction(QStringLiteral("解除所有鼠标穿透"), this, &TrayManager::disableClickThroughRequested);
+    morePinsMenu->addAction(QStringLiteral("关闭全部贴图"), this, &TrayManager::closeAllPinsRequested);
 
     m_menu->addSeparator();
 
-    // Group 3: Preferences & system permissions
+    // Preferences, permissions & updates (clean text-only)
     m_actSettings = m_menu->addAction(QStringLiteral("设置..."), this, &TrayManager::settingsRequested);
     applyMenuShortcut(m_actSettings, QKeySequence(QKeySequence::Preferences));
 #ifdef Q_OS_MACOS
@@ -167,13 +156,7 @@ TrayManager::TrayManager(QObject* parent) : QObject(parent) {
         m_menu->addAction(QStringLiteral("以管理员身份重启"), this, &TrayManager::elevateRestartRequested);
     }
 #endif
-
-    m_menu->addSeparator();
-
-    // Group 4: Version & updates
-    const QString verLabel = QStringLiteral("WhitePin v%1").arg(updater_util::currentVersion());
-    m_menu->addAction(verLabel, this, &TrayManager::checkUpdatesRequested);
-    m_menu->addAction(QStringLiteral("检查更新..."), this, &TrayManager::checkUpdatesRequested);
+    m_menu->addAction(QStringLiteral("检查更新... (v%1)").arg(updater_util::currentVersion()), this, &TrayManager::checkUpdatesRequested);
 
     m_menu->addSeparator();
 
@@ -201,7 +184,7 @@ void TrayManager::show() {
 }
 
 void TrayManager::updateLabels(const AppSettings& s) {
-    m_actCapture->setText(QStringLiteral("截图"));
+    m_actCapture->setText(QStringLiteral("开始截图"));
     applyMenuShortcut(m_actCapture, hotkeyToMenuSequence(s.hotkeyCapture));
 
     m_actTranslateCapture->setText(QStringLiteral("翻译截图"));

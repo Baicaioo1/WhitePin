@@ -19,6 +19,7 @@ public:
     void show();
     void updateLabels(const AppSettings& s);
     void showMessage(const QString& title, const QString& text, bool warning = false);
+    QMenu* menu() const { return m_menu; }
 
 signals:
     void captureRequested();
