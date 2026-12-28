@@ -364,6 +364,7 @@ SettingsDialog::SettingsDialog(
         autoLay->setSpacing(0);
 
         m_autostartSwitch = new MacSwitch(autoCard);
+        m_autostartSwitch->setObjectName(QStringLiteral("AutostartSwitch"));
         autoLay->addWidget(makeSettingRow(QStringLiteral("开机自动启动"), makeSwitchWrap(m_autostartSwitch, autoCard), autoCard));
 
         m_autostartElevatedSwitch = new MacSwitch(autoCard);
@@ -372,11 +373,18 @@ SettingsDialog::SettingsDialog(
             makeSwitchWrap(m_autostartElevatedSwitch, autoCard),
             autoCard);
         autoLay->addWidget(m_autostartElevatedRow);
-#ifdef Q_OS_WIN
         connect(m_autostartSwitch, &QAbstractButton::toggled, this, [this](bool on) {
+#ifdef Q_OS_WIN
             if (m_autostartElevatedRow) m_autostartElevatedRow->setEnabled(on);
+#endif
+            emit autostartToggled(on, m_autostartElevatedSwitch->isChecked());
         });
-#else
+        connect(m_autostartElevatedSwitch, &QAbstractButton::toggled, this, [this](bool elev) {
+            if (m_autostartSwitch->isChecked()) {
+                emit autostartToggled(true, elev);
+            }
+        });
+#ifndef Q_OS_WIN
         m_autostartElevatedRow->setVisible(false);
 #endif
         lay->addWidget(autoCard);

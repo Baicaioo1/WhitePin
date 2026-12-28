@@ -3573,15 +3573,33 @@ void testCompareOverflowAutostart120FpsAndStability() {
         QCoreApplication::processEvents();
     }
 
-    // 5. Lowered glass panel opacity renders cleanly without artifacts across blur/no-blur modes
+    // 5. Deep near-black glass panel renders cleanly without artifacts across blur/no-blur modes
     QImage glassCanvas(240, 80, QImage::Format_ARGB32_Premultiplied);
     glassCanvas.fill(Qt::transparent);
     {
         QPainter gp(&glassCanvas);
         theme::paintMacGlassPanel(gp, QRectF(0, 0, 240, 80), 8.0);
     }
-    const int centerAlpha = qAlpha(glassCanvas.pixel(120, 40));
-    CHECK(centerAlpha >= 165 && centerAlpha <= 205);
+    const QRgb centerPx = glassCanvas.pixel(120, 40);
+    CHECK(qAlpha(centerPx) >= 180 && qAlpha(centerPx) <= 220);
+    CHECK(qRed(centerPx) <= 18 && qGreen(centerPx) <= 18 && qBlue(centerPx) <= 22);
+
+    // 6. Toggling autostart switch in SettingsDialog emits autostartToggled immediately
+    {
+        SettingsDialog autoDlg(defaultAppSettings());
+        autoDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+        int toggledCount = 0;
+        bool lastOn = false;
+        QObject::connect(&autoDlg, &SettingsDialog::autostartToggled, &autoDlg, [&](bool on, bool) {
+            ++toggledCount;
+            lastOn = on;
+        });
+        auto* autoSw = autoDlg.findChild<MacSwitch*>(QStringLiteral("AutostartSwitch"));
+        CHECK(autoSw != nullptr);
+        autoSw->setChecked(!autoSw->isChecked());
+        CHECK(toggledCount == 1);
+        CHECK(lastOn == autoSw->isChecked());
+    }
 
     std::printf("[PASS] testCompareOverflowAutostart120FpsAndStability\n");
 }

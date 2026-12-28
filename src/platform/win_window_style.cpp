@@ -136,6 +136,68 @@ bool runSchtasksHidden(const std::wstring& args, DWORD timeoutMs, DWORD* exitCod
     return true;
 }
 
+bool runSchtasksCaptureOutput(const std::wstring& args, DWORD timeoutMs, QString* outputOut) {
+    if (outputOut) outputOut->clear();
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr;
+    HANDLE hWrite = nullptr;
+    if (!::CreatePipe(&hRead, &hWrite, &sa, 0)) {
+        return false;
+    }
+    ::SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    std::wstring cmd = L"schtasks.exe " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    PROCESS_INFORMATION pi{};
+    const BOOL started = ::CreateProcessW(
+        nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    ::CloseHandle(hWrite);
+    if (!started) {
+        ::CloseHandle(hRead);
+        return false;
+    }
+
+    QByteArray raw;
+    char buf[2048];
+    DWORD bytesRead = 0;
+    const DWORD waitRes = ::WaitForSingleObject(pi.hProcess, timeoutMs);
+    if (waitRes == WAIT_OBJECT_0) {
+        while (::ReadFile(hRead, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
+            raw.append(buf, static_cast<int>(bytesRead));
+            if (raw.size() > 65536) break;
+        }
+    } else {
+        ::TerminateProcess(pi.hProcess, 1);
+    }
+    DWORD exitCode = 1;
+    ::GetExitCodeProcess(pi.hProcess, &exitCode);
+    ::CloseHandle(hRead);
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+
+    if (waitRes != WAIT_OBJECT_0 || exitCode != 0) {
+        return false;
+    }
+    if (outputOut) {
+        // schtasks /XML outputs UTF-16LE with BOM or system ANSI/UTF-8 depending on Windows locale
+        if (raw.size() >= 2 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE) {
+            *outputOut = QString::fromUtf16(
+                reinterpret_cast<const char16_t*>(raw.constData() + 2),
+                (raw.size() - 2) / 2);
+        } else {
+            *outputOut = QString::fromLocal8Bit(raw);
+        }
+    }
+    return true;
+}
+
 bool runSchtasksElevated(const std::wstring& args, DWORD timeoutMs, DWORD* exitCodeOut = nullptr) {
     if (isProcessElevated()) {
         return runSchtasksHidden(args, timeoutMs, exitCodeOut);
@@ -250,10 +312,12 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == m_target && event->type() == QEvent::Paint) {
-            // Clear backing store alpha to 0 so DWM Acrylic frosted glass shines through cleanly.
+            // Write 0x00000000 pixels and consume the top-level QDialog background fill so
+            // Qt's QSS does not stamp opaque 0xFF alpha over Win10/11 DWM Acrylic blur.
             QPainter p(m_target);
-            p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(m_target->rect(), QColor(0, 0, 0, 0));
+            p.setCompositionMode(QPainter::CompositionMode_Clear);
+            p.fillRect(m_target->rect(), Qt::transparent);
+            return true;
         }
         return false;
     }
@@ -340,8 +404,8 @@ void prepareLiquidGlassDialog(QWidget* w) {
 
 void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
     if (!w || !isWindowsQpa()) return;
-    // Unified neutral smoked-graphite chrome matching macOS (#17171B canvas / neutral border)
-    applyWin11DarkWindowChrome(w, QColor(23, 23, 27), QColor(56, 56, 62));
+    // Leave captionColor invalid so Win11 Acrylic extends seamlessly into the dark titlebar.
+    applyWin11DarkWindowChrome(w, QColor(), QColor(48, 48, 56));
     HWND hwnd = reinterpret_cast<HWND>(w->winId());
     if (!hwnd) return;
 
@@ -352,12 +416,13 @@ void applyLiquidGlassBackdrop(QWidget* w, bool acrylic) {
     const DWORD backdrop = acrylic ? kDwmSbtTransientWindow : kDwmSbtMainWindow;
     bool blurOk = SUCCEEDED(::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop)));
     if (!blurOk) {
-        // Windows 10 / Win11 21H2 fallback: genuine Acrylic blur-behind (AABBGGRR: ~62% dark graphite)
-        blurOk = enableWin10AcrylicBlur(hwnd, 0x9E1E1A18u);
+        // Windows 10 / Win11 21H2 fallback: genuine Acrylic blur-behind (AABBGGRR: ~80% near-black obsidian)
+        blurOk = enableWin10AcrylicBlur(hwnd, 0xCC090707u);
     }
 
     if (blurOk) {
         w->setAttribute(Qt::WA_NoSystemBackground, true);
+        w->setAutoFillBackground(false);
         if (!w->property("_wpAcrylicFilter").toBool()) {
             w->setProperty("_wpAcrylicFilter", true);
             w->installEventFilter(new WinAcrylicClearFilter(w));
@@ -438,7 +503,13 @@ bool isAutostartEnabled() {
 }
 
 bool isAutostartPathCurrent() {
+    const QString curExe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     if (isAutostartElevatedEnabled()) {
+        QString xmlOut;
+        const std::wstring args = std::wstring(L"/Query /TN \"") + kTaskName + L"\" /XML";
+        if (runSchtasksCaptureOutput(args, 1500, &xmlOut)) {
+            return xmlOut.contains(curExe, Qt::CaseInsensitive);
+        }
         return true;
     }
     HKEY hKey = nullptr;
@@ -455,7 +526,6 @@ bool isAutostartPathCurrent() {
                 hKey, kRunValueName, nullptr, &type,
                 reinterpret_cast<LPBYTE>(buf.data()), &size) == ERROR_SUCCESS) {
             const QString regVal = QString::fromWCharArray(buf.c_str());
-            const QString curExe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
             matches = regVal.contains(curExe, Qt::CaseInsensitive);
         }
     }

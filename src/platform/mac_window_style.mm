@@ -13,6 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ServiceManagement/ServiceManagement.h>
 #import <mach/mach.h>
 #include <cmath>
 #include <unistd.h>
@@ -269,7 +270,7 @@ void applyLiquidGlassBackdrop(QWidget* w, bool) {
             [vev addSubview:curContent];
         }
 
-        vev.material = NSVisualEffectMaterialPopover;
+        vev.material = NSVisualEffectMaterialUnderWindowBackground;
         vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
         vev.state = NSVisualEffectStateActive;
         vev.emphasized = NO;
@@ -280,6 +281,27 @@ bool isProcessElevated() {
     return false;
 }
 
+namespace {
+
+bool isRunningFromAppBundle() {
+    @autoreleasepool {
+        NSString* bundlePath = [[NSBundle mainBundle] bundlePath];
+        return bundlePath && [bundlePath hasSuffix:@".app"];
+    }
+}
+
+bool isSmAppServiceEnabled() {
+    if (!isRunningFromAppBundle()) return false;
+    @autoreleasepool {
+        if (@available(macOS 13.0, *)) {
+            return [[SMAppService mainAppService] status] == SMAppServiceStatusEnabled;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
 bool isAutostartElevatedEnabled() {
     return isAutostartEnabled();
 }
@@ -288,11 +310,58 @@ bool setAutostartEnabled(bool enabled, bool, QString* errorOut) {
     if (errorOut) errorOut->clear();
     const QString plistPath = launchAgentPlistPath();
     const QString domain = QStringLiteral("gui/%1").arg(static_cast<qint64>(::getuid()));
+
+    auto removeLegacyLaunchAgent = [&]() {
+        if (QFileInfo::exists(plistPath)) {
+            QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
+            QFile::remove(plistPath);
+        }
+    };
+
     if (!enabled) {
-        QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
-        return !QFileInfo::exists(plistPath) || QFile::remove(plistPath);
+        if (isRunningFromAppBundle()) {
+            @autoreleasepool {
+                if (@available(macOS 13.0, *)) {
+                    SMAppService* svc = [SMAppService mainAppService];
+                    if (svc.status == SMAppServiceStatusEnabled || svc.status == SMAppServiceStatusRequiresApproval) {
+                        NSError* err = nil;
+                        [svc unregisterAndReturnError:&err];
+                    }
+                }
+            }
+        }
+        removeLegacyLaunchAgent();
+        return !QFileInfo::exists(plistPath);
     }
 
+    // Prefer Apple's native macOS 13+ SMAppService Login Item API when running inside WhitePin.app
+    // so WhitePin appears cleanly under "系统设置 → 通用 → 登录项 → 登录时打开" and survives updates.
+    if (isRunningFromAppBundle()) {
+        @autoreleasepool {
+            if (@available(macOS 13.0, *)) {
+                SMAppService* svc = [SMAppService mainAppService];
+                NSError* err = nil;
+                if (svc.status != SMAppServiceStatusEnabled) {
+                    [svc registerAndReturnError:&err];
+                }
+                const SMAppServiceStatus st = svc.status;
+                if (st == SMAppServiceStatusEnabled) {
+                    removeLegacyLaunchAgent();
+                    return true;
+                }
+                if (st == SMAppServiceStatusRequiresApproval) {
+                    removeLegacyLaunchAgent();
+                    if (errorOut) {
+                        *errorOut = QStringLiteral("已提交登录项注册，请在「系统设置 → 通用 → 登录项」中允许 WhitePin 开机启动");
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Fallback for non-bundle / dev launches or when SMAppService is unavailable: LaunchAgent plist
+    removeLegacyLaunchAgent();
     const QDir dir = QFileInfo(plistPath).dir();
     if (!dir.exists() && !QDir().mkpath(dir.absolutePath())) {
         if (errorOut) *errorOut = QStringLiteral("无法创建 LaunchAgents 目录");
@@ -329,17 +398,20 @@ bool setAutostartEnabled(bool enabled, bool, QString* errorOut) {
     f.flush();
     f.close();
 
-    QProcess::execute(QStringLiteral("/bin/launchctl"), {QStringLiteral("bootout"), domain, plistPath});
     QProcess::execute(QStringLiteral("/bin/launchctl"),
                       {QStringLiteral("enable"), QStringLiteral("%1/local.baicai.whitepin").arg(domain)});
     return true;
 }
 
 bool isAutostartEnabled() {
-    return QFileInfo::exists(launchAgentPlistPath());
+    return isSmAppServiceEnabled() || QFileInfo::exists(launchAgentPlistPath());
 }
 
 bool isAutostartPathCurrent() {
+    if (isRunningFromAppBundle()) {
+        // Require native SMAppService login item and no stale legacy LaunchAgent plist.
+        return isSmAppServiceEnabled() && !QFileInfo::exists(launchAgentPlistPath());
+    }
     const QString plistPath = launchAgentPlistPath();
     QFile f(plistPath);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {

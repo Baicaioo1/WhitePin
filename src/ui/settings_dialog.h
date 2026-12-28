@@ -44,6 +44,7 @@ public:
 
 signals:
     void settingsApplied(const AppSettings& settings);
+    void autostartToggled(bool enabled, bool elevated);
     void checkUpdatesRequested();
     void showWhatsNewRequested();
     void autoCheckToggled(bool enabled);

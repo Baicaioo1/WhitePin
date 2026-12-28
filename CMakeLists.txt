@@ -199,6 +199,7 @@ elseif(APPLE)
         "-framework CoreVideo"
         "-framework ImageIO"
         "-framework QuartzCore"
+        "-framework ServiceManagement"
     )
 endif()
 

@@ -314,18 +314,17 @@ void AppController::start(bool launchedFromAutostart, bool launchedPostUpdate) {
     m_trayMgr->show();
     applySettings(m_settings, true, false);
 
-    // Reconcile persisted autostart preference on startup / post-update so updating the app
-    // always remembers and refreshes the platform LaunchAgent / Run / Scheduled Task entry.
-    const bool versionUpgraded =
-        !m_settings.lastSeenVersion.isEmpty() &&
-        m_settings.lastSeenVersion != updater_util::currentVersion();
+    // Reconcile persisted autostart preference on startup / post-update so updating or moving
+    // the app always remembers and refreshes macOS SMAppService / Windows Run / Scheduled Task
+    // without popping redundant UAC prompts when the existing path is already current.
     const bool osEnabled = isAutostartEnabled();
     const bool needAutostartSync =
         (m_settings.autostart != osEnabled) ||
-        (m_settings.autostart && (!isAutostartPathCurrent() || m_launchedPostUpdate || versionUpgraded));
+        (m_settings.autostart && !isAutostartPathCurrent());
     if (needAutostartSync) {
         QString note;
         syncPlatformAutostart(m_settings.autostart, m_settings.autostartElevated, &note);
+        saveAppSettings(m_settings);
     }
 
     if (isMacPermissionFlowSupported()) {
@@ -685,6 +684,16 @@ void AppController::openSettings() {
         applySettings(updated, true);
         if (m_updateDlg) {
             m_updateDlg->syncUpdatePreferences(m_settings.autoCheckUpdates, m_settings.suppressUpdatePrompts);
+        }
+    });
+    connect(dlg, &SettingsDialog::autostartToggled, this, [this](bool on, bool elevated) {
+        m_settings.autostart = on;
+        m_settings.autostartElevated = elevated;
+        saveAppSettings(m_settings);
+        QString note;
+        syncPlatformAutostart(on, elevated, &note);
+        if (!note.isEmpty()) {
+            m_trayMgr->showMessage(QStringLiteral("WhitePin 开机自启"), note, true);
         }
     });
     connect(dlg, &SettingsDialog::checkUpdatesRequested, this, &AppController::openUpdateDialogManual);

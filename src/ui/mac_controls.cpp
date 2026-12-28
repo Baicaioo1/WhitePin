@@ -241,10 +241,10 @@ void LiquidSegmentedBar::paintEvent(QPaintEvent* event) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    // Recessed translucent Liquid Glass capsule track (separated fill + interior stroke)
+    // Recessed translucent Liquid Glass capsule track (deep near-black)
     theme::paintSmoothRoundedRect(
         p, QRectF(rect()), (height() - 2.0) * 0.5,
-        QColor(16, 16, 22, 110), QColor(255, 255, 255, 34), 1.0);
+        QColor(4, 4, 7, 148), QColor(255, 255, 255, 24), 1.0);
 
     // Subtle hover pill for inactive hovered segment
     if (m_hoverIndex >= 0 && m_hoverIndex != m_currentIndex) {
@@ -314,8 +314,8 @@ protected:
             p,
             QRectF(rect()),
             10.0,
-            QColor(255, 255, 255, 13),
-            QColor(255, 255, 255, 28),
+            QColor(8, 8, 12, 118),
+            QColor(255, 255, 255, 20),
             1.0);
     }
 };
