@@ -30,7 +30,7 @@
 <!-- AUTO:DOWNLOADS:START -->
 | 平台 | 安装包 | 版本与要求 |
 | :--- | :--- | :--- |
-| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-macos.pkg) (_待上传_) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
+| **macOS** | [PKG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-macos.pkg) (`26.8 MB`) · [DMG](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-macos.dmg) (`30.3 MB`) | macOS 14+ · Apple Silicon / Intel |
 | **Windows** | [Setup](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-win64-Setup.exe) (`9.65 MB`) · [Portable](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/WhitePin-v1.3.10-win64-portable.zip) (`11.3 MB`) | Windows 10/11 (x64) |
 
 <sub>校验清单：[SHA256SUMS.txt](https://github.com/Baicaioo1/WhitePin/releases/download/v1.3.10/SHA256SUMS.txt) · 全部版本：[GitHub Releases](https://github.com/Baicaioo1/WhitePin/releases)</sub>
